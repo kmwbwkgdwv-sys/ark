@@ -1,0 +1,262 @@
+// 建築：スナップ設置・衝突・ステーション処理・コンテナ・ドロップ
+import { TROPHY_SP } from './data/items.js';
+import { G } from './state.js';
+import { MATS, RECIPES, item } from './data/items.js';
+import { buildStructure, buildMisc } from './models.js';
+import { m4, m4Compose, rotXZ, clamp, uid, hexToRgb } from './engine/math.js';
+import * as Inv from './inventory.js';
+
+const WALLK = ['wall', 'doorframe', 'window'];
+const STATION_T = { campfire: 'campfire', mortar: 'mortar', cookpot: 'cookpot', forge: 'forge', smithy: 'smithy', fab: 'fab' };
+export const CONTAINER = { box_s: 25, box_l: 60, campfire: 8, mortar: 30, cookpot: 20, forge: 30, smithy: 60, fab: 60, bin: 20 };
+const FUEL = { campfire: ['wood', 'thatch', 'spark'], cookpot: ['wood', 'thatch', 'spark'], forge: ['wood', 'thatch', 'spark'], fab: ['gas'] };
+export const OBJ_N = { campfire: '焚き火', torchstand: '松明立て', bag: '簡易ベッド', bed: 'ベッド', box_s: '小型収納箱', box_l: '大型収納箱', mortar: 'すり鉢とすりこぎ', cookpot: '料理鍋', forge: '精錬炉', smithy: '鍛冶台', fab: 'ファブリケーター', bin: '保存箱' };
+// ローカル衝突ボックス [x0,x1,y0,y1,z0,z1]
+function boxesOf(t, s) {
+  const part = t.includes('_') && MATS[t.split('_')[0]] ? t.split('_')[1] : t;
+  switch (part) {
+    case 'found': return [[-1.5, 1.5, -1.6, 0, -1.5, 1.5]];
+    case 'wall': return [[-1.5, 1.5, 0, 3, -0.15, 0.15]];
+    case 'window': return [[-1.5, 1.5, 0, 1, -0.15, 0.15], [-1.5, 1.5, 2.2, 3, -0.15, 0.15], [-1.5, -0.6, 1, 2.2, -0.15, 0.15], [0.6, 1.5, 1, 2.2, -0.15, 0.15]];
+    case 'doorframe': return [[-1.5, -0.6, 0, 3, -0.15, 0.15], [0.6, 1.5, 0, 3, -0.15, 0.15], [-0.6, 0.6, 2.4, 3, -0.15, 0.15]];
+    case 'door': return s && s.open ? [] : [[-0.6, 0.6, 0, 2.4, -0.07, 0.07]];
+    case 'ceil': return [[-1.5, 1.5, 0, 0.25, -1.5, 1.5]];
+    case 'pillar': return [[-0.2, 0.2, 0, 3, -0.2, 0.2]];
+    case 'gateway': return [[-3.6, -3.0, 0, 6.35, -0.4, 0.4], [3.0, 3.6, 0, 6.35, -0.4, 0.4], [-3.6, 3.6, 5.65, 6.35, -0.4, 0.4]];
+    case 'gate': return s && s.open ? [] : [[-3, 3, 0, 5.6, -0.15, 0.15]];
+    case 'ramp': return [];
+    case 'torchstand': return [[-0.1, 0.1, 0, 2.4, -0.1, 0.1]];
+    case 'bed': return [[-0.6, 0.6, 0, 0.6, -1.1, 1.1]];
+    case 'box_s': return [[-0.5, 0.5, 0, 0.7, -0.35, 0.35]];
+    case 'box_l': return [[-0.9, 0.9, 0, 1.17, -0.5, 0.5]];
+    case 'cookpot': return [[-0.7, 0.7, 0, 1.0, -0.7, 0.7]];
+    case 'forge': return [[-0.9, 0.9, 0, 1.2, -0.8, 0.8]];
+    case 'smithy': return [[-1.1, 1.1, 0, 1.0, -0.5, 0.5]];
+    case 'fab': return [[-0.9, 0.9, 0, 1.7, -0.6, 0.6]];
+    case 'bin': return [[-0.5, 0.5, 0, 0.76, -0.4, 0.4]];
+    case 'mortar': return [[-0.45, 0.45, 0, 0.4, -0.45, 0.45]];
+    default: if (part.startsWith('trophy_')) return [[-0.5, 0.5, 0, 1.0, -0.5, 0.5]]; return [];
+  }
+}
+export const partOf = (t) => t.includes('_') && MATS[t.split('_')[0]] ? t.split('_')[1] : t;
+export const matOf = (t) => t.includes('_') && MATS[t.split('_')[0]] ? t.split('_')[0] : null;
+export const structName = (t) => { const m = matOf(t); if (m) return item(`st_${t}`).n; if (t.startsWith('trophy_')) return `アルファ・${TROPHY_SP[t.slice(7)] || ''}のトロフィー`; return OBJ_N[t] || t; };
+
+export class Build {
+  constructor() {
+    this.st = new Map(); this.grid = new Map(); this.inst = new Map(); this.dirty = new Set(); this.geo = new Map(); this.meshes = new Map(); this.ghostRot = 0; this.ghost = null;
+    this.drops = new Map(); this.procT = 0; this.mat = m4();
+  }
+  // ---------- データ ----------
+  set(id, d) {
+    const old = this.st.get(id); if (old) this._ungrid(id, old);
+    d.inv = Inv.norm(d.inv); this.st.set(id, d); this._grid(id, d); this.dirty.add(d.t); if (old && old.t !== d.t) this.dirty.add(old.t); if (!old && G.decor && partOf(d.t) === 'found') G.decor.dirtyAt(d.x, d.z);
+  }
+  del(id) { const s = this.st.get(id); if (!s) return; this._ungrid(id, s); this.st.delete(id); this.dirty.add(s.t); if (G.decor && partOf(s.t) === 'found') G.decor.dirtyAt(s.x, s.z); }
+  _cells(d) { const r = partOf(d.t) === 'gateway' || partOf(d.t) === 'gate' ? 4 : 2.3, out = []; for (let x = Math.floor((d.x - r) / 8); x <= Math.floor((d.x + r) / 8); x++) for (let z = Math.floor((d.z - r) / 8); z <= Math.floor((d.z + r) / 8); z++) out.push(x + ',' + z); return out; }
+  _grid(id, d) { for (const k of this._cells(d)) { if (!this.grid.has(k)) this.grid.set(k, new Set()); this.grid.get(k).add(id); } }
+  _ungrid(id, d) { for (const k of this._cells(d)) { const g = this.grid.get(k); if (g) g.delete(id); } }
+  near(x, z, r) { const out = new Set(); for (let gx = Math.floor((x - r) / 8); gx <= Math.floor((x + r) / 8); gx++) for (let gz = Math.floor((z - r) / 8); gz <= Math.floor((z + r) / 8); gz++) { const g = this.grid.get(gx + ',' + gz); if (g) for (const id of g) out.add(id); } return [...out].map(id => [id, this.st.get(id)]).filter(a => a[1]); }
+  // ---------- 物理 ----------
+  groundAt(x, z, y) {
+    let best = -1e9;
+    for (const [, s] of this.near(x, z, 0.5)) {
+      const dx = x - s.x, dz = z - s.z, c = Math.cos(s.r), sn = Math.sin(s.r), lx = c * dx - sn * dz, lz = sn * dx + c * dz;
+      if (partOf(s.t) === 'ramp') { if (Math.abs(lx) <= 1.5 && Math.abs(lz) <= 1.5) { const h = s.y + (1.5 - lz); if (h <= y + 0.9 && h > best) best = h; } continue; }
+      for (const b of boxesOf(s.t, s)) { if (lx < b[0] - 0.05 || lx > b[1] + 0.05 || lz < b[4] - 0.05 || lz > b[5] + 0.05) continue; const top = s.y + b[3]; if (top <= y + 0.65 && top > best) best = top; }
+    }
+    return best;
+  }
+  collide(pos, r, y0, y1, isDino = false) {
+    for (const [, s] of this.near(pos.x, pos.z, r + 1)) {
+      const p = partOf(s.t); if (p === 'ramp') continue;
+      for (const b of boxesOf(s.t, s)) {
+        const by0 = s.y + b[2], by1 = s.y + b[3]; if (y1 <= by0 || y0 >= by1 - 0.02) continue;
+        const dx = pos.x - s.x, dz = pos.z - s.z, c = Math.cos(s.r), sn = Math.sin(s.r); let lx = c * dx - sn * dz, lz = sn * dx + c * dz;
+        const cx = clamp(lx, b[0], b[1]), cz = clamp(lz, b[4], b[5]); let ddx = lx - cx, ddz = lz - cz; const d = Math.hypot(ddx, ddz);
+        if (d >= r) continue;
+        if (d > 1e-4) { lx = cx + ddx / d * r; lz = cz + ddz / d * r; }
+        else { const pen = [lx - b[0], b[1] - lx, lz - b[4], b[5] - lz]; const m = Math.min(...pen); if (m === pen[0]) lx = b[0] - r; else if (m === pen[1]) lx = b[1] + r; else if (m === pen[2]) lz = b[4] - r; else lz = b[5] + r; }
+        pos.x = s.x + c * lx + sn * lz; pos.z = s.z - sn * lx + c * lz;
+      }
+    }
+  }
+  raycast(ox, oy, oz, dx, dy, dz, max) {
+    let best = null;
+    const steps = Math.ceil(max / 0.4);
+    for (let i = 0; i <= steps; i++) {
+      const t = i * 0.4, x = ox + dx * t, y = oy + dy * t, z = oz + dz * t;
+      for (const [id, s] of this.near(x, z, 0.3)) {
+        const ddx = x - s.x, ddz = z - s.z, c = Math.cos(s.r), sn = Math.sin(s.r), lx = c * ddx - sn * ddz, lz = sn * ddx + c * ddz, ly = y - s.y;
+        const bx = partOf(s.t) === 'ramp' ? [[-1.5, 1.5, 0, 1.5 - lz, -1.5, 1.5]] : boxesOf(s.t, s);
+        for (const b of bx) if (lx >= b[0] && lx <= b[1] && ly >= b[2] && ly <= b[3] && lz >= b[4] && lz <= b[5]) { best = { id, s, t, x, y, z }; break; }
+        if (best) return best;
+      }
+    }
+    return null;
+  }
+  sheltered(x, y, z) { for (const [, s] of this.near(x, z, 0.5)) { const p = partOf(s.t); if (p !== 'ceil' && p !== 'found') continue; if (s.y < y + 1.5 || s.y > y + 9) continue; const dx = x - s.x, dz = z - s.z, c = Math.cos(s.r), sn = Math.sin(s.r), lx = c * dx - sn * dz, lz = sn * dx + c * dz; if (Math.abs(lx) < 1.5 && Math.abs(lz) < 1.5) return true; } return false; }
+  heatAt(x, y, z) {
+    let h = 0; for (const [, s] of this.near(x, z, 9)) {
+      if (!s.on) continue; const d = Math.hypot(s.x - x, s.y - y, s.z - z); const H = { campfire: [22, 9], torchstand: [8, 5], forge: [18, 9], cookpot: [14, 7] }[s.t]; if (!H) continue;
+      if (d < H[1]) h += H[0] * (1 - d / H[1]);
+    }
+    return Math.min(h, 30);
+  }
+  lights(cx, cz, out) {
+    for (const [, s] of this.near(cx, cz, 70)) {
+      if (!s.on) continue; const L = { campfire: [1.0, 0.55, 0.2, 16, 0.6], torchstand: [1.0, 0.6, 0.25, 14, 2.4], forge: [1.0, 0.45, 0.15, 12, 1.2], cookpot: [1.0, 0.5, 0.2, 10, 0.5] }[s.t];
+      if (!L) continue; const fl = 0.85 + Math.sin(G.t * 9 + s.x) * 0.08 + Math.sin(G.t * 23 + s.z) * 0.05;
+      out.push({ x: s.x, y: s.y + L[4] + 0.5, z: s.z, r: L[3], c: [L[0] * fl, L[1] * fl, L[2] * fl], d: (s.x - cx) ** 2 + (s.z - cz) ** 2 });
+    }
+  }
+  // ---------- 描画 ----------
+  meshOf(t) { let m = this.meshes.get(t); if (!m) { const g = buildStructure(t); this.geo.set(t, g); m = G.R.mesh(g); this.meshes.set(t, m); } return m; }
+  rebuild(t) {
+    const R = G.R; if (!this.geo.has(t)) this.meshOf(t); const list = [...this.st.values()].filter(s => s.t === t);
+    let I = this.inst.get(t); if (!I) { I = R.inst(this.geo.get(t), Math.max(16, list.length * 2)); this.inst.set(t, I); }
+    if (list.length > I.max) R.instResize(I, list.length * 2);
+    list.forEach((s, i) => {
+      const m = I.data.subarray(i * 16, i * 16 + 16); const p = partOf(t);
+      if (p === 'door') { const [hx, hz] = rotXZ(-0.6, 0, s.r); m4Compose(m, s.x + hx, s.y, s.z + hz, 0, s.r + (s.open ? -1.6 : 0), 0); }
+      else if (p === 'gate') m4Compose(m, s.x, s.y + (s.open ? 5.3 : 0), s.z, 0, s.r, 0);
+      else m4Compose(m, s.x, s.y, s.z, 0, s.r, 0);
+    });
+    I.count = list.length; I.dirty = true;
+  }
+  render(R) {
+    for (const t of this.dirty) this.rebuild(t); this.dirty.clear();
+    for (const I of this.inst.values()) R.drawInst(I, { wind: 0 });
+    // ドロップ
+    if (!this.dropMesh) this.dropMesh = { bag: R.mesh(buildMisc('sack')), item: R.mesh(buildMisc('sack')), nest: R.mesh(buildMisc('nest')), supply: R.mesh(buildMisc('crate', 0xffffff)), beam: {}, egg: R.mesh(buildMisc('egg', 0xe8e0c8)) };
+    for (const d of this.drops.values()) {
+      m4Compose(this.mat, d.x, d.y, d.z, 0, (d.ry || 0), 0, d.kind === 'item' ? 0.7 : 1);
+      R.draw(this.dropMesh[d.kind] || this.dropMesh.item, this.mat, d.kind === 'supply' ? { tint: hexToRgb(d.col || 0xffffff).map(c => 0.6 + c * 0.4) } : null);
+      const bc = d.kind === 'bag' ? 0x38ff6a : d.kind === 'supply' ? d.col || 0xffffff : null;
+      if (bc != null) {
+        if (!this.dropMesh.beam[bc]) this.dropMesh.beam[bc] = R.mesh(buildMisc('beam', bc));
+        if (d.kind === 'bag') { // 遺体バッグ：脈打つ緑の光の柱（芯＋ぼんやりした外側）
+          const pu = 0.75 + 0.25 * Math.sin(G.t * 3 + d.x);
+          m4Compose(this.mat, d.x, d.y, d.z, 0, 0, 0, 0.32, 1, 0.32); R.draw(this.dropMesh.beam[bc], this.mat, { alpha: 0.42 * pu, add: true });
+          m4Compose(this.mat, d.x, d.y, d.z, 0, 0, 0, 1.3, 1, 1.3); R.draw(this.dropMesh.beam[bc], this.mat, { alpha: 0.13 * pu, add: true });
+        } else { m4Compose(this.mat, d.x, d.y, d.z, 0, 0, 0, 1.6, 1, 1.6); R.draw(this.dropMesh.beam[bc], this.mat, { alpha: 0.28, add: true }); }
+      }
+    }
+    this.renderGhost(R);
+  }
+  // ---------- 設置 ----------
+  rotateGhost() { this.ghostRot = (this.ghostRot + Math.PI / 4) % (Math.PI * 2); }
+  hideGhost() { if (this.ghost) this.ghost.show = false; }
+  sockets(s) {
+    const out = [], p = partOf(s.t);
+    const P = (lx, ly, lz, rr, kinds) => { const [wx, wz] = rotXZ(lx, lz, s.r); out.push({ x: s.x + wx, y: s.y + ly, z: s.z + wz, r: s.r + rr, kinds }); };
+    if (p === 'found') { for (const [lx, lz] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) P(lx, 0, lz, 0, ['found']); P(0, 0, 1.5, 0, WALLK.concat('gateway')); P(0, 0, -1.5, 0, WALLK); P(1.5, 0, 0, Math.PI / 2, WALLK); P(-1.5, 0, 0, Math.PI / 2, WALLK); for (const [lx, lz] of [[1.5, 1.5], [-1.5, 1.5], [1.5, -1.5], [-1.5, -1.5]]) P(lx, 0, lz, 0, ['pillar']); P(0, 0, 0, 0, ['ramp']); }
+    if (WALLK.includes(p)) { P(0, 3, 0, 0, WALLK); P(0, 3, 1.5, 0, ['ceil']); P(0, 3, -1.5, 0, ['ceil']); if (p === 'doorframe') P(0, 0, 0, 0, ['door']); }
+    if (p === 'ceil') { for (const [lx, lz] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) P(lx, 0, lz, 0, ['ceil']); P(0, 0.25, 1.5, 0, WALLK); P(0, 0.25, -1.5, 0, WALLK); P(1.5, 0.25, 0, Math.PI / 2, WALLK); P(-1.5, 0.25, 0, Math.PI / 2, WALLK); for (const [lx, lz] of [[1.5, 1.5], [-1.5, 1.5], [1.5, -1.5], [-1.5, -1.5]]) P(lx, 0.25, lz, 0, ['pillar']); P(0, 0.25, 0, 0, ['ramp']); }
+    if (p === 'pillar') { for (const [lx, lz] of [[1.5, 1.5], [-1.5, 1.5], [1.5, -1.5], [-1.5, -1.5]]) P(lx, 3, lz, 0, ['ceil']); P(0, 3, 0, 0, ['pillar']); }
+    if (p === 'gateway') P(0, 0, 0, 0, ['gate']);
+    return out;
+  }
+  aimPoint() {
+    const ray = G.game.aimRay(); const pl = G.player; const maxT = G.game.camDist + 9;
+    const th = G.world.raycast(ray.o[0], ray.o[1], ray.o[2], ray.d[0], ray.d[1], ray.d[2], maxT, 0.25);
+    const sh = this.raycast(ray.o[0], ray.o[1], ray.o[2], ray.d[0], ray.d[1], ray.d[2], maxT);
+    let hit = th; if (sh && (!th || sh.t < th.t)) hit = { ...sh, onStruct: true };
+    if (!hit) { const t = maxT; hit = { x: ray.o[0] + ray.d[0] * t, y: ray.o[1] + ray.d[1] * t, z: ray.o[2] + ray.d[2] * t, air: true }; }
+    const dx = hit.x - pl.pos.x, dz = hit.z - pl.pos.z, d = Math.hypot(dx, dz); if (d > 10) { hit.x = pl.pos.x + dx / d * 10; hit.z = pl.pos.z + dz / d * 10; hit.far = true; }
+    return hit;
+  }
+  updateGhost(pl, it) {
+    const t = it.s, p = partOf(t), aim = this.aimPoint(); const g = this.ghost || (this.ghost = {}); g.t = t; g.show = true; g.ok = false; g.msg = '';
+    // ソケット
+    let best = null, bd = 2.8;
+    for (const [, s] of this.near(aim.x, aim.z, 10)) for (const so of this.sockets(s)) { if (!so.kinds.includes(p)) continue; const d = Math.hypot(so.x - aim.x, so.z - aim.z) + Math.abs(so.y - aim.y) * 0.4; if (d < bd) { bd = d; best = so; } }
+    // 土台・天井を狙っている時は、視線方向の隣へスナップ
+    if (!best && (p === 'found' || p === 'ceil') && aim.onStruct && partOf(aim.s.t) === p) {
+      const f = G.game.camF, s0 = aim.s; let bd2 = -1e9;
+      for (const so of this.sockets(s0)) { if (!so.kinds.includes(p)) continue; const dx = so.x - s0.x, dz = so.z - s0.z; const sc = (dx * f[0] + dz * f[2]) / 3 + ((aim.x - s0.x) * dx + (aim.z - s0.z) * dz) / 4; if (sc > bd2) { bd2 = sc; best = so; } }
+    }
+    if (best) { g.x = best.x; g.y = best.y; g.z = best.z; g.r = best.r + (p === 'ramp' || p === 'found' ? Math.round(this.ghostRot / (Math.PI / 2)) * Math.PI / 2 : 0); g.snap = true; }
+    else {
+      g.snap = false; g.x = aim.x; g.z = aim.z; g.r = pl.yaw + Math.PI + this.ghostRot;
+      if (['wall', 'doorframe', 'window', 'ceil', 'door', 'gate'].includes(p)) { g.y = aim.y; g.msg = p === 'door' ? '出入口にスナップさせてください' : p === 'gate' ? 'ゲート枠にスナップさせてください' : '土台や壁にスナップさせてください'; return; }
+      if (p === 'found') { const W = G.world; let mx = -1e9, mn = 1e9; for (const [lx, lz] of [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5], [1.5, 1.5], [0, 0]]) { const [wx, wz] = rotXZ(lx, lz, g.r); const h = W.groundH(g.x + wx, g.z + wz); mx = Math.max(mx, h); mn = Math.min(mn, h); } g.y = mx + 0.15; if (mx - mn > 1.5) { g.msg = '地面が傾きすぎています'; return; } }
+      else g.y = aim.y;
+      if (aim.air) { g.msg = '地面を狙ってください'; return; }
+    }
+    if (G.world.noBuild(g.x, g.z)) { g.msg = 'ここには建築できません'; return; }
+    if (Math.hypot(g.x - pl.pos.x, g.z - pl.pos.z) > 11) { g.msg = '遠すぎます'; return; }
+    const cat = (q) => WALLK.includes(q) || q === 'gateway' ? 'wall' : q;
+    for (const [, s] of this.near(g.x, g.z, 4)) {
+      const sp = partOf(s.t), same = cat(sp) === cat(p);
+      if (same && Math.hypot(s.x - g.x, s.z - g.z) < 0.4 && Math.abs(s.y - g.y) < 0.5) { g.msg = '既に設置されています'; return; }
+      if (p === 'found' && sp === 'found' && !g.snap && Math.hypot(s.x - g.x, s.z - g.z) < 2.9 && Math.abs(s.y - g.y) < 1.4) { g.msg = '他の土台と重なっています'; return; }
+      if (!matOf(t) && !matOf(s.t) && Math.hypot(s.x - g.x, s.z - g.z) < 0.9 && Math.abs(s.y - g.y) < 1) { g.msg = '重なっています'; return; }
+    }
+    g.ok = true;
+  }
+  renderGhost(R) {
+    const g = this.ghost; if (!g || !g.show || G.player.mount) return;
+    const m = this.meshOf(g.t); const p = partOf(g.t);
+    if (p === 'door') { const [hx, hz] = rotXZ(-0.6, 0, g.r); m4Compose(this.mat, g.x + hx, g.y, g.z + hz, 0, g.r, 0); } else m4Compose(this.mat, g.x, g.y, g.z, 0, g.r, 0);
+    R.draw(m, this.mat, { tint: g.ok ? [0.4, 1.6, 0.5] : [1.8, 0.4, 0.3], alpha: 0.5, emit: g.ok ? [0, 0.15, 0] : [0.2, 0, 0] });
+  }
+  placeGhost(pl, st, it) {
+    const g = this.ghost; if (!g || !g.show) return; if (!g.ok) { G.ui.notify(g.msg || '設置できません'); return; }
+    const t = it.s, id = 's' + uid(9), mat = matOf(t);
+    const d = { t, x: +g.x.toFixed(3), y: +g.y.toFixed(3), z: +g.z.toFixed(3), r: +g.r.toFixed(4), hp: mat ? MATS[mat].hp : 600, pt: G.game.now(), by: G.code };
+    if (CONTAINER[t]) d.inv = [];
+    if (t === 'bag' || t === 'bed') d.name = `${G.player.name}の${t === 'bag' ? '寝袋' : 'ベッド'}`;
+    Inv.removeStack(pl.inv, st.u, 1); G.game.netStruct(id, d); pl.addXp(1.5); G.audio && G.audio.play('build');
+  }
+  demolish(id) {
+    const s = this.st.get(id); if (!s) return; const r = RECIPES.find(x => x.out === 'st_' + s.t);
+    if (r) { for (const [k, q] of Object.entries(r.req)) { const n = Math.floor(q * 0.5); if (n > 0) G.player.give(k, n); } }
+    if (s.inv && s.inv.length) this.dropItems(s.x, s.y, s.z, s.inv, 'item');
+    G.game.netStructRemove(id); G.audio && G.audio.play('break');
+  }
+  damage(id, dmg, size) {
+    const s = this.st.get(id); if (!s) return; const mat = matOf(s.t); const tier = mat ? MATS[mat].tier : 0;
+    const canHurt = tier === 0 || (tier === 1 && size > 0.9) || (tier === 2 && size > 2.0) || (tier === 3 && size > 4.5);
+    if (!canHurt) return; s.hp -= dmg; if (s.hp <= 0) { G.game.netStructRemove(id); G.game.broadcastNote(`🏚️ ${structName(s.t)} が破壊された`, s.x, s.z); } else G.game.netStructUpdate(id, { hp: Math.round(s.hp) });
+  }
+  blockingStruct(c, tp) {
+    const dx = tp.x - c.x, dz = tp.z - c.z, l = Math.hypot(dx, dz) || 1; const x = c.x + dx / l * 3, z = c.z + dz / l * 3;
+    let best = null, bd = 6; for (const [id, s] of this.near(x, z, 4)) { const p = partOf(s.t); if (p === 'found' || p === 'ceil') continue; const d = Math.hypot(s.x - x, s.z - z); if (d < bd) { bd = d; best = id; } } return best;
+  }
+  toggleDoor(id) { const s = this.st.get(id); if (!s) return; G.game.netStructUpdate(id, { open: !s.open }); G.audio && G.audio.play('door'); }
+  // ---------- ステーション ----------
+  addToStation(id, out, q) { const s = this.st.get(id); if (!s) { G.player.give(out, q); return; } Inv.addItem(s.inv, out, q); G.game.netStructUpdate(id, { inv: Inv.serialize(s.inv) }); }
+  canLight(s) { return !!FUEL[s.t] || s.t === 'torchstand'; }
+  hasFuel(s) { const f = FUEL[s.t]; if (!f) return true; return (s.fuelT || 0) > 0 || s.inv.some(x => f.includes(x.id)); }
+  stationOn(s) { return s.t === 'mortar' || s.t === 'smithy' ? true : !!s.on; }
+  tickStations(dt) { // ホスト
+    this.procT += dt; if (this.procT < 1) return; const step = this.procT; this.procT = 0;
+    for (const [id, s] of this.st) {
+      const p = s.t; if (!CONTAINER[p] && p !== 'torchstand') continue;
+      let ch = false;
+      if (s.inv.length) { const spoilRate = p === 'bin' ? 0.25 : p === 'box_s' || p === 'box_l' ? 1 : 1; if (Inv.spoilTick(s.inv, step, spoilRate)) ch = true; }
+      if (s.on && FUEL[p]) {
+        s.fuelT = (s.fuelT || 0) - step;
+        if (s.fuelT <= 0) { const f = s.inv.find(x => FUEL[p].includes(x.id)); if (f) { s.fuelT += item(f.id).fuel || 20; Inv.removeStack(s.inv, f.u, 1); if (f.id === 'wood' && (p === 'campfire' || p === 'cookpot')) Inv.addItem(s.inv, 'charcoal', 1); ch = true; } else { s.on = false; s.fuelT = 0; ch = true; } }
+        if (s.on) {
+          s.prog = (s.prog || 0) + step;
+          const proc = p === 'forge' ? [['metal', 2, 'ingot', 1, 5], ['oil', 3, 'gas', 5, 8]] : (p === 'campfire' || p === 'cookpot') ? [['rawmeat', 1, 'cookmeat', 1, 8], ['prime', 1, 'cookprime', 1, 12]] : [];
+          for (const [inp, n, out, q, t] of proc) { if (inp === 'oil' && Inv.count(s.inv, 'hide') < 6) continue; if (Inv.count(s.inv, inp) >= n && s.prog >= t) { const batch = p === 'forge' ? Math.min(4, Math.floor(Inv.count(s.inv, inp) / n)) : Math.min(3, Inv.count(s.inv, inp)); Inv.removeItem(s.inv, inp, n * batch); if (inp === 'oil') Inv.removeItem(s.inv, 'hide', 6); Inv.addItem(s.inv, out, q * batch); s.prog = 0; ch = true; } }
+        }
+      }
+      if (ch) G.game.netStructUpdate(id, { inv: Inv.serialize(s.inv), on: !!s.on, fuelT: Math.round(s.fuelT || 0) });
+    }
+    // ドロップの期限
+    const now = G.game.now(); for (const [id, d] of this.drops) if (d.exp && now > d.exp) G.game.netDropRemove(id);
+  }
+  // ---------- ドロップ ----------
+  dropItems(x, y, z, stacks, kind = 'item', name = '', owner = '') {
+    const eggs = stacks.filter(s => s.id === 'fegg'); const rest = stacks.filter(s => s.id !== 'fegg');
+    for (const e of eggs) if (e.x) G.game.placeEgg({ ...e.x, x, y: G.player.groundAt(x, z, y + 1), z });
+    if (!rest.length) return;
+    const id = 'd' + uid(9); const gy = Math.max(G.world.groundH(x, z), this.groundAt(x, z, y + 0.5));
+    const life = kind === 'bag' ? 1800000 : kind === 'supply' ? 900000 : kind === 'nest' ? 1200000 : 600000;
+    G.game.netDrop(id, { x: +x.toFixed(2), y: +gy.toFixed(2), z: +z.toFixed(2), kind, name, ...(owner ? { own: owner } : {}), items: Inv.serialize(rest), exp: G.game.now() + life, ry: Math.random() * 6 });
+  }
+}

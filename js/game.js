@@ -1,0 +1,723 @@
+// ゲーム本体：ループ・カメラ・環境・ターゲット・同期・ボス・補給物資・セーブ
+import { G } from './state.js';
+import { Renderer } from './engine/gl.js';
+import { withDetail, Geo } from './engine/geom.js';
+import { m4, m4Compose, m4Mul, clamp, lerp, rnd, rndi, pick, uid, angDiff, hexToRgb, smooth } from './engine/math.js';
+import { World, SEA, NODE, B, BIOME_N, biomeKey } from './world.js';
+import { Player, nodeYield } from './player.js';
+import { Creatures, humanAnim, swingPose } from './creatures.js';
+import { Build, partOf, structName, CONTAINER } from './building.js';
+import { FX } from './fx.js';
+import { Rig, humanBones, buildPlayer, buildHeld, buildMisc } from './models.js';
+import { SPECIES, calcStats } from './data/species.js';
+import { ITEMS, item } from './data/items.js';
+import { NOTES } from './data/notes.js';
+import { Decor } from './decor.js';
+import { Weather, Life, WEATHER } from './weather.js';
+import { applyLayout } from './layoutEditor.js';
+import { iconTick } from './icons.js';
+import { buildHeldItem } from './itemModels.js';
+import * as Inv from './inventory.js';
+
+const HUMAN_PAT = [0, 0, 0, [0, 0, 0]];
+export const BOSS_REQ = {
+  queen: { art_fang: 1, art_pack: 1, trib_claw: 5, trib_sarco: 3 },
+  ape: { art_wis: 1, art_rock: 1, trib_saber: 3, trib_mega: 3 },
+  dragon: { art_fire: 1, crest_queen: 1, crest_ape: 1, trib_rex: 3, trib_spino: 3 },
+};
+export const BOSS_REWARD = { queen: 'crest_queen', ape: 'crest_ape', dragon: 'heart_dragon' };
+const LOOT = {
+  0xffffff: [['thatch', 40], ['wood', 30], ['stone', 30], ['cloth_chest', 1], ['spear', 1], ['torch', 2], ['mejo', 30], ['arrow_s', 10], ['narco', 20]],
+  0x40ff40: [['hide_chest', 1], ['hide_legs', 1], ['bow', 1], ['arrow_s', 20], ['narcotic', 8], ['waterskin', 1], ['kib_b', 3], ['saddle_parasaur', 1], ['saddle_raptor', 1], ['sling', 1]],
+  0x40a0ff: [['chitin_chest', 1], ['chitin_head', 1], ['xbow', 1], ['arrow_t', 15], ['pick_m', 1], ['axe_m', 1], ['medbrew', 3], ['saddle_trike', 1], ['saddle_stego', 1], ['ingot', 20]],
+  0xc060ff: [['pistol', 1], ['bullet_s', 20], ['fur_chest', 1], ['fur_legs', 1], ['dart_t', 10], ['saddle_carno', 1], ['saddle_mammoth', 1], ['narcotic', 20], ['kib_q', 3]],
+  0xffe040: [['rifle', 1], ['dart_t', 20], ['flak_chest', 1], ['flak_head', 1], ['saddle_rex', 1], ['saddle_spino', 1], ['bullet_r', 20], ['paste', 30], ['kib_p', 2]],
+  0xff4040: [['ar', 1], ['bullet_a', 60], ['flak_legs', 1], ['flak_feet', 1], ['saddle_rex', 1], ['elec', 10], ['crystal', 20], ['saddle_bronto', 1]],
+};
+const TIER_OF = { beach: [0xffffff, 0x40ff40], grass: [0xffffff, 0x40ff40], forest: [0x40ff40, 0x40a0ff], swamp: [0x40a0ff, 0xc060ff], volcano: [0xc060ff, 0xffe040], mountain: [0xc060ff, 0xffe040], snow: [0xffe040, 0xff4040] };
+
+export class Game {
+  constructor(canvas) {
+    G.game = this; this.canvas = canvas;
+    const lite = !!G.settings.lite, q = lite ? 0 : G.settings.quality; this.lite = lite; G.detail = [{ cr: 1, hi: 0, lm: 1, near: 0, tlod: 140 }, { cr: 1.6, hi: 1.6, lm: 1.6, near: 70, tlod: 230 }, { cr: 2.0, hi: 2.0, lm: 2.0, near: 110, tlod: 340 }][q] || { cr: 1.6, hi: 1.6, lm: 1.6, near: 70, tlod: 230 }; this.shCfg = [[0, 0], [1024, 58], [2048, 90]][q] || [1024, 58]; this.grassR = [20, 36, 54][q] ?? 36;
+    if (lite) { this.shCfg = [0, 0]; this.grassR = 0; }
+    this.R = G.R = new Renderer(canvas, { pixelRatio: Math.min(devicePixelRatio || 1, lite ? 0.62 : q >= 2 ? 1.6 : q === 0 ? 0.8 : 1.15), shadow: this.shCfg[0], aa: !lite });
+    this.world = G.world = new World(); this.world.buildMeshes(this.R);
+    G.decor = new Decor(this.R); G.weather = new Weather(); G.life = new Life(this.R); this.shake = 0; this.R.skinDetail = q >= 1; this.maxPR = this.R.pixelRatio; this.adaptive = !/debug/.test(location.search);
+    G.cr = new Creatures(); G.build = new Build(); G.fx = new FX();
+    this.mat = m4(); this.mat2 = m4(); this.camDist = 4.2; this.fp = G.settings.fpv !== false; this.target = null; this.night = 0; this.saveT = 10; this.netT = 0; this.snapT = 0; this.metaT = 0; this.supplyT = 240; this.lastTime = 0; this.arts = {}; this.boss = null; this.tmT = 0; this.crateT = 30;
+    this.pRig = new Rig(humanBones()); this.pModel = null; this.heldMesh = {}; this.remoteModels = new Map(); this.viewDist = G.settings.lite ? 210 : [260, 380, 520][G.settings.quality] || 380;
+    this.farDist = G.settings.lite ? 430 : [620, 860, 1150][G.settings.quality] || 860; // 地形・遠景の描画距離（広い島を見渡せるように）
+    this.fadeT = 0; this.labels = [];
+    addEventListener('resize', () => { this.R.resize(); applyLayout(); }); applyLayout();
+  }
+  now() { return G.net.now(); }
+  // ---------- 起動 ----------
+  async start(player) {
+    G.player = player; this.refreshPlayerModel(); G.started = true;
+    await this.enterWorld(G.code, true); G.net.watchPresence();
+    await this.rejoinOwnRoom();
+    const z0 = this.world.zoneAt(player.pos.x, player.pos.z);
+    if (player.dead) G.ui.showSpawn(true); else if (z0 && z0.kind === 'arena') { const o = this.world.obelisks[0]; player.pos = { x: o.x, y: o.y + 1, z: o.z + 15 }; }
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.save(); }); addEventListener('pagehide', () => this.save());
+    this.last = performance.now(); requestAnimationFrame((t) => this.loop(t));
+    // ホストのタブが裏に回っても（rAFが止まっても）パーティーの世界が止まらないように、低頻度でシミュレーションだけ進める
+    setInterval(() => this.bgTick(), 250);
+    setInterval(() => iconTick(document.hidden ? 0 : G.ui && G.ui.open ? 3 : 1), 60); // アイテムのアイコン画像を少しずつ作る（パネルを開いている時は速く）
+  }
+  async enterWorld(wid, host) {
+    const net = G.net; net.unsubWorld(); net.wid = wid; G.worldId = wid; G.isHost = host; G.player.lastWid = wid;
+    G.cr.list.clear(); G.cr.eggs.clear(); for (const id of [...G.build.st.keys()]) G.build.del(id); G.build.drops.clear(); this.arts = {};
+    for (const n of this.world.nodes) if (n.dead) this.world.reviveNode(n);
+    const meta = await net.db.get(net.wp('meta')); if (meta) { G.tod = meta.tod ?? 0.3; G.day = meta.day || 1; } else { G.tod = 0.3; G.day = 1; }
+    if (host) { const wt = meta && meta.w && WEATHER[meta.w] ? meta.w : 'clear'; G.weather.type = wt; Object.assign(G.weather.cur, WEATHER[wt]); G.weather.timer = rnd(200, 500); }
+    this.logList = []; this.joinT = this.now();
+    this.subWorldData(host);
+    if (host) { await this.loadHostWorld(); G.cr.initialSpawn(); }
+  }
+  // 島のデータ（建物・落とし物・ログ・アーティファクト、ゲストはテイム・卵も）を購読
+  subWorldData(host) {
+    const net = G.net; net.unsubWorld();
+    net.subWorld(net.wp('st'), { add: (k, v) => G.build.set(k, v), chg: (k, v) => G.build.set(k, v), rem: (k) => G.build.del(k) });
+    net.subWorld(net.wp('drops'), { add: (k, v) => G.build.drops.set(k, { ...v, items: Inv.norm(v.items) }), chg: (k, v) => G.build.drops.set(k, { ...v, items: Inv.norm(v.items) }), rem: (k) => G.build.drops.delete(k) });
+    net.subWorld(net.wp('log'), { add: (k, v) => this.onLog(k, v) });
+    net.subWorld(net.wp('arts'), { add: (k, v) => this.arts[k] = v, chg: (k, v) => this.arts[k] = v, rem: (k) => delete this.arts[k] });
+    if (!host) {
+      net.subWorld(net.wp('tames'), { add: (k, v) => G.cr.loadTame(k, v), chg: (k, v) => G.cr.loadTame(k, v), rem: (k) => G.cr.list.delete(k) });
+      net.subWorld(net.wp('eggs'), { add: (k, v) => G.cr.eggs.set(k, v), chg: (k, v) => G.cr.eggs.set(k, v), rem: (k) => G.cr.eggs.delete(k) });
+    }
+  }
+  async loadHostWorld() {
+    const net = G.net;
+    const tames = await net.db.get(net.wp('tames')) || {}; for (const [id, d] of Object.entries(tames)) { const c = G.cr.loadTame(id, d); if (c.rider !== G.code) { c.rider = null; c.remoteRide = false; } }
+    const eggs = await net.db.get(net.wp('eggs')) || {}; G.cr.eggs.clear(); for (const [id, e] of Object.entries(eggs)) G.cr.eggs.set(id, e);
+  }
+  // ---------- パーティー ----------
+  async createParty() {
+    if (G.net.room) return; const rc = await G.net.createRoom(G.code, G.player.name, G.worldId); this.roomMeta = null; this.members = new Map(); this.subRoom(true);
+    for (const c of G.cr.list.values()) if (!c.tamed) this.netCreatureInfo(c);
+    G.ui.notify(`🎉 パーティーを作成しました。ルームコード：${rc}`, 'lv'); return rc;
+  }
+  async joinParty(rc) {
+    const res = await G.net.joinRoom(rc, G.code, G.player.name); if (!res.ok) return res;
+    if (G.player.mount) G.player.dismount(true);
+    this.roomMeta = res.meta; this.members = new Map();
+    await this.enterWorld(res.meta.wid, false); this.subRoom(false);
+    const hp = await G.net.db.get(G.net.rp('p/' + (res.meta.sim || res.meta.host))); if (hp && !G.player.dead) { G.player.pos = { x: hp.x + 2, y: hp.y + 1, z: hp.z + 2 }; }
+    G.tod = res.meta.tod ?? G.tod; if (res.meta.wid !== G.code) G.ui.notify(`${res.meta.hostName} の島に参加しました`, 'lv'); this.saveSoon();
+    try { await G.net.db.set('accounts/' + G.code + '/servers/' + res.meta.wid, { n: res.meta.hostName, rc, t: this.now() }); } catch { }
+    return res;
+  }
+  // dissolve：島の持ち主が「解散」したとき（全員が自分の島へ戻る）
+  async leaveParty(silent, dissolve = false) {
+    if (!G.net.room) return; const inOwn = G.worldId === G.code; if (G.player.mount) G.player.dismount(true);
+    await G.net.leaveRoom(G.code, dissolve); G.remote.clear(); G.cr.pendingInfo.clear(); G.cr.tm.clear(); this.roomMeta = null;
+    if (!inOwn) { await this.enterWorld(G.code, true); if (!silent) G.ui.notify('自分の島に戻りました'); G.ui.showSpawn(false); }
+    else { if (!G.isHost) { G.isHost = true; G.net.isHost = true; await this.enterWorld(G.code, true); } if (!silent) G.ui.notify(dissolve ? 'パーティーを解散しました' : 'パーティーを抜けました'); }
+  }
+  // 起動時：自分の島で仲間がまだ遊んでいたら、そのパーティーに合流（世界を二重に動かさない）
+  async rejoinOwnRoom() {
+    const net = G.net; let rc = null; try { rc = await net.db.get('worlds/' + G.code + '/room'); } catch { } if (!rc) return;
+    const m = await net.db.get('rooms/' + rc + '/meta'); if (!m || m.closed) return;
+    const fresh = this.now() - (m.hb || 0) < 15000;
+    if (fresh && m.sim !== G.code) { const r = await this.joinParty(rc); if (r && r.ok) G.ui.notify('あなたの島で仲間が遊んでいたので合流しました', 'lv'); }
+    else if (!fresh) { try { await net.db.update('rooms/' + rc + '/meta', { closed: true }); } catch { } }
+  }
+  async loadServers() {
+    try { const v = await G.net.db.get('accounts/' + G.code + '/servers') || {}; this.servers = Object.entries(v).filter(([w]) => w !== G.code).map(([wid, o]) => ({ wid, ...o })).sort((a, b) => (b.t || 0) - (a.t || 0)).slice(0, 8); } catch { this.servers = []; }
+  }
+  // 参加したことのある島へ：その島のホストがルームを開いているときだけ入れる
+  async joinServer(wid) {
+    const net = G.net; if (net.room) return { ok: false, msg: '先にいまのパーティーを抜けてください' };
+    const rc = await net.db.get('worlds/' + wid + '/room'); if (!rc) return { ok: false, msg: 'その島のホストがいま遊んでいません（ホストがいるときに参加できます）' };
+    return await this.joinParty(rc);
+  }
+  // ---------- 口笛（ARK風の一斉命令） ----------
+  whistle(cmd, all = false) {
+    const p = G.player; if (p.dead) return; const N = { follow: 'ついてこい', stay: '止まれ（待機）', wander: 'うろつけ', attack: '攻撃しろ', aggressive: '攻撃的', neutral: '中立', passive: '受動' };
+    const ok = (c) => c && c.tamed && !c.dead && !c.ko && c.rider == null && !c.baby;
+    const t = p.mount || all ? null : this.pickTarget(this.aimRay(), 40, true); let list = [];
+    if (t && t.k === 'cr' && ok(t.o) && t.d < 40) list = [t.o];
+    else for (const c of G.cr.list.values()) if (ok(c) && c.id !== p.mount && Math.hypot(c.x - p.pos.x, c.z - p.pos.z) < 45) list.push(c);
+    if (p.mount && cmd !== 'follow') { const m = G.cr.get(p.mount); if (m && !list.includes(m) && ['aggressive', 'neutral', 'passive'].includes(cmd)) list.push(m); }
+    if (!list.length) { G.ui.notify('📣 近くに命令を聞く恐竜がいない（45m以内）'); return; }
+    let val = null;
+    if (cmd === 'attack') { const tg = this.pickTarget(this.aimRay(), 80, true); const o = tg && tg.k === 'cr' ? tg.o : null; if (!o || o.tamed || o.dead) { G.ui.notify('⚔️ 攻撃させたい相手に照準を合わせてから命令してください'); return; } val = o.id; }
+    for (const c of list) { if (['aggressive', 'neutral', 'passive'].includes(cmd)) G.cr.command(c, 'aggr', cmd); else G.cr.command(c, cmd, val); }
+    G.ui.notify(`📣 ${list.length === 1 ? (list[0].name || SPECIES[list[0].sp].n) : list.length + '体'}に「${N[cmd]}」`); G.audio && G.audio.play('whistle');
+  }
+  // ---------- ホストの引き継ぎ ----------
+  onRoomMeta(m) {
+    if (!m || !G.net.room) return; this.roomMeta = m;
+    if (m.closed) { G.ui.notify('パーティーが解散されました'); this.leaveParty(true); return; }
+    if (m.sim === G.code && !G.net.isHost) { this.promote(); return; }
+    if (m.sim !== G.code && G.net.isHost) { this.demote(m); return; }
+    if (!G.net.isHost) {
+      if (m.tod != null && Math.abs(angDiff(G.tod * 6.28, m.tod * 6.28)) > 0.05) G.tod = m.tod; G.day = m.day || G.day; this.boss = m.boss || null;
+      if (m.w) { G.weather.set(m.w); if (m.wd != null) G.weather.windDir = m.wd; }
+    }
+  }
+  electionTick(dt) {
+    const net = G.net, m = this.roomMeta; if (!net.room || net.isHost || !m || m.closed || this.claiming) return;
+    this.elT = (this.elT || 0) - dt; if (this.elT > 0) return; this.elT = 1;
+    const now = this.now(), mem = this.members || new Map(), simHere = mem.has(m.sim);
+    if (simHere) this.simGoneT = 0; else if (!this.simGoneT) this.simGoneT = now;
+    const stale = now - (m.hb || now) > 9000 || (!simHere && now - this.simGoneT > 4000); if (!stale) return;
+    const cands = [...mem.keys()].filter(k => k !== m.sim).sort(), late = now - (m.hb || now) > 20000;
+    if (cands[0] !== G.code && !late) return;
+    this.claiming = true; net.claimSim(G.code, G.player.name, m.sim).then(ok => { this.claiming = false; if (ok) { this.roomMeta = { ...m, sim: G.code, simName: G.player.name, hb: this.now() }; this.promote(); } }).catch(() => { this.claiming = false; });
+  }
+  // ゲスト → ホスト：落ちたホストの代わりに世界を動かす（データは島の持ち主の島に保存され続ける）
+  async promote() {
+    if (this.promoting || G.net.isHost) return; this.promoting = true; const net = G.net, old = this.roomMeta && this.roomMeta.hostName;
+    try {
+      net.isHost = true; G.isHost = true; net.unsubRole(); this.subRole(true); this.subWorldData(true);
+      await this.loadHostWorld();
+      for (const c of G.cr.list.values()) { if (c.tamed) continue; c.net = null; c.netPrev = null; const st = calcStats(c); c.hp = st.hp * (c.hpPct ?? 1); c.state = 'idle'; c.target = null; if (c.ko) { c.tor = st.tor * 0.6; if (!c.tame) c.tame = { prog: 0, eff: 1, eatT: 0, by: null }; } this.netCreatureInfo(c); }
+      G.cr.tm.clear(); G.cr.pendingInfo.clear(); G.cr.fillSpawn && G.cr.fillSpawn();
+      this.netT = 0; this.snapT = 0; this.hbT = 0; this.metaT = 0;
+      G.ui.notify(`👑 ${old && this.roomMeta.sim !== this.roomMeta.host ? 'ホスト' : old || 'ホスト'}の通信が途切れたため、あなたがホストを引き継ぎました（ゲームは続きます）`, 'lv');
+    } finally { this.promoting = false; }
+  }
+  // ホスト → ゲスト：自分が落ちている間に他の人が引き継いでいたとき
+  demote(m) {
+    const net = G.net; net.isHost = false; G.isHost = false; net.unsubRole(); this.subRole(false); this.subWorldData(false);
+    for (const c of [...G.cr.list.values()]) if (!c.tamed) G.cr.list.delete(c.id);
+    G.ui.notify(`📶 通信が途切れていた間に ${m.simName || '仲間'} がホストを引き継ぎました。そのまま遊べます`, 'lv');
+  }
+  subRole(host) {
+    const net = G.net;
+    if (host) net.subRole(net.rp('ev'), { add: (k, v) => { this.onEv(v); net.db.remove(net.rp('ev/' + k)); } });
+    else {
+      net.subRole(net.rp('ci'), { add: (k, v) => G.cr.pendingInfo.set(k, { sp: v.sp, lv: v.lv, sex: v.sx, col: v.col, alpha: v.al, area: v.ar }), chg: (k, v) => G.cr.pendingInfo.set(k, { sp: v.sp, lv: v.lv, sex: v.sx, col: v.col, alpha: v.al, area: v.ar }), rem: (k) => { G.cr.pendingInfo.delete(k); const c = G.cr.get(k); if (c && !c.tamed) G.cr.list.delete(k); } });
+      net.subRole(net.rp('cr'), { cb: (v) => v && !net.isHost && G.cr.applySnapshot(v.s || '', performance.now()) });
+      net.subRole(net.rp('tm'), { add: (k, v) => G.cr.tm.set(k, v), chg: (k, v) => G.cr.tm.set(k, v), rem: (k) => G.cr.tm.delete(k) });
+    }
+  }
+  subRoom(host) {
+    const net = G.net, me = G.code; this.members = this.members || new Map();
+    net.sub(net.rp('p'), { add: (k, v) => k !== me && this.remoteUpdate(k, v), chg: (k, v) => k !== me && this.remoteUpdate(k, v), rem: (k) => { G.remote.delete(k); const m = this.remoteModels.get(k); if (m) this.remoteModels.delete(k); for (const c of G.cr.list.values()) if (c.rider === k) { c.rider = null; c.remoteRide = false; } } });
+    net.sub(net.rp('pi'), { add: (k, v) => this.remoteInfo(k, v), chg: (k, v) => this.remoteInfo(k, v) });
+    net.sub(net.rp('mem'), { add: (k, v) => { this.members.set(k, v); if (k !== me && G.started) G.ui.notify(`👋 ${v.n} が参加しました`); G.ui.refreshParty(); }, chg: (k, v) => this.members.set(k, v), rem: (k, v) => { this.members.delete(k); if (k !== me) G.ui.notify(`${(v && v.n) || 'プレイヤー'} が${this.roomMeta && this.roomMeta.sim === k ? '落ちました' : '退出しました'}`); G.ui.refreshParty(); } });
+    net.sub(net.rp('chat'), { add: (k, v) => G.ui.chatMsg(v) });
+    net.sub(net.rp('nd'), { add: (k, v) => this.nodeNet(k, v), chg: (k, v) => this.nodeNet(k, v) });
+    net.sub(net.rp('fx'), { add: (k, v) => { if (v.by !== me) G.fx.remoteFx(v.k, v.p, v.d); } });
+    net.sub(net.rp('to/' + me), { add: (k, v) => { this.onMsg(v); net.db.remove(net.rp('to/' + me + '/' + k)); } });
+    net.sub(net.rp('meta'), { cb: (m) => this.onRoomMeta(m) });
+    this.subRole(host);
+  }
+  remoteUpdate(k, v) {
+    let r = G.remote.get(k); if (!r) { r = { code: k, x: v.x, y: v.y, z: v.z, ry: v.r || 0, name: '...', rig: new Rig(humanBones()), ph: 0 }; G.remote.set(k, r); }
+    // 受信スナップショットを時刻つきで蓄積（少し遅らせて補間 → 他プレイヤーがなめらかに動く）
+    const lt = performance.now(), st = v.t ?? lt, d = lt - st; r.off = r.off == null || d < r.off ? d : r.off + (d - r.off) * 0.02;
+    const T0 = st + r.off; r.buf = r.buf || []; if (r.buf.length && Math.hypot(v.x - r.buf[r.buf.length - 1].x, v.z - r.buf[r.buf.length - 1].z) > 40) r.buf.length = 0;
+    if (!r.buf.length || T0 > r.buf[r.buf.length - 1].t) r.buf.push({ t: T0, x: v.x, y: v.y, z: v.z, r: v.r || 0 }); if (r.buf.length > 30) r.buf.shift();
+    r.tx = v.x; r.ty = v.y; r.tz = v.z; r.tr = v.r; r.a = v.a || 0; r.h = v.h || ''; r.mt = v.m ? v.m[0] : null; r.area = v.ar || 's'; r.dead = !!(r.a & 32); r.crouch = !!(r.a & 4); r.inWater = !!(r.a & 8); r.t = performance.now();
+    if (G.isHost && v.m) { const c = G.cr.get(v.m[0]); if (c && c.tamed) { c.x = v.m[1]; c.y = v.m[2]; c.z = v.m[3]; c.ry = v.m[4]; c.rider = k; c.remoteRide = true; c.spdNow = v.m[5] || 0; c.flying = !!v.m[6]; } }
+    if (G.isHost && !v.m) for (const c of G.cr.list.values()) if (c.rider === k) { c.rider = null; c.remoteRide = false; }
+  }
+  remoteInfo(k, v) { if (k === G.code) return; const r = G.remote.get(k) || { code: k, x: 0, y: -999, z: 0, ry: 0, rig: new Rig(humanBones()), ph: 0 }; r.name = v.n; r.lvl = v.l; r.eq = v.e || {}; r.look = v.a || null; r.mkey = JSON.stringify(r.eq) + JSON.stringify(r.look); G.remote.set(k, r); }
+  nodeNet(k, v) { const n = this.world.nodes[+k]; if (!n) return; if (v > this.now()) { if (!n.dead) this.world.killNode(n, v); } else this.world.reviveNode(n); }
+  // ---------- ネットワーク補助 ----------
+  playerPositions() {
+    const p = G.player, out = [];
+    if (p) out.push({ code: G.code, hpf: p.hp / (p.maxHp || 100), x: p.pos.x, y: p.pos.y, z: p.pos.z, dead: p.dead, mt: p.mount, crouch: p.crouch, area: this.areaOf(p.pos.x, p.pos.z), inWater: p.swim || p.under || (p.mount && (G.cr.get(p.mount) || {}).swimming) });
+    for (const r of G.remote.values()) if (r.ty > -900) out.push({ code: r.code, x: r.tx ?? r.x, y: r.ty ?? r.y, z: r.tz ?? r.z, dead: r.dead, mt: r.mt, crouch: r.crouch, area: r.area, inWater: r.inWater });
+    return out;
+  }
+  areaOf(x, z) { const zn = this.world.zoneAt(x, z); if (!zn) return 's'; return zn.kind === 'cave' ? 'c' + zn.id : 'a' + zn.id; }
+  sendTo(code, msg) { if (!code) return; if (code === G.code) { this.onMsg(msg); return; } G.net.to(code, msg); }
+  giveTo(code, items, msg, raw = false) { this.sendTo(code, { t: 'give', items, m: msg }); }
+  // ---------- 部族ログ（ARK風：死亡・テイム・アルファ討伐などをパーティー全員に通知して記録） ----------
+  tribeLog(k, m) {
+    const e = { k, m, d: G.day, h: +G.tod.toFixed(3), t: this.now() };
+    try { G.net.db.push(G.net.wp('log'), e); } catch { this.onLog('l' + uid(6), e); }
+  }
+  onLog(key, e) {
+    if (!e || !e.m) return; if (this.logList.some(x => x.key === key)) return; this.logList.push({ ...e, key }); this.logList.sort((a, b) => a.t - b.t);
+    if (e.t >= (this.joinT || 0) - 3000) { G.ui.notify(e.m, e.k === 'pdeath' || e.k === 'cdeath' ? 'death' : e.k === 'alpha' || e.k === 'boss' || e.k === 'tame' ? 'lv' : ''); if (e.k === 'pdeath' || e.k === 'cdeath') G.audio && G.audio.play('hurt'); }
+    if (this.logList.length > 120) { const old = this.logList.splice(0, this.logList.length - 100); if (G.isHost) for (const o of old) try { G.net.db.remove(G.net.wp('log/' + o.key)); } catch { } }
+    G.ui.refreshParty && G.ui.refreshParty();
+  }
+  static logTime(e) { const t = ((e.h ?? 0) * 24) % 24; return `${e.d || 1}日目 ${String(Math.floor(t)).padStart(2, '0')}:${String(Math.floor((t % 1) * 60)).padStart(2, '0')}`; }
+  nameOf(code) { if (code === G.code) return G.player.name; const r = G.remote.get(code); return r && r.name || 'だれか'; }
+  broadcastNote(m, x, z, important) {
+    const me = G.player.pos; if (important || Math.hypot(me.x - x, me.z - z) < 120) G.ui.notify(m, important ? 'lv' : '');
+    if (G.net.room && G.net.isHost) for (const r of G.remote.values()) if (important || Math.hypot(r.x - x, r.z - z) < 120) G.net.to(r.code, { t: 'note', m });
+  }
+  onMsg(v) {
+    const p = G.player;
+    switch (v.t) {
+      case 'dmg': p.hurt(v.a, v.tor || 0, v.n); if (v.blur) G.ui.blur(); break;
+      case 'xp': p.addXp(v.n, false); break;
+      case 'give': for (const s of Inv.deserialize(v.items)) p.giveStack(s); if (v.m) G.ui.notify(v.m); break;
+      case 'note': G.ui.notify(v.m, v.lv ? 'lv' : ''); break;
+      case 'tp': this.teleport(v.x, v.y, v.z, v.m); break;
+      case 'tamed': p.tames++; G.audio && G.audio.play('tame'); if (v.id) setTimeout(() => G.ui.showNameTame(v.id, SPECIES[v.sp] ? SPECIES[v.sp].n : ''), 600); break;
+      case 'grabbed': p.carriedBy = v.by; if (p.mount) p.dismount(true); G.ui.notify(`🦅 ${v.n} につかまれた！`); break;
+      case 'dropped': p.carriedBy = null; p.vel.y = 0; G.ui.notify('🦅 放された'); break;
+      case 'kill': p.kills++; break;
+      case 'bossWin': this.bossReward(v.boss); break;
+      case 'mountFail': if (p.mount) { p.mount = null; G.ui.notify(v.m || '乗れませんでした'); } break;
+    }
+  }
+  onEv(e) { // ホスト：クライアントからのイベント
+    const C = G.cr;
+    switch (e.t) {
+      case 'eggTheft': C.eggTheft(e, e.from); break;
+      case 'hit': C.applyHit(e); break; case 'carcass': C.applyCarcass(e); break; case 'feed': C.applyFeed(e); break; case 'take': C.applyTake(e); break; case 'narc': C.applyNarc(e); break;
+      case 'cmd': C.applyCmd(e); break; case 'mount': { const c = C.get(e.id); if (!c || (c.rider && c.rider !== e.from) || !C.hasSaddle(c)) this.sendTo(e.from, { t: 'mountFail' }); else C.applyMount(e); break; }
+      case 'dismount': C.applyDismount(e); break; case 'grab': C.applyGrab(e); break; case 'rideAtk': C.applyRideAtk(e); break; case 'dinoGive': C.applyDinoGive(e); break;
+      case 'summon': this.startBoss(e.boss, e.ob, e.from); break;
+      case 'egg': this.hostPlaceEgg(e.e); break; case 'takeEgg': this.hostTakeEgg(e.id, e.from); break;
+    }
+  }
+  netCreatureInfo(c) { if (!G.net.room || !G.net.isHost || c.tamed) return; G.net.db.set(G.net.rp('ci/' + c.id), { sp: c.sp, lv: c.lv, sx: c.sex, col: c.col, al: c.alpha ? 1 : 0, ar: c.area }); }
+  netCreatureGone(id) { if (G.net.room && G.net.isHost) G.net.db.remove(G.net.rp('ci/' + id)); }
+  netTame(c, d) { if (!G.isHost) return; G.net.db.set(G.net.wp('tames/' + c.id), d); }
+  netTameRemove(id) { if (!G.isHost) return; G.net.db.remove(G.net.wp('tames/' + id)); }
+  netStruct(id, d) { G.build.set(id, { ...d }); G.net.db.set(G.net.wp('st/' + id), d); }
+  netStructUpdate(id, patch) { const s = G.build.st.get(id); if (s) { Object.assign(s, patch); if (patch.inv) s.inv = Inv.norm(patch.inv); G.build.set(id, s); } G.net.db.update(G.net.wp('st/' + id), patch); }
+  netStructRemove(id) { G.build.del(id); G.net.db.remove(G.net.wp('st/' + id)); }
+  netDrop(id, d) { G.build.drops.set(id, { ...d, items: Inv.norm(d.items) }); G.net.db.set(G.net.wp('drops/' + id), d); }
+  netDropRemove(id) { G.build.drops.delete(id); G.net.db.remove(G.net.wp('drops/' + id)); }
+  netDropUpdate(id, items) { const d = G.build.drops.get(id); if (!d) return; if (d.kind === 'nest' && d.sp) G.net.ev({ t: 'eggTheft', sp: d.sp, x: d.x, z: d.z, from: G.code }, (e) => G.cr.eggTheft(e, G.code)); /* 巣の卵を取った */ if (!items.length) return this.netDropRemove(id); d.items = items; G.net.db.update(G.net.wp('drops/' + id), { items: Inv.serialize(items) }); }
+  netEgg(e, removed) { if (!G.isHost) return; if (removed) G.net.db.remove(G.net.wp('eggs/' + e.id)); else G.net.db.set(G.net.wp('eggs/' + e.id), { sp: e.sp, w: e.w, col: e.col, lv: e.lv, mut: e.mut || 0, owner: e.owner, x: e.x, y: e.y, z: e.z, inc: +e.inc.toFixed(3), hp: +e.hp.toFixed(3), size: e.size, temp: Math.round(e.temp || 0) }); }
+  placeEgg(d) { G.net.ev({ t: 'egg', e: d }, (e) => this.hostPlaceEgg(e.e)); }
+  hostPlaceEgg(d) { const id = 'e' + uid(8); const e = { ...d, id, inc: d.inc || 0, hp: d.hp ?? 1 }; G.cr.eggs.set(id, e); this.netEgg(e); }
+  hostTakeEgg(id, from) { const e = G.cr.eggs.get(id); if (!e) return; G.cr.eggs.delete(id); this.netEgg(e, true); const data = { sp: e.sp, w: e.w, col: e.col, lv: e.lv, mut: e.mut, owner: e.owner, inc: e.inc, hp: e.hp, size: e.size }; this.giveTo(from, [{ id: 'fegg', q: 1, x: data }], `${SPECIES[e.sp].n}の受精卵を拾った`); }
+  netFx(k, p, d) { if (G.net.room) { const key = G.net.db.push(G.net.rp('fx'), { k, p: { x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1) }, d: d || null, by: G.code }); setTimeout(() => G.net.db.remove(G.net.rp('fx/' + key)), 3000); } G.fx.remoteFx(k, p, d); }
+  netNodeDead(n) { if (G.net.room) G.net.db.set(G.net.rp('nd/' + n.id), n.resp); }
+  shareXp() { }
+  saveSoon() { this.saveT = Math.min(this.saveT, 2); }
+  async save() {
+    if (!G.code || !G.player) return; const d = G.player.serialize();
+    try { localStorage.setItem('primal_char_' + G.code, JSON.stringify(d)); } catch { }
+    try { await G.net.saveChar(G.code, d); } catch (e) { console.warn('save failed', e); }
+    if (G.isHost) { try { await G.net.db.set(G.net.wp('meta'), { tod: +G.tod.toFixed(4), day: G.day, upd: this.now(), w: G.weather.type }); } catch { } }
+  }
+  // ---------- テレポート ----------
+  teleport(x, y, z, msg) { const p = G.player; if (p.mount) p.dismount(true); p.pos = { x, y: y + 0.5, z }; p.vel = { x: 0, y: 0, z: 0 }; p.zone = this.world.zoneAt(x, z); this.fadeT = 1; if (msg) G.ui.notify(msg, 'lv'); }
+  // ---------- ループ ----------
+  loop(t) {
+    requestAnimationFrame((tt) => this.loop(tt)); this.lastLoop = performance.now();
+    let dt = (t - this.last) / 1000; this.last = t; if (!(dt > 0)) dt = 0.016;
+    if (dt < 0.25 && this.adaptive) this.adapt(dt);
+    dt = Math.min(dt, 0.05);
+    G.dt = dt; G.t += dt;
+    try { this.update(dt); this.render(dt); } catch (e) { console.error(e); if (!this.errShown) { this.errShown = true; G.ui.notify('エラー: ' + e.message); } }
+  }
+  bgTick() {
+    if (!G.isHost || !G.net.room) return; const now = performance.now(); if (now - (this.lastLoop || 0) < 400 || now - this.last < 200) return; // 描画ループが止まっている/極端に遅いときだけ
+    const dt = Math.min((now - this.last) / 1000, 0.5); this.last = now; const n = Math.ceil(dt / 0.05);
+    try { for (let k = 0; k < n; k++) { G.dt = dt / n; G.t += dt / n; this.update(dt / n); } } catch (e) { console.warn(e); }
+  }
+  // 動的解像度：処理が重いときは解像度→草→影の順に下げて、なめらかな動きを優先
+  adapt(dt) {
+    this.ft = this.ft == null ? dt : this.ft * 0.94 + dt * 0.06; this.adT = (this.adT || 0) + dt; if (this.adT < 1.5) return; this.adT = 0;
+    const R = this.R, max = this.maxPR, min = Math.min(max, 0.6);
+    if (this.ft > 0.026) {
+      if (R.pixelRatio > min + 0.01) R.pixelRatio = Math.max(min, R.pixelRatio - 0.1);
+      else if (this.grassR > 14) this.grassR = Math.round(this.grassR * 0.7);
+      else if (this.shCfg[0] && this.ft > 0.03) { this.shCfg = [0, 0]; }
+    } else if (this.ft < 0.0178 && R.pixelRatio < max) R.pixelRatio = Math.min(max, R.pixelRatio + 0.05);
+  }
+  update(dt) {
+    const inp = G.input.poll(); const p = G.player;
+    G.ui.handleKeys(inp.ui);
+    if (inp.ui.cam) { this.fp = !this.fp; G.settings.fpv = this.fp; try { localStorage.setItem('primal_settings', JSON.stringify(G.settings)); } catch { } G.ui.notify(this.fp ? '👁️ 一人称視点' : '🎥 三人称視点'); }
+    if (inp.ui.drop) { const h = p.held(); if (h) p.drop(h.u, item(h.id).st > 1 ? 1 : null); }
+    // 時間
+    if (G.isHost) { G.tod += dt / G.DAY_LEN; if (G.tod >= 1) { G.tod -= 1; G.day++; } } else G.tod = (G.tod + dt / G.DAY_LEN) % 1;
+    p.update(dt, inp);
+    // 生物
+    if (G.isHost) { G.cr.updateHost(dt); G.cr.flushTames(dt); G.build.tickStations(dt); this.hostTick(dt); }
+    else G.cr.interpolate(dt);
+    this.world.nodeT = (this.world.nodeT || 0) + dt; if (this.world.nodeT > 3) { this.world.nodeT = 0; this.world.updateNodes(this.now()); }
+    // 他プレイヤー補間
+    const rt = performance.now() - 140;
+    for (const r of G.remote.values()) {
+      if (r.tx == null) continue; const B = r.buf || []; let tx = r.tx, ty = r.ty, tz = r.tz, tr = r.tr || 0;
+      if (B.length >= 2) {
+        let i = B.length - 1; while (i > 0 && B[i - 1].t > rt) i--;
+        const a = B[Math.max(0, i - 1)], b = B[i];
+        if (rt <= b.t && b.t > a.t) { const f = clamp((rt - a.t) / (b.t - a.t), 0, 1); tx = lerp(a.x, b.x, f); ty = lerp(a.y, b.y, f); tz = lerp(a.z, b.z, f); tr = a.r + angDiff(a.r, b.r) * f; }
+        else { const L = B[B.length - 1], P = B[B.length - 2], ex = clamp((rt - L.t) / Math.max(1, L.t - P.t), 0, 2.5); tx = L.x + (L.x - P.x) * ex; ty = L.y + (L.y - P.y) * ex; tz = L.z + (L.z - P.z) * ex; tr = L.r; }
+      }
+      const px = r.x, pz = r.z, k = Math.min(1, dt * 18); r.x += (tx - r.x) * k; r.y += (ty - r.y) * k; r.z += (tz - r.z) * k; r.ry += angDiff(r.ry, tr) * Math.min(1, dt * 12);
+      const sp = Math.hypot(r.x - px, r.z - pz) / Math.max(dt, 1e-3); r.spd = (r.spd || 0) + (Math.min(sp, 14) - (r.spd || 0)) * Math.min(1, dt * 6);
+      r.ph += dt * r.spd * 1.6;
+    }
+    if (G.isHost) G.weather.hostTick(dt);
+    G.weather.update(dt); G.life.update(dt);
+    G.decor.update(p.pos.x, p.pos.z, p.zone ? 0 : this.grassR);
+    if (!p.zone) this.world.updateNear(p.pos.x, p.pos.z);
+    // アルファ接近の警告
+    this.alphaChk = (this.alphaChk || 0) - dt; if (this.alphaChk <= 0 && !p.dead) { this.alphaChk = 1; this.alphaWarn = this.alphaWarn || {};
+      for (const c of G.cr.list.values()) if (c.alpha && !c.dead && !c.tamed && Math.hypot(c.x - p.pos.x, c.z - p.pos.z) < 75 && G.t - (this.alphaWarn[c.id] || -999) > 180) { this.alphaWarn[c.id] = G.t; G.ui.notify(`⚠️ アルファ・${SPECIES[c.sp].n}（Lv${c.lv}）が近くにいる！ 赤いオーラに注意`, 'death'); G.audio && G.audio.play3d && G.audio.play3d('roar', c.x, c.y, c.z, 1, 0.6); } }
+    G.fx.update(dt);
+    this.updateEffects(dt);
+    this.shake = Math.max(0, this.shake - dt * 1.5);
+    this.netTick(dt); this.electionTick(dt);
+    // 応答のない他プレイヤー（通信が切れた人）を片付ける
+    this.ghostT = (this.ghostT || 0) - dt; if (this.ghostT <= 0) { this.ghostT = 2; const now = performance.now(); for (const [k, r] of G.remote) if (r.t && now - r.t > 15000) { G.remote.delete(k); if (this.members) this.members.delete(k); for (const c of G.cr.list.values()) if (c.rider === k) { c.rider = null; c.remoteRide = false; } } }
+    // ターゲット
+    this.target = p.dead || p.ko || p.mount ? null : this.pickTarget(this.aimRay(), 3.2, false);
+    // 保存
+    this.saveT -= dt; if (this.saveT <= 0) { this.saveT = 20; this.save(); }
+    if (this.fadeT > 0) this.fadeT -= dt * 1.5;
+    G.ui.update(dt);
+  }
+  hostTick(dt) {
+    // 補給物資
+    this.supplyT -= dt; if (this.supplyT <= 0) { this.supplyT = rnd(360, 600); this.spawnSupply(); }
+    this.crateT -= dt; if (this.crateT <= 0) { this.crateT = 300; this.caveCrates(); }
+    // ボス戦の監視
+    if (this.boss) this.bossTick(dt);
+  }
+  spawnSupply(x, z, col) {
+    if (x == null) { const p = G.cr.randomLand(); if (!p) return; x = p.x; z = p.z; const tiers = TIER_OF[biomeKey(p.b)] || [0xffffff]; col = pick(tiers); }
+    const items = []; const tab = LOOT[col]; for (let k = 0; k < 4; k++) { const [id, q] = pick(tab); const it = item(id); items.push(Inv.newStack(id, it.st > 1 ? Math.max(1, Math.round(q * rnd(0.5, 1.2))) : 1)); }
+    const id = 'd' + uid(9); const y = this.world.groundH(x, z); this.netDrop(id, { x, y, z, kind: 'supply', col, items: Inv.serialize(items), exp: this.now() + 900000, ry: Math.random() * 6 });
+  }
+  caveCrates() {
+    for (const cv of this.world.caves) {
+      // アーティファクトのない崖のダンジョンは、最奥と途中の部屋にお宝（補給物資）がある
+      const spots = cv.ent.art ? [cv.rooms[Math.max(1, cv.rooms.length - 2)]] : [cv.rooms[cv.rooms.length - 1], cv.rooms[Math.floor(cv.rooms.length / 2)]];
+      for (const r of spots) {
+        const x = cv.ox + (r.x + r.w / 2 + 1) * cv.C, z = cv.oz + (r.z + r.h / 2) * cv.C; let has = false;
+        for (const d of G.build.drops.values()) if (d.kind === 'supply' && Math.hypot(d.x - x, d.z - z) < 8) has = true; if (has) continue;
+        const col = [0x40ff40, 0x40a0ff, 0xc060ff, 0xffe040, 0xff4040][Math.min(4, cv.ent.diff + (cv.ent.art ? 0 : 1))]; this.spawnSupply(x, z, col);
+      }
+    }
+  }
+  netTick(dt) {
+    const net = G.net; if (!net.room) return; const p = G.player;
+    this.netT -= dt;
+    if (this.netT <= 0) {
+      this.netT = 0.1; const h = p.heldItem();
+      const a = (p.moving > 0.5 ? (p.sprint ? 2 : 1) : 0) | (p.crouch ? 4 : 0) | (p.swim || p.under ? 8 : 0) | (p.atkT > 0 ? 16 : 0) | (p.dead ? 32 : 0) | (p.ko ? 64 : 0);
+      const st = { x: +p.pos.x.toFixed(2), y: +p.pos.y.toFixed(2), z: +p.pos.z.toFixed(2), r: +p.yaw.toFixed(2), a, h: h ? h.id : '', ar: this.areaOf(p.pos.x, p.pos.z) };
+      if (p.mount) { const c = G.cr.get(p.mount); if (c) st.m = [c.id, +c.x.toFixed(2), +c.y.toFixed(2), +c.z.toFixed(2), +c.ry.toFixed(2), +(c.spdNow || 0).toFixed(1), c.flying ? 1 : 0]; }
+      const js = JSON.stringify(st); if (js !== this.lastSent || (this.sentT || 0) > 1) { st.t = Math.round(performance.now()); net.db.set(net.rp('p/' + G.code), st); this.lastSent = js; this.sentT = 0; } else this.sentT = (this.sentT || 0) + 0.1;
+      const info = { n: p.name, l: p.lvl, e: p.equipColors(), a: p.look || null }; const ij = JSON.stringify(info); if (ij !== this.lastInfo) { net.db.set(net.rp('pi/' + G.code), info); this.lastInfo = ij; }
+    }
+    // ホストの生存確認（2秒ごと）。止まったら仲間が自動で引き継ぐ
+    if (net.isHost) { this.hbT = (this.hbT || 0) - dt; if (this.hbT <= 0 || this.lastW !== G.weather.type) { this.hbT = 2; this.lastW = G.weather.type; net.db.update(net.rp('meta'), { hb: this.now(), tod: +G.tod.toFixed(4), day: G.day, boss: this.boss || null, w: G.weather.type, wd: +G.weather.windDir.toFixed(2) }); } }
+    if (net.isHost && G.remote.size) {
+      this.snapT -= dt; if (this.snapT <= 0) { this.snapT = 0.2; const pls = this.playerPositions().filter(q => q.code !== G.code); if (pls.length) net.db.set(net.rp('cr'), { s: G.cr.snapshot(pls) }); }
+      this.tmT -= dt; if (this.tmT <= 0) { this.tmT = 1; for (const c of G.cr.list.values()) if (c.ko && c.tame) { const st = calcStats(c); net.db.set(net.rp('tm/' + c.id), { tor: Math.round(c.tor), tm: Math.round(st.tor), pr: +c.tame.prog.toFixed(3), ef: +c.tame.eff.toFixed(3), inv: Inv.serialize(c.inv) }); c.tmSent = true; } else if (c.tmSent) { c.tmSent = false; net.db.remove(net.rp('tm/' + c.id)); } }
+    }
+  }
+  // ---------- 環境 ----------
+  dayHeat() { const sunY = Math.sin((G.tod - 0.25) * Math.PI * 2); return lerp(-7, 4, clamp(sunY * 1.5 + 0.5, 0, 1)); }
+  env() {
+    const a = (G.tod - 0.25) * Math.PI * 2, sy = Math.sin(a), sx = Math.cos(a);
+    const sun = [sx * 0.85, sy, 0.35]; const l = Math.hypot(...sun); sun[0] /= l; sun[1] /= l; sun[2] /= l;
+    const day = clamp(sy * 3 + 0.35, 0, 1), dusk = clamp(1 - Math.abs(sy) * 4, 0, 1) * (sy > -0.25 ? 1 : 0); this.night = 1 - day;
+    const W = G.weather, wc = W.cur, cloud = wc.cloud, overcast = clamp((cloud - 0.35) / 0.65, 0, 1), flash = W.flash;
+    const mix3 = (a1, b1, t) => [lerp(a1[0], b1[0], t), lerp(a1[1], b1[1], t), lerp(a1[2], b1[2], t)];
+    let skyTop = mix3([0.015, 0.025, 0.07], [0.2, 0.42, 0.82], day), skyHor = mix3([0.04, 0.06, 0.12], [0.66, 0.79, 0.95], day);
+    skyHor = mix3(skyHor, [1.0, 0.56, 0.3], dusk * 0.7 * (1 - overcast * 0.7)); skyTop = mix3(skyTop, [0.32, 0.3, 0.5], dusk * 0.35);
+    const grey = (c, k) => { const m = (c[0] + c[1] + c[2]) / 3; return mix3(c, [m, m, m * 1.04], k); };
+    skyTop = grey(skyTop, overcast * 0.85).map(v => v * (1 - overcast * 0.35)); skyHor = grey(skyHor, overcast * 0.8).map(v => v * (1 - overcast * 0.25));
+    const moon = [-sun[0], -sun[1], 0.35];
+    const sunUp = clamp(sy * 4, 0, 1);
+    let sunCol = sy > 0 ? mix3([1.5, 0.75, 0.38], [1.75, 1.65, 1.48], clamp(sy * 2.5, 0, 1)).map(v => v * sunUp) : [0.16, 0.21, 0.36].map(v => v * clamp(-sy * 3, 0, 1));
+    sunCol = sunCol.map(v => v * wc.sun);
+    const lightDir = sy > 0 ? sun : [moon[0], -moon[1] > 0 ? -moon[1] : 0.3, moon[2]];
+    let skyA = mix3([0.05, 0.065, 0.12], [0.4, 0.46, 0.6], day), gnd = mix3([0.03, 0.03, 0.04], [0.22, 0.2, 0.16], day);
+    skyA = mix3(skyA, [0.6, 0.45, 0.4], dusk * 0.25); skyA = grey(skyA, overcast * 0.6).map(v => v * (1 + overcast * 0.2 * day));
+    let fogCol = skyHor, fogNear = this.viewDist * 0.5, fogFar = this.farDist, indoor = 0, expo = lerp(1.5, 1.0, day);
+    const p = G.player, zone = p ? this.world.zoneAt(p.pos.x, p.pos.z) : null;
+    const camY = this.cam ? this.cam[1] : 10;
+    let cloudCol = mix3([0.08, 0.09, 0.14], [0.96, 0.96, 0.98], day); cloudCol = mix3(cloudCol, [1, 0.62, 0.42], dusk * 0.6); cloudCol = cloudCol.map(v => v * (1 - overcast * 0.4));
+    let wet = 0, wind = wc.wind, wave = 0.8 + wc.wind * 0.6;
+    if (zone && zone.kind === 'cave') { this.world.ensureCave(zone); indoor = 1; sunCol = [0, 0, 0];
+      // 入口近くは外の光が回り込み、奥へ進むほど真っ暗に近づく（光と闇のコントラスト）
+      const en = zone.entrance, de = en && p ? Math.hypot(p.pos.x - en.x, p.pos.z - en.z) : 99, k = 1 - Math.min(1, Math.max(0, (de - 4) / 34));
+      skyA = mix3([0.1, 0.095, 0.11], [0.26, 0.27, 0.3], k * k); gnd = mix3([0.06, 0.05, 0.05], [0.13, 0.12, 0.11], k * k); fogCol = mix3([0.015, 0.015, 0.02], [0.09, 0.1, 0.11], k * k); fogNear = 8; fogFar = 70; expo = 1.15 + (1 - k) * 0.2; if (zone.id === 4) { fogCol = [0.12, 0.03, 0.01]; skyA = [0.25, 0.1, 0.06]; } }
+    else if (zone && zone.kind === 'arena') { skyTop = zone.sky; skyHor = zone.sky.map(v => v * 1.5 + 0.05); fogCol = skyHor; fogNear = 80; fogFar = 300; sunCol = [1.6, 1.4, 1.2]; skyA = [0.45, 0.42, 0.48]; expo = 1; }
+    else {
+      fogNear *= lerp(1, wc.fog, 0.9); fogFar *= wc.fog; fogCol = grey(fogCol, (1 - wc.fog) * 0.8);
+      if (W.type === 'fog') { fogNear = 4; }
+      const P = W.localPrecip(); if (P.kind === 'rain') wet = P.i; else if (wc.pr > 0.3 && P.kind !== 'snow' && P.kind !== 'ash') wet = wc.pr * 0.4;
+      const b = p ? this.world.biomeAt(p.pos.x, p.pos.z) : 0;
+      if (b === B.VOLCANO) { fogCol = mix3(fogCol, [0.42, 0.3, 0.25], 0.5); fogNear *= 0.6; fogFar *= 0.75; skyHor = mix3(skyHor, [0.5, 0.33, 0.25], 0.4); }
+      if (b === B.SWAMP) { fogCol = mix3(fogCol, [0.42, 0.48, 0.38], 0.35); fogNear *= 0.5; fogFar *= 0.8; }
+      if (flash > 0) { expo += flash * 2.2; skyTop = skyTop.map(v => v + flash * 0.5); skyHor = skyHor.map(v => v + flash * 0.4); fogCol = fogCol.map(v => v + flash * 0.3); }
+      if (camY < SEA - 0.2) { fogCol = [0.04, 0.18, 0.26]; fogNear = 1; fogFar = 45; }
+    }
+    // ライト
+    const lights = []; const cx = p ? p.pos.x : 0, cz = p ? p.pos.z : 0;
+    G.build.lights(cx, cz, lights);
+    const h = p && p.heldItem(); if (h && h.light && !p.dead) lights.push({ x: p.pos.x, y: p.pos.y + 1.8, z: p.pos.z, r: 18, c: [1.1, 0.62, 0.26].map(v => v * (0.9 + Math.sin(G.t * 11) * 0.06)), d: 0 });
+    for (const r of G.remote.values()) if (r.h === 'torch') lights.push({ x: r.x, y: r.y + 1.8, z: r.z, r: 16, c: [1.1, 0.62, 0.26], d: (r.x - cx) ** 2 + (r.z - cz) ** 2 });
+    if (zone && zone.kind === 'cave') for (const L of zone.lights) lights.push({ ...L, d: (L.x - cx) ** 2 + (L.z - cz) ** 2 });
+    if (zone && zone.kind === 'cave') lights.push({ x: cx, y: p.pos.y + 3, z: cz, r: 12, c: [0.3, 0.29, 0.33], d: 0.1 });
+    for (const c of G.cr.list.values()) if ((c.alpha || c.packLead) && !c.dead && (c.x - cx) ** 2 + (c.z - cz) ** 2 < 3600) lights.push({ x: c.x, y: c.y + 2, z: c.z, r: 9 + SPECIES[c.sp].r * 3, c: [1.3, 0.2, 0.05].map(v => v * (0.8 + Math.sin(G.t * 3) * 0.2)), d: (c.x - cx) ** 2 + (c.z - cz) ** 2 });
+    for (const o of this.world.obelisks) lights.push({ x: o.x, y: o.y + 4, z: o.z, r: 26, c: hexToRgb(o.col).map(v => v * 0.6), d: (o.x - cx) ** 2 + (o.z - cz) ** 2 });
+    if (!zone) { const cr = this.world.crater; if (cr) lights.push({ x: cr.x, y: cr.y + 6, z: cr.z, r: 60, c: [1.4, 0.45, 0.1], d: (cr.x - cx) ** 2 + (cr.z - cz) ** 2 }); for (const s of this.world.springs) lights.push({ x: s.x, y: s.y + 1, z: s.z, r: 6, c: [0.1, 0.2, 0.25], d: (s.x - cx) ** 2 + (s.z - cz) ** 2 + 400 }); }
+    lights.sort((a1, b1) => a1.d - b1.d); lights.length = Math.min(lights.length, 8);
+    // 低くたまる霧：夜明け前後・雨・湿地で濃くなる
+    const dawn = Math.max(0, 1 - Math.abs(G.tod - 0.255) / 0.07), wt = G.weather.type, inSwamp = this.world.biomeAt(G.player.pos.x, G.player.pos.z) === B.SWAMP;
+    const mist = G.player.zone ? 0 : Math.min(1.4, dawn * 1.0 + (wt === 'rain' || wt === 'storm' ? 0.45 : wt === 'fog' ? 1.0 : wt === 'cloudy' ? 0.12 : 0) + (inSwamp ? 0.4 : 0) + 0.06);
+    return { mist: G.settings.lite ? mist * 0.5 : mist, mat: G.settings.lite ? 0 : 1, sunDir: lightDir, sunVis: sun, sunCol, sunDiscCol: sy > -0.05 ? [1, 0.85, 0.6].map(v => v * (1 - overcast * 0.9)) : [0, 0, 0], sky: skyA, gnd, fogCol, fogNear, fogFar, skyTop, skyHor, night: this.night, moonDir: moon, time: G.t, lights, indoor, cloud: zone ? 0 : cloud, cloudCol, expo, wet, wind, grassR: this.grassR, wave, sunUp: sy > 0 ? sunUp : clamp(-sy * 3, 0, 1) * 0.5 };
+  }
+  updateEffects(dt) {
+    const p = G.player;
+    for (const [, s] of G.build.near(p.pos.x, p.pos.z, 40)) { if (!s.on) continue; if (s.t === 'campfire') G.fx.fire(s.x, s.y + 0.2, s.z, 1); else if (s.t === 'torchstand') G.fx.fire(s.x, s.y + 2.35, s.z, Math.random() < 0.5 ? 1 : 0); else if (s.t === 'forge' && Math.random() < 0.3) G.fx.fire(s.x, s.y + 1.0, s.z + 0.6, 1); }
+    const h = p.heldItem(); if (h && h.light && !p.dead && this.handPos) G.fx.fire(this.handPos[0], this.handPos[1], this.handPos[2], Math.random() < 0.6 ? 1 : 0);
+    if (p.under && Math.random() < dt * 3) G.fx.p(p.pos.x, p.pos.y + 1.6, p.pos.z, 0, 1.2, 0, 1.5, [0.8, 0.9, 1], 0.5, 0.08, true);
+    if (p.zone && p.zone.id === 'dragon' && Math.random() < 0.5) G.fx.p(p.pos.x + rnd(-40, 40), p.zone.y, p.pos.z + rnd(-40, 40), 0, rnd(2, 5), 0, 2, [1, 0.4, 0.1], 0.8, 0.2, true);
+  }
+  // ---------- カメラ・照準 ----------
+  updateCamera() {
+    const p = G.player, I = G.input.I; let tx = p.pos.x, ty = p.pos.y + (p.crouch ? 1.1 : 1.6), tz = p.pos.z; let dist = this.camDist;
+    if (p.mount) { const c = G.cr.get(p.mount); if (c) { const s = SPECIES[c.sp], sc = G.cr.scaleOf(c); dist = 3 + s.h * sc * 1.2 + s.r * sc; ty = p.pos.y + 1.2; } }
+    else dist = G.settings.view === 1 ? 2.6 : G.settings.view === 3 ? 4.2 : 6;
+    if (p.ko || p.dead) dist = 5;
+    const yaw = I.camYaw, pitch = I.camPitch; const fx = Math.sin(yaw) * Math.cos(pitch), fy = Math.sin(pitch), fz = Math.cos(yaw) * Math.cos(pitch);
+    let ex, ey, ez;
+    const zone = p.zone;
+    if (this.fp && !p.mount) { ex = tx + fx * 0.25; ey = ty + 0.1; ez = tz + fz * 0.25; this.camDist = 0; }
+    else {
+      const rx = -Math.cos(yaw) * 0.55, rz = Math.sin(yaw) * 0.55; tx += rx; tz += rz;
+      let d = dist; for (let s = 0.4; s <= dist; s += 0.3) { const x = tx - fx * s, y = ty - fy * s, z = tz - fz * s; const g = this.world.groundH(x, z) + 0.25; if (y < g || (zone && zone.kind === 'cave' && (y > zone.y + zone.height * 0.42 + 0.8 + (this.world.caveSolid(zone, x + 3, z) || this.world.caveSolid(zone, x - 3, z) || this.world.caveSolid(zone, x, z + 3) || this.world.caveSolid(zone, x, z - 3) ? 0 : 2.5) || this.world.caveSolid(zone, x + 1.5, z) || this.world.caveSolid(zone, x - 1.5, z) || this.world.caveSolid(zone, x, z + 1.5) || this.world.caveSolid(zone, x, z - 1.5)))) { d = s - 0.3; break; } } // 洞窟：ゴツゴツした壁と低い天井の中にカメラが入らないように
+      ex = tx - fx * d; ey = ty - fy * d; ez = tz - fz * d; this.camDist = d;
+    }
+    if (this.shake > 0.005) { const k = this.shake * 0.35; ex += Math.sin(G.t * 53) * k; ey += Math.sin(G.t * 61 + 1) * k; ez += Math.cos(G.t * 47) * k; }
+    this.cam = [ex, ey, ez]; this.camF = [fx, fy, fz];
+    G.audio && G.audio.listen && G.audio.listen(this.cam, this.camF);
+    const fov = (G.settings.fov + (p.sprint ? 6 : 0)) * Math.PI / 180;
+    this.R.setCamera(ex, ey, ez, ex + fx, ey + fy, ez + fz, fov, 0.15, zone && zone.kind === 'cave' ? 200 : 2600);
+  }
+  aimRay() { if (!this.cam) return { o: [G.player.pos.x, G.player.pos.y + 1.6, G.player.pos.z], d: [Math.sin(G.player.yaw), 0, Math.cos(G.player.yaw)] }; return { o: this.cam, d: this.camF }; }
+  aimPoint(ray, max) {
+    const W = this.world; const hit = W.raycast(ray.o[0], ray.o[1], ray.o[2], ray.d[0], ray.d[1], ray.d[2], max, 0.5);
+    let best = hit ? hit.t : max;
+    for (const c of G.cr.list.values()) { if (c.rider === G.code || c.dead) continue; const s = SPECIES[c.sp], sc = G.cr.scaleOf(c); const t = raySphere(ray, c.x, c.y + s.h * sc * 0.5, c.z, Math.max(s.r, s.h * 0.45) * sc); if (t != null && t > this.camDist + 0.3 && t < best) best = t; }
+    return { x: ray.o[0] + ray.d[0] * best, y: ray.o[1] + ray.d[1] * best, z: ray.o[2] + ray.d[2] * best };
+  }
+  pickTarget(ray, reach, attack) {
+    const p = G.player, pp = p.mount ? G.cr.seatPos(G.cr.get(p.mount) || { x: p.pos.x, y: p.pos.y, z: p.pos.z, ry: 0, sp: 'dodo', col: [0, 0, 0] }) : p.pos, cands = [];
+    const add = (k, o, x, y, z, r, label) => { const d = Math.hypot(x - pp.x, z - pp.z) - r; if (d > reach || Math.abs(y - pp.y) > reach + r + 2.5) return; cands.push({ k, o, p: { x, y, z }, r, label, d }); };
+    const area = this.areaOf(pp.x, pp.z);
+    for (const c of G.cr.list.values()) { if (c.rider === G.code) continue; if (this.areaOf(c.x, c.z) !== area) continue; const s = SPECIES[c.sp], sc = G.cr.scaleOf(c); add('cr', c, c.x, c.y + s.h * sc * 0.5, c.z, Math.max(s.r, s.h * 0.4) * sc, c.name || s.n); }
+    for (const n of this.world.nodesNear(pp.x, pp.z, reach + 3)) { const N = NODE[n.t]; if (!attack && !['bush', 'pebble', 'fiber'].includes(N.kind)) continue; add('node', n, n.x, n.y + Math.min(N.h * n.s, 2.5) * 0.5, n.z, Math.max(N.r * n.s, 0.6), N.n); }
+    if (!attack) {
+      for (const [id, s] of G.build.near(pp.x, pp.z, reach + 2)) { const pt = partOf(s.t); if (['found', 'ceil', 'pillar', 'ramp', 'wall'].includes(pt) || pt === 'window') continue; add('st', { id, s }, s.x, s.y + (pt === 'door' || pt === 'gate' ? 1.2 : 0.6), s.z, pt === 'gateway' || pt === 'gate' ? 3 : 1.0, structName(s.t)); }
+      for (const [id, d] of G.build.drops) add('drop', { id, d }, d.x, d.y + 0.4, d.z, 0.8, d.kind === 'bag' ? `${d.name || ''}の遺体バッグ` : d.kind === 'supply' ? '補給物資' : d.kind === 'nest' ? `${d.name || '巣'}（卵を取ると親が怒る）` : 'アイテム');
+      for (const e of G.cr.eggs.values()) add('egg', e, e.x, e.y + 0.3, e.z, 0.5, `${SPECIES[e.sp].n}の受精卵`);
+      for (const n of this.world.notes) if (!p.notes.has(n.id)) add('note', n, n.x, n.y + 1, n.z, 0.8, 'エクスプローラーノート');
+      for (const o of this.world.obelisks) add('ob', o, o.x, o.y + 2, o.z, 3, o.n);
+      for (const c of this.world.caveEntrances) add('cave', c, c.x, c.y + 3, c.z, 4, c.n);
+      for (const cv of this.world.caves) { add('exit', cv, cv.exitPos.x, cv.y + 3, cv.exitPos.z, 3, '洞窟の出口'); if (cv.ent.art) add('art', cv, cv.artPos.x, cv.y + 1.6, cv.artPos.z, 1.2, item(cv.ent.art).n); }
+      for (const a of this.world.arenas) if (this.boss && this.boss.won) add('arenaExit', a, a.x, a.y + 1, a.z, 4, '帰還の光');
+    }
+    if (!cands.length) return null;
+    let best = null, bt = 1e9;
+    for (const c of cands) { const t = raySphere(ray, c.p.x, c.p.y, c.p.z, c.r + 0.35); if (t != null && t < bt) { bt = t; best = c; } }
+    if (best) return best;
+    const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw); let bd = 1e9;
+    for (const c of cands) { const dx = c.p.x - pp.x, dz = c.p.z - pp.z, l = Math.hypot(dx, dz) || 1; if ((dx * fx + dz * fz) / l < 0.35 && c.d > 0.5) continue; if (c.d < bd && c.d < reach * 0.85) { bd = c.d; best = c; } }
+    return best;
+  }
+  doInteract(t) {
+    const p = G.player;
+    switch (t.k) {
+      case 'node': { const n = t.o; const yl = nodeYield(n, 'hand', 1); for (const [id, q] of yl) p.give(id, q); this.world.damageNode(n, NODE[n.t].kind === 'pebble' ? 99 : 1); p.addXp(0.5); G.audio && G.audio.play('pickup', 1, 1, { mat: NODE[n.t].kind === 'pebble' ? 'stone' : NODE[n.t].kind === 'tree' ? 'wood' : 'cloth' }); break; }
+      case 'cr': { const c = t.o; if (c.dead) { G.ui.notify('武器や道具で攻撃すると肉や皮を採取できます'); break; } if (c.ko && !c.tamed) { G.ui.openTaming(c); break; } if (c.tamed) { G.ui.showDinoWheel(c); break; } G.ui.notify(`${SPECIES[c.sp].n}（Lv${c.lv}）`); break; }
+      case 'st': { const { id, s } = t.o; const pt = partOf(s.t); if (pt === 'door' || pt === 'gate') G.build.toggleDoor(id); else G.ui.openStruct(id); break; }
+      case 'drop': G.ui.openDrop(t.o.id); break;
+      case 'egg': G.net.ev({ t: 'takeEgg', id: t.o.id, from: G.code }, (e) => this.hostTakeEgg(e.id, e.from)); break;
+      case 'note': { const n = t.o; p.notes.add(n.id); const nt = NOTES.find(x => x.id === n.id); p.addXp(40 + n.id * 8); G.ui.showNote(nt); this.saveSoon(); break; }
+      case 'ob': G.ui.openObelisk(t.o); break;
+      case 'cave': { const cv = this.world.caves[t.o.id]; if (p.mount) { const c = G.cr.get(p.mount); if (c && SPECIES[c.sp].r * G.cr.scaleOf(c) > 1.0) { G.ui.notify('大きな恐竜は洞窟に入れません'); break; } } this.bringFollowers(cv.start.x, cv.y, cv.start.z, 'c' + cv.id, true); this.teleport(cv.start.x, cv.y, cv.start.z, `${t.o.n}に入った（大型の恐竜は入れません）`); break; }
+      case 'exit': { const e = t.o.ent; this.bringFollowers(e.x + Math.sin(e.ry) * 10, e.y, e.z + Math.cos(e.ry) * 10, 's', true); this.teleport(e.x + Math.sin(e.ry) * 8, e.y, e.z + Math.cos(e.ry) * 8, '地上へ戻った'); break; }
+      case 'art': this.pickArtifact(t.o); break;
+      case 'arenaExit': this.returnFromArena(); break;
+    }
+  }
+  bringFollowers(x, y, z, area, smallOnly) {
+    for (const c of G.cr.list.values()) { if (!c.tamed || c.cmd !== 'follow' || c.follow !== G.code || c.dead) continue; const s = SPECIES[c.sp]; if (Math.hypot(c.x - G.player.pos.x, c.z - G.player.pos.z) > 40) continue; if (smallOnly && s.r * G.cr.scaleOf(c) > 1.0) continue; G.cr.command(c, 'teleport', { x: x + rnd(-2, 2), y, z: z + rnd(-2, 2), area }); }
+  }
+  async pickArtifact(cv) {
+    const now = this.now(); const ra = this.arts[cv.id] || 0; if (now < ra) { G.ui.notify(`アーティファクトは再生成中です（あと${Math.ceil((ra - now) / 60000)}分）`); return; }
+    const res = await G.net.db.transaction(G.net.wp('arts/' + cv.id), (v) => { if (v && v > now) return undefined; return now + 20 * 60000; });
+    if (!res.committed) return G.ui.notify('他の誰かが先に取った'); this.arts[cv.id] = res.val; G.player.give(cv.ent.art, 1); G.player.addXp(300 * cv.ent.diff); G.ui.notify(`✨ ${item(cv.ent.art).n} を手に入れた！`, 'lv'); G.audio && G.audio.play('level'); this.saveSoon();
+  }
+  // ---------- ボス戦 ----------
+  summon(ob) {
+    const req = BOSS_REQ[ob.boss], p = G.player; if (!Inv.hasAll(p.inv, req)) return G.ui.notify('捧げ物が足りません');
+    if (this.boss && !this.boss.done) return G.ui.notify('既に守護者との戦いが行われています');
+    for (const [id, q] of Object.entries(req)) Inv.removeItem(p.inv, id, q); this.saveSoon();
+    G.net.ev({ t: 'summon', boss: ob.boss, ob: ob.id, from: G.code }, (e) => this.startBoss(e.boss, e.ob, e.from));
+  }
+  startBoss(bossId, obId, from) {
+    if (this.boss && !this.boss.done) return; const ob = this.world.obelisks.find(o => o.id === obId); const ar = this.world.arenas.find(a => a.id === bossId);
+    this.boss = { id: bossId, ob: obId, start: this.now(), end: this.now() + 20 * 60000, won: false, done: false, by: from };
+    const c = G.cr.make(bossId, ar.x, ar.z - ar.r * 0.45, { lv: 120 + G.remote.size * 30, area: 'a' + bossId, home: { x: ar.x, z: ar.z } }); c.y = ar.y + (SPECIES[bossId].fly ? 6 : 0); c.ry = 0; c.flying = !!SPECIES[bossId].fly;
+    const st = calcStats(c); c.hp = st.hp * (1 + G.remote.size * 0.5); c.hpMax = c.hp; this.bossCr = c.id; this.netCreatureInfo(c);
+    // 転送：オベリスク付近のプレイヤーと恐竜（最大20体）
+    let n = 0; const entry = { x: ar.x, y: ar.y, z: ar.z + ar.r * 0.6 };
+    for (const pl of this.playerPositions()) { if (pl.dead || Math.hypot(pl.x - ob.x, pl.z - ob.z) > 50) continue; this.sendTo(pl.code, { t: 'tp', x: entry.x + rnd(-4, 4), y: entry.y, z: entry.z + rnd(-2, 2), m: `⚔️ ${SPECIES[bossId].n} との戦いが始まった！（制限時間20分）` });
+      for (const t of G.cr.list.values()) { if (n >= 20) break; if (!t.tamed || t.dead || t.baby || t.owner !== pl.code) continue; if (Math.hypot(t.x - ob.x, t.z - ob.z) > 60) continue; if (t.cmd !== 'follow' && !t.rider) continue; t.x = entry.x + rnd(-14, 14); t.z = entry.z + rnd(-6, 6); t.y = ar.y; t.area = 'a' + bossId; t.home = { x: t.x, z: t.z }; t.rider = null; t.remoteRide = false; n++; } }
+    this.broadcastNote(`🗿 ${ob.n} が起動した！ 恐竜 ${n} 体が転送された`, ob.x, ob.z, true);
+  }
+  bossTick(dt) {
+    const b = this.boss; if (b.done) return; const ar = this.world.arenas.find(a => a.id === b.id); const now = this.now();
+    const inArena = this.playerPositions().filter(p => !p.dead && this.areaOf(p.x, p.z) === 'a' + b.id);
+    if (!b.won) { if (now > b.end || (!inArena.length && now - b.start > 15000)) { b.fail = (b.fail || 0) + dt; if (b.fail > 8) this.endBoss(false); } else b.fail = 0; }
+    else if (now > b.wonT + 60000) this.endBoss(true);
+  }
+  bossDefeated(c) {
+    const b = this.boss; if (!b || b.won) return; b.won = true; b.wonT = this.now();
+    for (const p of this.playerPositions()) if (this.areaOf(p.x, p.z) === 'a' + b.id) this.sendTo(p.code, { t: 'bossWin', boss: b.id });
+    for (const m of G.cr.list.values()) if (m.area === 'a' + b.id && !m.tamed && !m.dead) G.cr.die(m, null);
+    this.tribeLog('boss', `👑 ${SPECIES[b.id].n} を倒した！ 島の守護者に勝利しました`);
+  }
+  bossReward(id) {
+    const p = G.player; p.boss[id] = (p.boss[id] || 0) + 1; p.give(BOSS_REWARD[id], 1); p.addXp(SPECIES[id].xp, false); G.audio && G.audio.play('level');
+    G.ui.notify(`🏆 ${SPECIES[id].n} を討伐した！ 中央の光から帰還できます`, 'lv'); this.saveSoon();
+    if (id === 'dragon') setTimeout(() => G.ui.showEnding(), 4000);
+  }
+  endBoss(won) {
+    const b = this.boss; if (!b) return; b.done = true; const ob = this.world.obelisks.find(o => o.id === b.ob);
+    for (const p of this.playerPositions()) if (this.areaOf(p.x, p.z) === 'a' + b.id) this.sendTo(p.code, { t: 'tp', x: ob.x + rnd(-10, 10), y: ob.y, z: ob.z + 14 + rnd(-3, 3), m: won ? '島へ帰還した' : '💀 守護者との戦いに敗れた…' });
+    for (const c of [...G.cr.list.values()]) if (c.area === 'a' + b.id) { if (c.tamed && !c.dead) { c.x = ob.x + rnd(-14, 14); c.z = ob.z + 18 + rnd(-6, 6); c.y = this.world.groundH(c.x, c.z); c.area = 's'; c.home = { x: c.x, z: c.z }; c.dirty = true; } else G.cr.remove(c.id); }
+    this.boss = null;
+  }
+  returnFromArena() { const b = this.boss; const ob = b ? this.world.obelisks.find(o => o.id === b.ob) : this.world.obelisks[0]; this.teleport(ob.x + rnd(-6, 6), ob.y, ob.z + 14, '島へ帰還した'); for (const c of G.cr.list.values()) if (c.tamed && c.follow === G.code && c.area.startsWith('a')) G.cr.command(c, 'teleport', { x: ob.x + rnd(-10, 10), y: ob.y, z: ob.z + 18, area: 's' }); }
+  // ---------- プレイヤーモデル ----------
+  refreshPlayerModel() { if (!G.player) return; if (this.pModel) G.R.disposeMesh(this.pModel); this.pModel = G.R.mesh(withDetail(Math.max(1.3, G.detail.cr), () => buildPlayer(G.player.equipColors(), G.player.look))); this.lastInfo = null; }
+  heldMeshFor(mdl) { if (!mdl) return null; if (this.heldMesh[mdl] === undefined) { const g = ITEMS[mdl] ? withDetail(1.3, () => buildHeldItem(mdl)) : buildHeld(mdl); this.heldMesh[mdl] = g ? G.R.mesh(g) : null; } return this.heldMesh[mdl]; }
+  drawHuman(R, rig, mesh, x, y, z, ry, held, opts, sc = 1) {
+    m4Compose(this.mat, x, y, z, 0, ry, 0, sc); const bones = rig.compute(); R.drawSkinned(mesh, this.mat, bones, { tint: opts && opts.tint, pat: HUMAN_PAT, spec: 0.12 });
+    if (rig === this.pRig) { m4Mul(this.mat2, this.mat, rig.bone(7)); this.dbgHand = [this.mat2[12] + this.mat2[4] * -0.36, this.mat2[13] + this.mat2[5] * -0.36, this.mat2[14] + this.mat2[6] * -0.36]; m4Mul(this.mat2, this.mat, rig.bone(5)); this.dbgHandL = [this.mat2[12] + this.mat2[4] * -0.36, this.mat2[13] + this.mat2[5] * -0.36, this.mat2[14] + this.mat2[6] * -0.36]; }
+    if (held) { const hm = this.heldMeshFor(held); if (hm) { m4Mul(this.mat2, this.mat, rig.bone(7)); const off = m4(); m4Compose(off, 0.032, -0.352, 0.004, 0.3, 0, 0); const o2 = m4(); m4Mul(o2, this.mat2, off); R.draw(hm, o2); return [o2[12], o2[13], o2[14]]; } }
+    return null;
+  }
+  // 一人称：自分の腕と手に持った道具を画面手前に描く
+  drawViewModel(R) {
+    const p = G.player, it = p.heldItem(), I = G.input.I; if (!this.pModel) return;
+    const A = this.fpRig || (this.fpRig = new Rig(humanBones())); A.reset();
+    const atk = p.atkT > 0 ? Math.sin((1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.5)) * Math.PI) : 0, aim = !!(it && it.cat === 'ranged' && (I.aim || p.atkT > 0));
+    humanAnim(A, 0, 0, 0, G.t, false, { hold: !!it, fist: !it && p.atkT > 0 });
+    const Rr = A.rot, mv = Math.min(1, p.moving / 4), bob = Math.sin(p.walkPh * 3.2) * mv, sw = Math.cos(p.walkPh * 1.6) * mv;
+    // 右腕：前下へ伸ばし肘を曲げて手を画面右下に。攻撃で振りかぶって振り下ろす
+    const melee = !aim && (!it || !['ranged', 'throw', 'food', 'water'].includes(it.cat)), prog = p.atkT > 0 ? 1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.55) : 0;
+    const [sh, sp, el] = melee && p.atkT > 0 ? swingPose(prog) : [0, 0, 0];
+    Rr[18] = (it ? -0.8 : -0.62) + sh * 0.45 + bob * 0.04 - (aim ? 0.55 : 0) + (!melee ? atk * 0.35 : 0); Rr[19] = 0.18 + sp * 0.8 - (!melee ? atk * 0.25 : 0); Rr[20] = 0; Rr[21] = (it ? -1.05 : -0.8) + el * 0.55 + (aim ? 0.75 : 0) + (!melee ? atk * 0.6 : 0);
+    Rr[12] = -0.62 + sw * 0.04 - (aim ? 0.6 : 0); Rr[13] = -0.18 + (aim ? 0.35 : 0); Rr[14] = 0; Rr[15] = -0.8 + (aim ? 0.6 : 0);
+    const bones = A.compute(); for (const b of [0, 1, 2, 3, 8, 9, 10, 11]) bones.fill(0, b * 16, b * 16 + 16);
+    if (it && !aim && it.cat !== 'ranged' && !(it.cat === 'melee' && it.two)) { bones.fill(0, 4 * 16, 4 * 16 + 16); bones.fill(0, 5 * 16, 5 * 16 + 16); }
+    const yaw = I.camYaw, pitch = I.camPitch, sc = (p.look && p.look.h) || 1;
+    const M1 = this.vmM1 || (this.vmM1 = m4()), T = this.vmT || (this.vmT = m4()), M = this.vmM || (this.vmM = m4());
+    m4Compose(M1, this.cam[0], this.cam[1] - bob * 0.012 - atk * 0.02, this.cam[2], -pitch, yaw, sw * 0.012, 1);
+    m4Compose(T, 0.0, -1.6 * sc, 0.02 * sc, 0, 0, 0, sc); m4Mul(M, M1, T);
+    const gl = R.gl; gl.clear(gl.DEPTH_BUFFER_BIT);
+    R.drawSkinned(this.pModel, M, bones, { pat: HUMAN_PAT, spec: 0.12 });
+    if (it) { const held = it.id; const hm = held && this.heldMeshFor(held); if (hm) { m4Mul(this.mat2, M, A.bone(7)); const off = m4(); m4Compose(off, 0.032, -0.352, 0.004, 0.95, 0, 0); const o2 = m4(); m4Mul(o2, this.mat2, off); R.draw(hm, o2); this.handPos = [o2[12], o2[13], o2[14]]; } }
+  }
+  // ---------- 描画 ----------
+  preparePeople() {
+    const p = G.player, cam = this.cam, vd = this.viewDist; const out = this.people = [];
+    if (!p.dead && !(this.fp && !p.mount)) {
+      const it = p.heldItem(); const A = this.pRig; A.reset(); const moving = p.moving; p.walkPh = p.walkPh || 0;
+      const atk = p.atkT > 0 ? Math.sin((1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.5)) * Math.PI) : 0;
+      const melee = !p.mount && (!it || !['ranged', 'throw', 'food', 'water'].includes(it.cat)), swing = melee && p.atkT > 0 ? 1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.55) : null;
+      humanAnim(A, p.walkPh * 3.2, Math.min(1, moving / 4), atk, G.t, moving > 0.3, { aim: it && (it.cat === 'ranged') && (G.input.I.aim || p.atkT > 0), hold: !!it, swim: p.swim, sit: !!p.mount, crouch: p.crouch && !p.mount, ko: p.ko, swing, fist: !it && p.atkT > 0 });
+      out.push({ me: true, rig: A, mesh: this.pModel, x: p.pos.x, y: p.pos.y + (p.mount ? -0.55 : 0), z: p.pos.z, ry: p.mount ? (G.cr.get(p.mount) || {}).ry || p.yaw : p.yaw, sc: p.look && p.look.h || 1, held: it ? it.id : null, opts: p.hurtT > 0 ? { tint: [1.5, 0.7, 0.7] } : null });
+    }
+    for (const r of G.remote.values()) {
+      if (r.dead || r.y < -900) continue; if (Math.hypot(r.x - cam[0], r.z - cam[2]) > vd) continue;
+      let m = this.remoteModels.get(r.code); if (!m || m.key !== r.mkey) { if (m) G.R.disposeMesh(m.mesh); m = { key: r.mkey, mesh: G.R.mesh(withDetail(Math.max(1.3, G.detail.cr), () => buildPlayer(r.eq || {}, r.look))) }; this.remoteModels.set(r.code, m); }
+      // 他プレイヤーの攻撃：攻撃フラグが立った瞬間から振りかぶり〜振り下ろしを再生
+      const atkOn = !!(r.a & 16); if (atkOn && !r.wasAtk && !r.mt) r.swT = 0.0001; r.wasAtk = atkOn; if (r.swT > 0) { r.swT += (G.dt || 0.016) / 0.6; if (r.swT >= 1) r.swT = 0; }
+      const rIt = r.h ? ITEMS[r.h] : null, rRanged = rIt && ['ranged', 'throw'].includes(rIt.cat);
+      r.rig.reset(); humanAnim(r.rig, r.ph * 3.2, r.mt ? 0 : clamp((r.spd || 0) / 4, 0, 1), rRanged && atkOn ? 0.8 : 0, G.t, (r.spd || 0) > 0.4, { hold: !!r.h, sit: !!r.mt, crouch: !!(r.a & 4), swim: !!(r.a & 8) && !r.mt, ko: !!(r.a & 64), aim: rRanged && atkOn, swing: !rRanged && r.swT > 0 ? r.swT : null });
+      let x = r.x, y = r.y, z = r.z, ry = r.ry; if (r.mt) { const c = G.cr.get(r.mt); if (c) { const s = G.cr.seatPos(c); x = s.x; y = s.y - 0.55; z = s.z; ry = c.ry; } }
+      out.push({ rig: r.rig, mesh: m.mesh, x, y, z, ry, held: r.h || null, opts: null, sc: r.look && r.look.h || 1 });
+    }
+  }
+  drawPeople(R) {
+    const p = G.player; let hand = null;
+    for (const e of this.people) { const hp = this.drawHuman(R, e.rig, e.mesh, e.x, e.y, e.z, e.ry, e.held, e.opts, e.sc); if (e.me) hand = hp; }
+    if (!R.inShadow) this.handPos = this.fp && !p.mount ? [p.pos.x + Math.sin(p.yaw) * 0.5, p.pos.y + 1.4, p.pos.z + Math.cos(p.yaw) * 0.5] : hand;
+  }
+  drawWorld(R, shadow) {
+    const cam = this.cam, vd = this.viewDist, W = this.world, zone = G.player.zone;
+    const sc = shadow ? this.shC : cam, lim = shadow ? this.shCfg[1] * 1.6 : this.farDist + 60, nlim = shadow ? lim : vd * 1.45, llim = shadow ? lim : this.farDist;
+    if (!zone) {
+      for (const ch of W.chunks) { const d = Math.hypot(ch.cx - sc[0], ch.cz - sc[2]) - ch.r; if (d > lim) continue; if (!R.visible(ch.cx, ch.cy, ch.cz, ch.r)) continue; R.drawTerrain(!shadow && d > G.detail.tlod ? ch.lo : ch.m); }
+      if (!shadow) R.draw(W.skirt, null);
+      for (const I of W.ninst) { const d = Math.hypot(I.cx - sc[0], I.cz - sc[2]) - I.r; if (d > nlim) continue; if (!R.visible(I.cx, I.cy, I.cz, I.r + 40)) continue; R.drawInst(I, { wind: I.wind }); }
+      for (const t in W.nearInst) { const I = W.nearInst[t]; if (I.count) R.drawInst(I, { wind: I.wind }); }
+      if (W.cliffInst) { const cl = shadow ? lim : Math.min(this.farDist, this.lite ? 480 : 900); for (const I of W.cliffInst) { const d = Math.hypot(I.cx - sc[0], I.cz - sc[2]) - I.r; if (d > cl) continue; if (!R.visible(I.cx, I.cy, I.cz, I.r + 40)) continue; R.drawInst(I, { wind: 0 }); } } // 断崖の岩棚・ガレ場
+      for (const l of W.landmarks) { if (!l.mesh) continue; const d = Math.hypot(l.x - sc[0], l.z - sc[2]) - l.r * 2; if (d > llim) continue; if (!R.visible(l.x, l.y + 5, l.z, l.r * 2 + 10)) continue; if (!l.mat) { l.mat = m4(); m4Compose(l.mat, l.x, l.y, l.z, 0, l.ry, 0); } R.draw(l.mesh, l.mat); if (l.water && !shadow) R.draw(l.water, l.mat, { alpha: 0.72, emit: [0.12, 0.14, 0.16] }); }
+      if (!shadow) { if (W.lavaMesh) R.draw(W.lavaMesh, null, { emit: [0.25 + Math.sin(G.t * 1.7) * 0.05, 0.06, 0] }); G.decor.render(R); this.renderSpecial(R); }
+    } else if (zone.kind === 'cave') { if (!shadow) { this.world.ensureCave(zone); R.draw(zone.back, null); R.draw(zone.mesh, null); R.draw(zone.floor, null); this.renderCave(R, zone); } }
+    else { R.draw(zone.floor, null); R.draw(zone.mesh, null); }
+    G.build.render(R);
+    for (const e of G.cr.eggs.values()) { if (!this.eggMesh) this.eggMesh = {}; const k = e.col ? e.col[0] : 0xe8e0c8; if (!this.eggMesh[k]) this.eggMesh[k] = R.mesh(buildMisc('egg', k)); m4Compose(this.mat, e.x, e.y, e.z, 0, 0, 0, e.size === 'l' ? 1.6 : e.size === 's' ? 0.8 : 1.2); R.draw(this.eggMesh[k], this.mat); }
+    G.cr.render(R, cam, 0, shadow);
+    this.drawPeople(R);
+  }
+  render(dt) {
+    const R = this.R, p = G.player; R.resize(); this.updateCamera();
+    const env = this.env(); const cam = this.cam; const zone = p.zone;
+    G.cr.prepare(cam, dt); this.preparePeople();
+    // 影パス
+    R.shOn = false;
+    if (this.shCfg[0] && !(zone && zone.kind === 'cave') && env.sunUp > 0.05) {
+      const ext = this.shCfg[1]; const f = this.camF; this.shC = [p.pos.x + f[0] * ext * 0.45, p.pos.y, p.pos.z + f[2] * ext * 0.45];
+      if (R.beginShadow(this.shC[0], this.shC[1], this.shC[2], env.sunDir, ext)) { this.drawWorld(R, true); R.endShadow(); }
+    }
+    R.begin(env);
+    this.drawWorld(R, false);
+    G.life.render(R);
+    G.fx.render(R, dt);
+    if (!zone && this.cam[1] > -300) R.drawWater(SEA, [0.03, 0.2, 0.3]);
+    if (!zone) this.drawSunShafts(R, env);
+    // ビーム類（加算）
+    if (!zone) for (const o of this.world.obelisks) { m4Compose(this.mat, o.x, o.y + 105, o.z, 0, 0, 0, 2.2, 1, 2.2); R.draw(this.world.mesh.beam[o.id], this.mat, { alpha: 0.22, add: true }); }
+    R.flushTransparent();
+    if (this.fp && !p.mount && !p.dead) this.drawViewModel(R);
+    if (!zone || zone.kind !== 'cave') G.weather.render(R);
+    G.fx.renderPoints(R); G.life.renderPoints(R);
+  }
+  // 木漏れ日の光の筋（森の中・晴れた昼）：太陽の方向に伸びる淡い光の柱
+  drawSunShafts(R, env) {
+    if (G.settings.lite) return; const sd = env.sunVis || env.sunDir; if (!sd || sd[1] < 0.12) return;
+    const sunK = (G.weather.cur && G.weather.cur.sun != null ? G.weather.cur.sun : 1); if (sunK < 0.5) return;
+    const p = G.player, W = this.world, b = W.biomeAt(p.pos.x, p.pos.z); if (b !== B.FOREST && b !== B.SWAMP) return;
+    if (!this.shaftMesh) { const g = new Geo(); g.cyl(0.55, 0.22, 1, [1.0, 0.92, 0.7], { y: 0 }, 0, 10, 1, false); this.shaftMesh = R.mesh(g); }
+    const rx = Math.acos(Math.min(1, sd[1])), ry = Math.atan2(sd[0], sd[2]), S = 9, ci = Math.floor(p.pos.x / S), cj = Math.floor(p.pos.z / S);
+    const a0 = 0.05 * Math.min(1, (sd[1] - 0.12) * 4) * (sunK - 0.4) * 1.6;
+    for (let i = ci - 4; i <= ci + 4; i++) for (let j = cj - 4; j <= cj + 4; j++) {
+      const h = Math.abs(Math.sin(i * 127.1 + j * 311.7) * 43758.5) % 1; if (h > 0.22) continue;
+      const x = (i + 0.2 + h * 2.7) * S, z = (j + 0.6 - h * 1.9) * S, d = Math.hypot(x - p.pos.x, z - p.pos.z); if (d > 38 || d < 3) continue;
+      if (W.biomeAt(x, z) !== b) continue; const y = W.groundH(x, z) - 0.2, L = 26 + h * 40, w = 0.6 + h * 2.2;
+      m4Compose(this.mat, x, y, z, rx, ry, 0, w, L, w); R.draw(this.shaftMesh, this.mat, { alpha: a0 * (1 - d / 40) * (0.6 + h * 1.8), add: true, emit: [0.5, 0.45, 0.32], noShadow: true });
+    }
+  }
+  renderSpecial(R) {
+    const W = this.world, M = W.mesh, cam = this.cam;
+    for (const o of W.obelisks) { m4Compose(this.mat, o.x, o.y + 18 + Math.sin(G.t * 0.5) * 0.8, o.z, 0, G.t * 0.05, 0); R.draw(M.obelisk[o.id], this.mat); m4Compose(this.mat, o.x, o.y - 0.4, o.z, 0, 0, 0); R.draw(M.terminal[o.id], this.mat); }
+    for (const c of W.caveEntrances) { if (Math.hypot(c.x - cam[0], c.z - cam[2]) > this.viewDist) continue; m4Compose(this.mat, c.x, c.y - 0.6, c.z, 0, c.ry, 0); R.draw(M.cave[c.id], this.mat); }
+    for (const n of W.notes) { if (G.player.notes.has(n.id) || Math.hypot(n.x - cam[0], n.z - cam[2]) > 220) continue; m4Compose(this.mat, n.x, n.y, n.z, 0, n.id, 0); R.draw(M.note, this.mat, { emit: [0.05, 0.08, 0.12] }); if (Math.random() < 0.05) G.fx.p(n.x, n.y + 1.2, n.z, 0, 0.6, 0, 1.5, [0.5, 0.8, 1], 0.7, 0.12, true); }
+  }
+  renderCave(R, cv) {
+    const M = this.world.mesh;
+    // 入口のまぶしい開口部と、差し込む光の筋（ほこりが舞う）
+    if (cv.opening) { R.draw(cv.opening, null); R.draw(cv.shafts, null, { alpha: 0.05 + Math.sin(G.t * 0.7) * 0.01, add: true }); if (cv.mist) R.draw(cv.mist, null, { alpha: 0.1 + Math.sin(G.t * 0.4) * 0.025, add: true }); const en = cv.entrance; if (en && Math.random() < 0.35) G.fx.p(en.x + 1 + Math.random() * 8, en.y - 1 + Math.random() * 3, en.z + (Math.random() - 0.5) * 4, 0.05, (Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.08, 4, [1, 0.95, 0.8], 0.35, 0.05, true); }
+    if (!cv.ent.art) return;
+    m4Compose(this.mat, cv.artPos.x, cv.y, cv.artPos.z, 0, 0, 0); R.draw(M.pedestal[cv.id], this.mat);
+    if (this.now() >= (this.arts[cv.id] || 0)) { m4Compose(this.mat, cv.artPos.x, cv.y + 1.9 + Math.sin(G.t * 2) * 0.15, cv.artPos.z, 0, G.t, 0); R.draw(M.artifact[cv.id], this.mat); if (Math.random() < 0.2) G.fx.p(cv.artPos.x, cv.y + 1.9, cv.artPos.z, rnd(-0.5, 0.5), rnd(0.2, 1), rnd(-0.5, 0.5), 1, hexToRgb(cv.ent.col), 0.8, 0.12, true); }
+  }
+}
+function raySphere(ray, cx, cy, cz, r) {
+  const ox = ray.o[0] - cx, oy = ray.o[1] - cy, oz = ray.o[2] - cz, d = ray.d;
+  const b = ox * d[0] + oy * d[1] + oz * d[2], c = ox * ox + oy * oy + oz * oz - r * r, h = b * b - c; if (h < 0) return null; const t = -b - Math.sqrt(h); return t >= 0 ? t : (-b + Math.sqrt(h) >= 0 ? 0 : null);
+}

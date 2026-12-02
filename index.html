@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b1a1f">
+<title>PRIMAL ISLE 〜始原の島〜</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%A6%96%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="game">
+  <canvas id="cv"></canvas>
+  <svg width="0" height="0" style="position:absolute"><filter id="heatwave" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.006 0.03" numOctaves="1" seed="3" result="t"><animate attributeName="baseFrequency" dur="2.6s" values="0.006 0.03;0.0075 0.036;0.006 0.03" repeatCount="indefinite"/></feTurbulence><feDisplacementMap in="SourceGraphic" in2="t" scale="7" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
+
+  <div id="hud" class="hidden"><div id="vig"></div><div id="frost"></div><div id="heatfx"></div><div id="torfx"></div><div id="lowhp"></div><div id="lvBanner" class="hidden"></div>
+    <div id="topL"><div id="clock"></div><div id="zone"></div><div id="netst"></div><div id="party"></div></div>
+    <div id="topC"><div id="lvlRow"><span id="lvl">Lv 1</span><span id="pts" style="display:none"></span></div><div id="xpb"><i></i></div><div id="bossbar" style="display:none"></div><div id="target" style="display:none"></div></div>
+    <div id="notes"></div>
+    <div id="pickups"></div>
+    <div id="cross"></div>
+    <div id="prompt" style="display:none"></div>
+    <div id="mountbar" style="display:none"></div>
+    <div id="stats"><div id="effects"></div><div id="gauges"></div><div id="temp"></div></div>
+    <div id="hotbar" class="hud-click"></div>
+    <div id="minimap" class="hud-click" title="地図を開く (M)"><canvas id="mmC" width="220" height="220"></canvas><div id="mmN">N</div></div>
+    <div id="menuBtns" class="hud-click">
+      <button data-ui="inv" title="インベントリ (I)">🎒</button><button data-ui="skills" title="能力・スキルボード (K)" class="skb">⭐<span id="skBadge" style="display:none">!</span></button><button data-ui="map" title="地図 (M)">🗺️</button><button data-ui="journal" title="ノート (J)">📜</button><button data-ui="party" title="パーティー (P)">👥</button><button data-ui="menu" title="メニュー (Esc)">⚙️</button>
+    </div>
+    <div id="labels"></div>
+    <div id="floats"></div>
+    <div id="underwater"></div><div id="hurt"></div><div id="blur"></div><div id="koShade"></div><div id="fade"></div>
+  </div>
+
+  <div id="touch">
+    <div id="joy"><div id="joyKnob"></div></div>
+    <div id="tbtns">
+      <button data-btn="attack" class="tb big a">⚔️</button>
+      <button data-btn="use" class="tb u">✋</button>
+      <button data-btn="jump" class="tb j">⤴️</button>
+      <button data-btn="sprint" class="tb s">🏃</button>
+      <button data-btn="crouch" class="tb c">🧎</button>
+      <button data-btn="reload" class="tb r">🔁</button>
+      <button data-btn="rotate" class="tb ro">🔄</button>
+      <button data-btn="cam" class="tb ca">👁</button>
+      <button data-btn="whistle" class="tb wh">📣</button>
+      <button data-btn="grab" class="tb gr hidden">🦅</button>
+    </div>
+  </div>
+
+  <div id="panel" class="panel hidden"></div>
+  <div id="modal" class="modal hidden"></div>
+</div>
+
+<div id="title">
+  <div class="tbg"></div>
+  <div id="sTitle" class="tscreen">
+    <h1>PRIMAL ISLE<small>〜始原の島〜</small></h1>
+    <p class="lead">裸一貫で謎の島へ。恐竜を従え、拠点を築き、島の謎に迫れ。</p>
+    <div class="tbtns">
+      <button id="btnCont" class="hidden">▶ つづきから <small id="contCode"></small></button>
+      <button id="btnNew">🌱 はじめから</button>
+      <button id="btnRestore">🔑 引き継ぎコードで復元</button>
+    </div>
+    <div id="tStatus"></div>
+  </div>
+  <div id="sIssue" class="tscreen hidden">
+    <h2>引き継ぎコード</h2>
+    <p>あなたのデータを保存・同期するためのコードです。<br>別の端末で続きを遊ぶときに必要です。必ず控えてください。</p>
+    <div id="issueCode" class="bigcode">…</div>
+    <div id="syncSt"></div>
+    <div class="tbtns"><button id="btnCopy">📋 コピー</button><button id="btnIssueNext" disabled>次へ ▶</button></div>
+  </div>
+  <div id="sName" class="tscreen hidden">
+    <h2>サバイバーの名前</h2>
+    <input id="nameIn" maxlength="12" placeholder="名前（12文字まで）" autocomplete="off">
+    <div id="nameErr" class="err"></div>
+    <div class="tbtns"><button id="btnStart">🏝️ 島へ</button></div>
+  </div>
+  <div id="sRestore" class="tscreen hidden">
+    <h2>引き継ぎコードで復元</h2>
+    <input id="restoreIn" maxlength="16" placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters">
+    <div id="restoreErr" class="err"></div>
+    <div class="tbtns"><button id="btnRestoreGo">復元する</button><button data-back>戻る</button></div>
+  </div>
+  <div id="sLoad" class="tscreen hidden"><h2 id="loadMsg">読み込み中…</h2><div class="spin"></div></div>
+</div>
+<div id="rotate"><div>📱↻<br>横画面にしてください</div></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

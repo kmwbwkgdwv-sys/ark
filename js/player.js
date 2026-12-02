@@ -1,0 +1,417 @@
+// プレイヤー：サバイバルステータス・移動・採取・戦闘・クラフト・騎乗
+import { G } from './state.js';
+import { ITEMS, item, RECIPES, SLOTS, STARTER_ENGRAMS, ENGRAMS } from './data/items.js';
+import { SPECIES, calcStats } from './data/species.js';
+import { clamp, lerp, rnd, rndi, angDiff, pick } from './engine/math.js';
+import { SEA, NODE, B, biomeKey } from './world.js';
+import * as Inv from './inventory.js';
+
+export const xpNeed = (L) => Math.round(8 * Math.pow(L, 1.7) + 20);
+export const epFor = (L) => 8 + Math.floor(L / 10) * 4;
+export const MAX_LV = 105;
+export const PSTAT = { hp: ['体力', 10], st: ['スタミナ', 10], o2: ['酸素', 20], fd: ['食料', 10], wa: ['水分', 10], wt: ['重量', 10], me: ['近接攻撃', 5], sp: ['移動速度', 2], fo: ['不屈', 2], cr: ['クラフトスキル', 10] };
+
+const YIELD = {
+  tree: { hand: { thatch: [1, 2], wood: [0, 1] }, pick: { thatch: [3, 5], wood: [0, 1] }, axe: { wood: [3, 5], thatch: [0, 1] }, sickle: { thatch: [2, 3] } },
+  bush: { hand: { _berry: [2, 4], fiber: [1, 3] }, sickle: { fiber: [8, 12], _berry: [1, 2] } },
+  fiber: { hand: { fiber: [3, 6] }, sickle: { fiber: [10, 16] } },
+  rock: { hand: { stone: [0, 1] }, pick: { flint: [2, 4], stone: [0, 1] }, axe: { stone: [3, 5], flint: [0, 1] } },
+  metal: { hand: { stone: [0, 1] }, pick: { metal: [2, 4], stone: [0, 1] }, axe: { stone: [2, 4] } },
+  obsidian: { hand: {}, pick: { obsidian: [1, 2], stone: [0, 1] }, axe: { stone: [1, 2] } },
+  crystal: { hand: {}, pick: { crystal: [1, 2] }, axe: { stone: [1, 2] } },
+  oil: { hand: {}, pick: { oil: [1, 2], stone: [0, 1] }, axe: { stone: [1, 2] } },
+  pebble: { hand: { stone: [1, 3], flint: [0, 1] } },
+};
+function berryFor(bk) {
+  const t = bk === 'swamp' ? ['narco', 'narco', 'stim', 'stim', 'mejo', 'tinto'] : ['mejo', 'mejo', 'mejo', 'tinto', 'tinto', 'amar', 'azul', 'narco', 'stim'];
+  return pick(t);
+}
+export function nodeYield(n, hv, mult) {
+  const kind = NODE[n.t].kind, tab = YIELD[kind]; if (!tab) return [];
+  const y = tab[hv] || (hv === 'sickle' ? tab.hand : tab.hand) || {}; const out = [], big = NODE[n.t].big || 1;
+  for (const [id, [a, b]] of Object.entries(y)) {
+    let q = rnd(a, b + 0.99) * mult * big * G.HARVEST_MULT; q = Math.floor(q + Math.random() * 0.5);
+    if (q <= 0) continue;
+    if (id === '_berry') { const bk = biomeKey(G.world.biomeAt(n.x, n.z)); for (let k = 0; k < q; k++) out.push([berryFor(bk), 1]); } else out.push([id, q]);
+  }
+  return out;
+}
+
+export class Player {
+  constructor() {
+    this.name = 'サバイバー'; this.look = null; this.lvl = 1; this.xp = 0; this.pts = 0; this.ep = 6;
+    this.sl = { hp: 0, st: 0, o2: 0, fd: 0, wa: 0, wt: 0, me: 0, sp: 0, fo: 0, cr: 0 };
+    this.inv = []; this.hot = Array(10).fill(null); this.sel = 0; this.eq = { head: null, chest: null, hands: null, legs: null, feet: null };
+    this.eng = new Set(STARTER_ENGRAMS); this.notes = new Set(); this.boss = {}; this.queue = []; this.ammoSel = {};
+    this.pos = { x: 0, y: 5, z: 0 }; this.vel = { x: 0, y: 0, z: 0 }; this.yaw = 0; this.pitch = 0;
+    this.onGround = false; this.swim = false; this.under = false; this.crouch = false; this.sprint = false; this.moving = 0;
+    this.dead = true; this.ko = false; this.mount = null; this.atkT = 0; this.cd = 0; this.reloadT = 0; this.stamDelay = 0; this.temp = 22; this.ambient = 22;
+    this.reset(); this.spT = 0; this.hurtT = 0; this.bolaT = 0; this.zone = null; this.playT = 0; this.kills = 0; this.tames = 0; this.hpRegenBuf = 0;
+    this.knownSpawn = null; this.walkPh = 0;
+  }
+  reset() { this.hp = this.maxHp; this.st = this.maxSt; this.fd = this.maxFd * 0.8; this.wa = this.maxWa * 0.8; this.o2 = this.maxO2; this.tor = 0; }
+  get maxHp() { return 100 + 10 * this.sl.hp; } get maxSt() { return 100 + 10 * this.sl.st; } get maxO2() { return 100 + 20 * this.sl.o2; }
+  get maxFd() { return 100 + 10 * this.sl.fd; } get maxWa() { return 100 + 10 * this.sl.wa; } get maxWt() { return 100 + 10 * this.sl.wt; }
+  get meleeMul() { return 1 + 0.05 * this.sl.me; } get speedMul() { return 1 + 0.02 * this.sl.sp; } get fort() { return 2 * this.sl.fo; }
+  get craftMul() { return 1 + 0.1 * this.sl.cr; } get maxTor() { return 200 + 12 * (this.lvl - 1) + this.fort * 2; }
+  get weight() { let w = Inv.weight(this.inv); for (const s of SLOTS) if (this.eq[s]) w += item(this.eq[s].id).w; return w; }
+  get armor() { let a = 0; for (const s of SLOTS) { const e = this.eq[s]; if (e && e.d > 0) a += item(e.id).arm; } return a; }
+  get insul() { let h = 0, c = 0; for (const s of SLOTS) { const e = this.eq[s]; if (e && e.d > 0) { h += item(e.id).hypo; c += item(e.id).hyper; } } return { hypo: h, hyper: c }; }
+  held() { const u = this.hot[this.sel]; if (!u) return null; const s = this.inv.find(x => x.u === u); if (!s) { this.hot[this.sel] = null; return null; } return s; }
+  heldItem() { const s = this.held(); return s ? item(s.id) : null; }
+  equipColors() { const o = {}, m = {}; for (const s of SLOTS) if (this.eq[s] && this.eq[s].d > 0) { o[s] = item(this.eq[s].id).col; m[s] = this.eq[s].id.split('_')[0]; } if (Object.keys(m).length) o.m = m; return o; }
+
+  // ---------- 経験値・レベル ----------
+  addXp(n, share = true) {
+    if (n <= 0 || this.lvl >= MAX_LV) return; this.xp += n * G.XP_MULT;
+    while (this.lvl < MAX_LV && this.xp >= xpNeed(this.lvl)) { this.xp -= xpNeed(this.lvl); this.lvl++; this.pts++; this.ep += epFor(this.lvl); G.ui.notify(`⭐ レベル ${this.lvl} に上がった！ 能力ポイント+1 / スキルポイント+${epFor(this.lvl)}（⭐ボタン / Kキー）`, 'lv'); G.audio && G.audio.play('level'); G.ui.levelBanner && G.ui.levelBanner(this.lvl); }
+    if (share && G.game) G.game.shareXp(n);
+  }
+  learnableCount() { if (this._lcT === G.t) return this._lc; let n = 0; for (const r of ENGRAMS) if (!this.eng.has(r.out) && this.lvl >= r.lv && this.ep >= r.ep) n++; this._lcT = G.t; this._lc = n; return n; }
+  levelStat(k) { if (this.pts <= 0) return; this.pts--; this.sl[k]++; if (k === 'hp') this.hp += 10; if (k === 'st') this.st += 10; if (k === 'fd') this.fd += 10; if (k === 'wa') this.wa += 10; if (k === 'o2') this.o2 += 20; }
+  learn(out) {
+    const r = RECIPES.find(x => x.out === out); if (!r || this.eng.has(out)) return false;
+    if (this.lvl < r.lv) { G.ui.notify(`レベル${r.lv}が必要です`); return false; }
+    if (this.ep < r.ep) { G.ui.notify('エングラムポイントが足りません'); return false; }
+    this.ep -= r.ep; this.eng.add(out); G.ui.notify(`📜 「${item(out).n}」を習得した`); return true;
+  }
+  knows(r) { return r.ep === 0 && (r.st === 'campfire' || r.st === 'forge') ? true : this.eng.has(r.out); }
+
+  // ---------- アイテム ----------
+  give(id, q, o = {}, silent = false) {
+    if (q <= 0) return; Inv.addItem(this.inv, id, q, o); if (!silent) G.ui.pickup(id, q);
+    const it = item(id); if (['tool', 'ranged', 'throw', 'water', 'struct'].includes(it.cat)) this.autoHot(id);
+  }
+  giveStack(st) { Inv.addStack(this.inv, st); G.ui.pickup(st.id, st.q); const it = item(st.id); if (['tool', 'ranged', 'throw', 'water'].includes(it.cat)) this.autoHot(st.id); }
+  autoHot(id) {
+    const st = [...this.inv].reverse().find(s => s.id === id); if (!st) return;
+    if (this.hot.includes(st.u)) return; if (this.hot.some(u => u && (this.inv.find(s => s.u === u) || {}).id === id) && item(id).st > 1) return;
+    const i = this.hot.findIndex(u => !u || !this.inv.some(s => s.u === u)); if (i >= 0) this.hot[i] = st.u;
+  }
+  setHot(i, u) { const j = this.hot.indexOf(u); if (j >= 0) this.hot[j] = null; this.hot[i] = u; }
+  equip(u) {
+    const s = this.inv.find(x => x.u === u); if (!s) return; const it = item(s.id);
+    if (it.cat !== 'armor') return; const old = this.eq[it.slot]; Inv.removeStack(this.inv, u); this.eq[it.slot] = s;
+    if (old) this.inv.push(old); G.game.refreshPlayerModel(); G.audio && G.audio.play('equip');
+  }
+  unequip(slot) { const e = this.eq[slot]; if (!e) return; this.eq[slot] = null; this.inv.push(e); G.game.refreshPlayerModel(); }
+  consume(st) {
+    const it = item(st.id); if (it.cat !== 'food') return false;
+    if (it.fd) this.fd = clamp(this.fd + it.fd, 0, this.maxFd);
+    if (it.wt) this.wa = clamp(this.wa + it.wt, 0, this.maxWa);
+    if (it.hp) { if (it.hp > 0) this.hpRegenBuf += it.hp; else this.hurt(-it.hp, 0, null, true); }
+    if (it.hpRegen) this.hpRegenBuf += it.hpRegen;
+    if (it.tor) this.tor = clamp(this.tor + it.tor * (1 - this.fort * 0.005), 0, this.maxTor * 1.2);
+    if (it.stam) this.st = clamp(this.st + it.stam, 0, this.maxSt);
+    Inv.removeStack(this.inv, st.u, 1); G.audio && G.audio.play('eat'); return true;
+  }
+  drop(u, q) {
+    const s = Inv.removeStack(this.inv, u, q); if (!s) return;
+    if (this.mount) return; G.build.dropItems(this.pos.x + Math.sin(this.yaw) * 1.2, this.pos.y, this.pos.z + Math.cos(this.yaw) * 1.2, [s], 'item');
+  }
+
+  // ---------- クラフト ----------
+  canCraft(r, src, n = 1) { return Inv.hasAll(src, r.req, n); }
+  craft(r, n = 1, src = this.inv, dest = 'p') {
+    if (!this.knows(r)) return false; let made = 0;
+    for (let k = 0; k < n; k++) { if (!Inv.hasAll(src, r.req)) break; for (const [id, q] of Object.entries(r.req)) Inv.removeItem(src, id, q); made++; }
+    if (!made) { G.ui.notify('素材が足りません'); return false; }
+    for (let k = 0; k < made; k++) this.queue.push({ r, left: r.t / this.craftMul, dest });
+    return made;
+  }
+  updateCraft(dt) {
+    if (!this.queue.length) return; const q = this.queue[0]; q.left -= dt;
+    if (q.left <= 0) {
+      this.queue.shift(); const r = q.r;
+      if (q.dest === 'p') this.give(r.out, r.q); else G.build.addToStation(q.dest, r.out, r.q);
+      this.addXp(r.xp); G.audio && G.audio.play('craft');
+    }
+  }
+
+  // ---------- 被ダメージ ----------
+  hurt(amt, tor = 0, src = null, raw = false) {
+    if (this.dead) return;
+    if (!raw) { const a = this.armor; amt *= 100 / (100 + a); for (const s of SLOTS) { const e = this.eq[s]; if (e && e.d > 0) { e.d = Math.max(0, e.d - amt / (item(e.id).dur * 20)); if (e.d <= 0) G.ui.notify(`${item(e.id).n} が壊れた`); } } }
+    this.hp -= amt; this.tor = clamp(this.tor + tor * (1 - this.fort * 0.005), 0, this.maxTor * 1.2);
+    this.hurtT = 0.4; G.ui.hurtFlash(); G.audio && G.audio.play('hurt');
+    if (src && amt > 2 && !raw) G.fx.blood({ x: this.pos.x, y: this.pos.y + 1.15, z: this.pos.z }, null, 6 + Math.min(10, amt / 4), 0.7);
+    if (this.hp <= 0) this.die(src);
+  }
+  die(src) {
+    if (this.dead) return; this.dead = true; this.hp = 0;
+    if (this.mount) this.dismount(true);
+    const items = [...this.inv]; for (const s of SLOTS) if (this.eq[s]) { items.push(this.eq[s]); this.eq[s] = null; }
+    if (items.length) G.build.dropItems(this.pos.x, this.pos.y, this.pos.z, items, 'bag', this.name, G.code);
+    this.inv = []; this.hot.fill(null); this.queue = []; G.game.refreshPlayerModel();
+    G.ui.showDeath(src ? `${src}に倒された` : 'あなたは死亡した'); G.game.saveSoon();
+    const cause = { 溶岩: '溶岩に焼かれて', 寒さ: '寒さで', 暑さ: '暑さで', 溺れ: '溺れて', 飢え: '飢えで', 脱水: '脱水で', 落下: '高所から落ちて' }[src];
+    G.game.tribeLog('pdeath', cause ? `💀 ${this.name}（Lv${this.lvl}）が ${cause}死亡しました` : `💀 ${this.name}（Lv${this.lvl}）が ${src || '何者か'} に倒されました！`);
+  }
+  respawn(sp) {
+    this.dead = false; this.ko = false; this.reset(); this.fd = this.maxFd * 0.85; this.wa = this.maxWa * 0.85; this.vel = { x: 0, y: 0, z: 0 };
+    this.pos = { x: sp.x, y: sp.y + 1, z: sp.z }; this.zone = null; G.game.saveSoon();
+  }
+
+  // ---------- 毎フレーム ----------
+  update(dt, I) {
+    this.playT += dt; this.cd = Math.max(0, this.cd - dt); this.atkT = Math.max(0, this.atkT - dt); this.hurtT = Math.max(0, this.hurtT - dt);
+    if (this.pendingHit) { this.pendingHit.t -= dt; if (this.pendingHit.t <= 0) { const h = this.pendingHit; this.pendingHit = null; this.meleeHit(h.held, h.it); } }
+    if (this.dead) return;
+    this.updateCraft(dt);
+    this.spT += dt; if (this.spT > 1) { Inv.spoilTick(this.inv, this.spT); this.spT = 0; }
+    this.yaw = I.camYaw;
+    // 気絶
+    if (this.tor >= this.maxTor && !this.ko) { this.ko = true; if (this.mount) this.dismount(true); G.ui.notify('💫 気絶した…'); }
+    if (this.ko) { this.tor = Math.max(0, this.tor - dt * 4); if (this.tor < this.maxTor * 0.35) { this.ko = false; G.ui.notify('意識が戻った'); } }
+    else this.tor = Math.max(0, this.tor - dt * 1.5);
+    if (this.bolaT > 0) this.bolaT -= dt;
+    if (this.carriedBy) { // 飛行恐竜につかまれて運ばれている
+      const f = G.cr.get(this.carriedBy); if (!f || f.dead) this.carriedBy = null;
+      else { const cp = G.cr.clawPos(f); this.pos.x = cp.x; this.pos.z = cp.z; this.pos.y = Math.max(G.world.groundH(cp.x, cp.z), cp.y - 1.75); this.vel.x = this.vel.y = this.vel.z = 0; this.moving = 0; this.onGround = false; this.zone = G.world.zoneAt(this.pos.x, this.pos.z); }
+    }
+    if (this.carriedBy) { } else if (this.mount) this.updateMount(dt, I); else this.updateWalk(dt, I);
+    if (this.mount && I.grabPressed) { const c = G.cr.get(this.mount); if (c && G.cr.canCarry(c)) G.cr.toggleGrab(c); }
+    this.updateStats(dt);
+    if (!this.ko) this.updateActions(dt, I);
+  }
+  updateWalk(dt, I) {
+    const W = G.world, p = this.pos, v = this.vel;
+    const wcap = this.weight / this.maxWt; let mult = this.speedMul * (wcap > 1 ? 0 : wcap > 0.8 ? lerp(1, 0.55, (wcap - 0.8) / 0.2) : 1);
+    if (this.ko || this.bolaT > 0) mult = 0;
+    const ground0 = this.groundAt(p.x, p.z, p.y);
+    const wdepth = this.zone ? 0 : SEA - W.terrainH(p.x, p.z);
+    this.swim = !this.zone && wdepth > 1.4 && p.y < SEA - 1.0;
+    this.under = !this.zone && p.y + 1.55 < SEA;
+    this.crouch = I.crouch && !this.swim;
+    // ARK式スタミナ：使い切ると息切れ（25%回復するまで走れない・少し遅くなる）
+    if (this.st <= 0.5 && !this.exh) { this.exh = true; G.ui.notify('😮‍💨 スタミナ切れ！ 少し休むまで走れない'); }
+    if (this.exh && this.st >= this.maxSt * 0.25) this.exh = false;
+    this.sprint = I.sprint && !this.exh && this.st > 1 && !this.crouch && I.mz > 0.3 && mult > 0.5 && !this.swim;
+    let spd = this.swim ? (I.sprint && !this.exh ? 4.2 : 2.8) : this.crouch ? 1.8 : this.sprint ? 7.4 : this.exh ? 3.0 : 4.3; spd *= mult;
+    if (this.swim && I.sprint && !this.exh && this.moving > 0.5) { this.st -= 6 * dt; this.stamDelay = 1; }
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    let dx = I.mx * -c + I.mz * s, dz = I.mx * s + I.mz * c; const dl = Math.hypot(dx, dz); if (dl > 1) { dx /= dl; dz /= dl; }
+    const acc = this.onGround || this.swim ? 14 : 3;
+    v.x += (dx * spd - v.x) * Math.min(1, acc * dt); v.z += (dz * spd - v.z) * Math.min(1, acc * dt);
+    this.moving = Math.hypot(v.x, v.z);
+    if (this.sprint && this.moving > 1) { this.st = Math.max(0, this.st - 9 * dt); this.stamDelay = 1; }
+    if (this.swim) {
+      const target = SEA - 1.45; let vy = (target - p.y) * 2;
+      if (I.jump) vy = 3; if (I.crouch) vy = -3.2; if (this.under && !I.crouch && !I.jump) vy = Math.max(vy, 0.8);
+      v.y += (vy - v.y) * Math.min(1, 5 * dt);
+    } else {
+      v.y -= 22 * dt;
+      if (I.jumpPressed && this.onGround && this.st > 6 && !this.exh && mult > 0.3) { v.y = 7.2; this.st -= 6; this.stamDelay = 1; this.onGround = false; }
+    }
+    p.x += v.x * dt; p.z += v.z * dt; p.y += v.y * dt;
+    // 衝突
+    W.collide(p, 0.35); G.build.collide(p, 0.35, p.y + 0.3, p.y + 1.8); G.cr.pushOut(p, 0.4);
+    const gr = this.groundAt(p.x, p.z, p.y);
+    if (p.y <= gr) { if (v.y < -15) this.hurt((-v.y - 15) * 6, 0, '落下', true); p.y = gr; v.y = 0; this.onGround = true; }
+    else this.onGround = gr > p.y - 0.15 && v.y <= 0;
+    if (Math.abs(p.x) > 1200 && !this.zone) { p.x = clamp(p.x, -1200, 1200); } if (Math.abs(p.z) > 1200 && !this.zone) p.z = clamp(p.z, -1200, 1200);
+    this.walkPh += this.moving * dt * 1.6;
+    // 足音（地面の材質ごと）と、走る時の装備のこすれ
+    if (this.onGround && !this.swim && this.moving > 0.8) { this.stepAcc = (this.stepAcc || 0) + this.moving * dt; if (this.stepAcc > (this.sprint ? 1.9 : this.crouch ? 0.9 : 1.45)) { this.stepAcc = 0; G.audio && G.audio.step && G.audio.step(this); } }
+    this.zone = W.zoneAt(p.x, p.z);
+  }
+  groundAt(x, z, y) { return Math.max(G.world.groundH(x, z), G.build.groundAt(x, z, y)); }
+  updateStats(dt) {
+    const W = G.world, p = this.pos;
+    // 気温
+    const heat = G.game.dayHeat(); let T = W.temperature(p.x, p.y, p.z, heat);
+    if (this.swim || this.under) T -= 6;
+    T += G.build.heatAt(p.x, p.y, p.z, this.zone);
+    const held = this.heldItem(); if (held && held.light) T += 3;
+    const shel = G.build.sheltered(p.x, p.y, p.z);
+    if (G.weather && !this.zone) { T += G.weather.tempDelta(); if (!shel) { const P = G.weather.localPrecip(); if (P.kind === 'rain') T -= 2 * P.i; } }
+    if (shel) T = T * 0.55 + 23 * 0.45;
+    // 溶岩
+    if (!this.zone && !this.mount && !this.dead && W.lava && W.biomeAt(p.x, p.z) === B.VOLCANO && p.y < W.terrainH(p.x, p.z) + 0.7 && W.lavaAt(p.x, p.z, -0.3)) { this.hurt(28 * dt, 0, '溶岩', true); if (Math.random() < dt * 20) G.fx.fire(p.x + rnd(-0.4, 0.4), p.y + 0.2, p.z + rnd(-0.4, 0.4), 1); if (!this.lavaWarn) { this.lavaWarn = true; G.ui.notify('🔥 溶岩に触れている！'); setTimeout(() => this.lavaWarn = false, 4000); } }
+    this.ambient = T;
+    const ins = this.insul, coldB = 8 - ins.hypo * 0.15 - this.fort * 0.5, hotB = 32 + ins.hyper * 0.15 + this.fort * 0.5;
+    this.temp = T; this.cold = T < coldB ? coldB - T : 0; this.heat = T > hotB ? T - hotB : 0;
+    let fdr = 0.055 * (1 + this.cold * 0.08), war = 0.085 * (1 + this.heat * 0.12);
+    if (this.sprint) { fdr += 0.04; war += 0.05; }
+    this.fd = Math.max(0, this.fd - fdr * dt); this.wa = Math.max(0, this.wa - war * dt);
+    if (this.cold > 12) this.hurt(0.4 * dt * (this.cold - 11), 0, '寒さ', true);
+    if (this.heat > 10) this.hurt(0.4 * dt * (this.heat - 9), 0, '暑さ', true);
+    // スタミナ
+    this.stamDelay -= dt; if (this.stamDelay <= 0 && this.st < this.maxSt) { this.st = Math.min(this.maxSt, this.st + 9 * dt); this.wa -= 0.01 * dt; }
+    // 酸素
+    if (this.under) { this.o2 -= 5 * dt; if (this.o2 <= 0) { this.o2 = 0; this.hurt(10 * dt, 0, '溺れ', true); } } else this.o2 = Math.min(this.maxO2, this.o2 + 25 * dt);
+    // 空腹・脱水
+    if (this.fd <= 0) this.hurt(1.2 * dt, 0, '飢え', true);
+    if (this.wa <= 0) this.hurt(1.6 * dt, 0, '脱水', true);
+    // 体力回復
+    if (this.hpRegenBuf > 0) { const r = Math.min(this.hpRegenBuf, 6 * dt); this.hpRegenBuf -= r; this.hp = Math.min(this.maxHp, this.hp + r); }
+    if (this.fd > 0 && this.wa > 0 && this.hp < this.maxHp) { this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.004 * dt); this.fd -= 0.02 * dt; }
+    // 松明の耐久
+    if (held && held.light) { const s = this.held(); s.d -= dt / held.dur; if (s.d <= 0) { Inv.removeStack(this.inv, s.u); G.ui.notify('松明が燃え尽きた'); } }
+  }
+
+  // ---------- 行動 ----------
+  updateActions(dt, I) {
+    if (I.hotPressed != null && I.hotPressed !== this.sel) { this.sel = I.hotPressed; this.reloadT = 0; }
+    if (I.interactPressed) this.interact();
+    if (I.reloadPressed) this.cycleAmmo();
+    const held = this.held(), it = held ? item(held.id) : null;
+    if (this.reloadT > 0) { this.reloadT -= dt; if (this.reloadT <= 0) this.finishReload(); }
+    if (it && it.cat === 'struct' && !this.mount) G.build.updateGhost(this, it); else G.build.hideGhost();
+    if (I.rotatePressed && it && it.cat === 'struct') G.build.rotateGhost();
+    if (this.mount) { if (I.attack && this.cd <= 0) this.mountAttack(); return; }
+    const fire = it && it.auto ? I.attack : I.attackPressed || (I.attack && (!it || it.cat === 'tool'));
+    if (!fire || this.cd > 0) return;
+    if (!it || it.cat === 'tool') return this.melee(held, it);
+    if (it.cat === 'ranged') return this.shoot(held, it);
+    if (it.cat === 'throw') return this.throwItem(held, it);
+    if (it.cat === 'food') { this.cd = 0.5; this.consume(held); return; }
+    if (it.cat === 'water') { this.cd = 0.6; if (held.d > 0.05) { held.d = Math.max(0, held.d - 0.25); this.wa = Math.min(this.maxWa, this.wa + 25); G.audio && G.audio.play('drink'); } else G.ui.notify('水袋が空です。水辺でEで補給'); return; }
+    if (it.cat === 'struct') { this.cd = 0.35; G.build.placeGhost(this, held, it); return; }
+    if (it.cat === 'armor') { this.equip(held.u); this.cd = 0.3; return; }
+  }
+  aimRay() { return G.game.aimRay(); }
+  melee(held, it) {
+    if (this.st < 3) { G.ui.notify('スタミナが足りない'); this.cd = 0.4; return; }
+    const spd = it ? it.spd : 0.55; this.cd = spd; this.atkT = spd; this.st -= 3; this.stamDelay = 0.8;
+    G.audio && G.audio.play('swing');
+    // 振りかぶって振り下ろした瞬間に当たる（見た目と当たりを合わせる）
+    this.pendingHit = { t: spd * 0.42, held, it };
+  }
+  meleeHit(held, it) {
+    if (held && !this.inv.includes(held)) return; if (this.dead || this.ko) return;
+    const reach = (it && it.range) || 2.6; const ray = this.aimRay(); const hv = it ? it.hv || null : 'hand', hm = it ? it.hvm || 1 : 1;
+    const tgt = G.game.pickTarget(ray, reach, true);
+    const useDur = () => { if (held && it && it.dur) { held.d -= 1 / it.dur; if (held.d <= 0) { Inv.removeStack(this.inv, held.u); G.ui.notify(`${it.n} が壊れた`); G.audio && G.audio.play('break'); } } };
+    if (!tgt) return;
+    if (tgt.k === 'node') {
+      const n = tgt.o; const yl = nodeYield(n, hv || 'hand', hm);
+      for (const [id, q] of yl) this.give(id, q); if (yl.length) this.addXp(0.6 + yl.length * 0.3);
+      G.world.damageNode(n, hv && hv !== 'hand' ? 1 : 1); G.fx.burst(tgt.p, n.t.includes('tree') || n.t === 'oak' || n.t === 'redwood' || n.t === 'palm' || n.t === 'pine' || n.t === 'swamptree' ? [0.5, 0.35, 0.2] : [0.6, 0.6, 0.6], 8); if (G.audio) { const kd0 = NODE[n.t].kind; G.audio.play(kd0 === 'tree' ? 'chop' : kd0 === 'bush' || kd0 === 'fiber' ? 'rustle' : 'mine', hv && hv !== 'hand' ? 1 : 0.55); }
+      if (!yl.length && !hv) this.hurt(1, 0, null, true);
+      const kd = NODE[n.t].kind; if ((kd === 'metal' || kd === 'crystal' || kd === 'obsidian' || kd === 'oil') && hv !== 'pick' && G.t - (this.pickHintT || -99) > 40) { this.pickHintT = G.t; G.ui.notify(`⛏️ ${NODE[n.t].n.replace(/（.*）/, '')} はツルハシで掘ると${kd === 'metal' ? '鉄鉱石' : kd === 'crystal' ? '結晶' : kd === 'obsidian' ? '黒曜石' : '石油'}が採れる`); }
+      useDur(); return;
+    }
+    if (tgt.k === 'cr') {
+      const c = tgt.o; const dmg = (it ? it.dmg : 8) * this.meleeMul * rnd(0.9, 1.1), tor = (it ? it.tor || 0 : 6) * this.meleeMul;
+      const dir = [ray.d[0], 0, ray.d[2]];
+      if (c.dead) { G.cr.harvestCarcass(c, hv || 'hand', hm, this); G.fx.blood(tgt.p, dir, 12, 0.9); useDur(); return; }
+      G.cr.hit(c.id, { dmg, tor, from: G.code, fx: this.pos.x, fz: this.pos.z }); if (dmg > 3) G.fx.blood(tgt.p, dir, 10 + Math.min(14, dmg / 3), it && (it.hv === 'axe' || it.mdl === 'sword' || it.mdl === 'spear') ? 1.3 : 1); else G.fx.burst(tgt.p, [0.7, 0.1, 0.1], 6); G.fx.dmgText(tgt.p, dmg); useDur(); G.audio && G.audio.play('hit'); return;
+    }
+    if (tgt.k === 'st') { G.audio && G.audio.play('chop'); return; }
+  }
+  cycleAmmo() {
+    const held = this.held(), it = held ? item(held.id) : null; if (!it || !it.ammo || it.ammo.length < 2) return;
+    const cur = this.ammoSel[it.id] || it.ammo[0]; const ni = (it.ammo.indexOf(cur) + 1) % it.ammo.length; this.ammoSel[it.id] = it.ammo[ni];
+    if (held.am > 0 && held.at !== it.ammo[ni]) { this.give(held.at, held.am, {}, true); held.am = 0; }
+    G.ui.notify(`弾薬：${item(it.ammo[ni]).n}`);
+  }
+  ammoFor(it) { if (!it || !it.ammo) return null; const pref = this.ammoSel[it.id]; if (pref && Inv.count(this.inv, pref) > 0) return pref; return it.ammo.find(a => Inv.count(this.inv, a) > 0) || null; }
+  finishReload() { const held = this.held(); if (!held) return; const it = item(held.id); if (!it.ammo) return; const a = this.ammoFor(it); if (!a) return; const n = Math.min(it.mag, Inv.count(this.inv, a)); Inv.removeItem(this.inv, a, n); held.am = n; held.at = a; }
+  shoot(held, it) {
+    if (this.reloadT > 0) return;
+    if (!held.am || held.am <= 0 || (held.at && Inv.count(this.inv, held.at) === 0 && held.am <= 0)) {
+      const a = this.ammoFor(it); if (!a) { G.ui.notify('弾薬がありません'); this.cd = 0.5; return; }
+      this.reloadT = it.gun ? 1.6 : 0.5; G.audio && G.audio.play('reload'); return;
+    }
+    const ammo = item(held.at); held.am--; this.cd = it.cd; this.atkT = 0.3;
+    const ray = this.aimRay(); const hand = { x: this.pos.x + Math.cos(this.yaw) * -0.3, y: this.pos.y + 1.45, z: this.pos.z + Math.sin(this.yaw) * 0.3 };
+    const tp = G.game.aimPoint(ray, 300); let dx = tp.x - hand.x, dy = tp.y - hand.y, dz = tp.z - hand.z; const l = Math.hypot(dx, dy, dz) || 1;
+    const sp = it.rng || 60; const spread = it.auto ? 0.012 : 0.004;
+    dx = dx / l + rnd(-spread, spread); dy = dy / l + rnd(-spread, spread); dz = dz / l + rnd(-spread, spread);
+    const isStone = held.at === 'stone';
+    G.fx.projectile({ x: hand.x, y: hand.y, z: hand.z, vx: dx * sp, vy: dy * sp, vz: dz * sp, g: it.gun ? 2 : 9.8, dmg: (isStone ? it.dmg : ammo.dmg * it.dmg) * (it.gun ? 1 : 1), tor: (isStone ? it.tor : ammo.tor || 0), owner: G.code, kind: it.gun ? (held.at === 'dart_t' ? 'dart' : 'bullet') : isStone ? 'stoneProj' : 'arrow', drop: held.at === 'arrow_s' || held.at === 'arrow_t' ? held.at : null });
+    G.audio && G.audio.play(it.gun ? 'gun' : 'bow');
+    held.d -= 1 / it.dur; if (held.d <= 0) { Inv.removeStack(this.inv, held.u); G.ui.notify(`${it.n} が壊れた`); }
+    if (held.am <= 0 && this.ammoFor(it) && !it.gun) this.reloadT = 0.45;
+  }
+  throwItem(held, it) {
+    this.cd = it.cd; this.atkT = 0.3; const ray = this.aimRay(); const tp = G.game.aimPoint(ray, 60);
+    const o = { x: this.pos.x, y: this.pos.y + 1.6, z: this.pos.z }; let dx = tp.x - o.x, dy = tp.y - o.y + 2, dz = tp.z - o.z; const l = Math.hypot(dx, dy, dz);
+    G.fx.projectile({ ...o, vx: dx / l * 28, vy: dy / l * 28, vz: dz / l * 28, g: 9.8, dmg: it.dmg, tor: 0, owner: G.code, kind: 'bolaP', bola: true });
+    Inv.removeStack(this.inv, held.u, 1);
+  }
+  // ---------- インタラクト ----------
+  interact() {
+    if (this.mount) { this.dismount(); return; }
+    const t = G.game.target; if (!t) { if (this.nearWater()) this.drinkWater(); return; }
+    G.game.doInteract(t);
+  }
+  nearWater() { if (this.zone) return false; const p = this.pos; return this.swim || G.world.terrainH(p.x + Math.sin(this.yaw) * 1.5, p.z + Math.cos(this.yaw) * 1.5) < SEA - 0.3 && p.y < SEA + 1.5; }
+  drinkWater() {
+    const ws = this.inv.find(s => s.id === 'waterskin' && s.d < 1);
+    if (ws) { ws.d = 1; G.ui.notify('💧 水袋を満たした'); } else { this.wa = Math.min(this.maxWa, this.wa + 18); G.ui.notify('💧 水を飲んだ'); }
+    G.audio && G.audio.play('drink');
+  }
+  // ---------- 騎乗 ----------
+  mountTo(c) { this.mount = c.id; c.rider = G.code; this.mst = c.st ?? calcStats(c).st; G.ui.notify(`${c.name || SPECIES[c.sp].n} に乗った`); G.game.refreshPlayerModel(); }
+  dismount(force = false) {
+    const c = G.cr.get(this.mount); this.mount = null;
+    if (c) { c.rider = null; const off = (c.r || 1) * (c.sc || 1) + 0.8; this.pos.x = c.x + Math.cos(c.ry) * off; this.pos.z = c.z - Math.sin(c.ry) * off; this.pos.y = Math.max(c.y, this.groundAt(this.pos.x, this.pos.z, c.y + 2)); G.cr.sendDismount(c, this.mst); }
+    this.vel = { x: 0, y: 0, z: 0 };
+  }
+  updateMount(dt, I) {
+    const c = G.cr.get(this.mount); if (!c || c.dead || c.ko) { this.mount = null; return; }
+    const sp = SPECIES[c.sp], st = calcStats(c), W = G.world; const scale = c.sc || 1;
+    // 騎乗中の恐竜のスタミナ（ダッシュ・飛行で減り、0になると息切れ：走れない／飛べずに着地）
+    if (this.mst <= 0.5 && !this.mexh) { this.mexh = true; G.ui.notify(sp.fly && c.flying ? `😮‍💨 ${c.name || sp.n} のスタミナが切れた！ 地上に降ります` : `😮‍💨 ${c.name || sp.n} のスタミナが切れた！ 休ませると回復します`); }
+    if (this.mexh && this.mst >= st.st * 0.3) this.mexh = false;
+    const dash = I.sprint && !this.mexh && this.mst > 1;
+    let spd = (dash ? sp.spd[1] : sp.spd[0] * (this.mexh ? 1 : 1.3)) * st.sp; if (c.baby) spd = 0;
+    const cw = Inv.weight(c.inv || []); if (cw > st.wt) { spd = 0; if (!this.mowN || G.t - this.mowN > 6) { this.mowN = G.t; G.ui.notify(`🏋️ ${c.name || sp.n} は重量オーバーで動けない（${Math.round(cw)}/${Math.round(st.wt)}）`); } }
+    const moving = Math.abs(I.mz) + Math.abs(I.mx) > 0.2, big = Math.sqrt(Math.max(1, sp.r * scale));
+    if (dash && moving) { this.mst = Math.max(0, this.mst - (st.st / 26) * dt); this.mrest = 1.2; }
+    else if (!(sp.fly && c.flying)) { this.mrest = (this.mrest || 0) - dt; if (this.mrest <= 0) this.mst = Math.min(st.st, this.mst + (st.st / 16) * dt); }
+    c.st = this.mst;
+    const want = I.mz > 0.15 ? 1 : I.mz < -0.15 ? -0.5 : 0;
+    // カメラ方向へ旋回
+    const camY = I.camYaw; let targetYaw = camY + (I.mx !== 0 ? -I.mx * 0.9 * Math.sign(want || 1) : 0);
+    if (Math.abs(I.mz) > 0.15 || Math.abs(I.mx) > 0.15) c.ry += angDiff(c.ry, targetYaw) * Math.min(1, dt * (3.5 / Math.sqrt(scale * (sp.r || 1))));
+    const fx = Math.sin(c.ry), fz = Math.cos(c.ry); let move = want !== 0 ? want : (Math.abs(I.mx) > 0.15 ? 0.5 : 0);
+    const heavy = Math.sqrt(Math.max(1, (sp.h || 2) * scale / 2.5)); // 大型ほど重くゆっくり加速
+    c.vx = (c.vx || 0) + (fx * spd * move - (c.vx || 0)) * Math.min(1, dt * 4 / heavy); c.vz = (c.vz || 0) + (fz * spd * move - (c.vz || 0)) * Math.min(1, dt * 4 / heavy);
+    c.x += c.vx * dt; c.z += c.vz * dt; c.spdNow = Math.hypot(c.vx, c.vz);
+    const gnd = Math.max(W.groundH(c.x, c.z), G.build.groundAt(c.x, c.z, c.y));
+    if (sp.fly) {
+      c.flying = c.flying || (I.jump && !this.mexh); let vy = 0;
+      if (c.flying) {
+        if (this.mexh) vy = -7; else if (I.jump) vy = 8; else if (I.crouch) vy = -9; else vy = -0.6;
+        c.y += vy * dt; if (c.y <= gnd + 0.05) { c.y = gnd; if (!I.jump || this.mexh) c.flying = false; } c.y = Math.min(c.y, 320);
+        this.mst = Math.max(0, this.mst - (st.st / 70 + (I.jump ? st.st / 90 : 0)) * dt); // 飛んでいる間はずっと減る（羽ばたき）
+      }
+      else { c.y = gnd; }
+    } else if (sp.swim) {
+      const depth = SEA - W.terrainH(c.x, c.z); if (depth < 2.5 && !W.zoneAt(c.x, c.z)) { c.x -= c.vx * dt * 1.5; c.z -= c.vz * dt * 1.5; }
+      c.y += ((I.crouch ? -6 : I.jump ? 0 : -1.5) + SEA - 1.5 - c.y) * Math.min(1, dt * 2); c.y = clamp(c.y, W.terrainH(c.x, c.z) + 1, SEA - 1.2);
+    } else {
+      c.vy = (c.vy || 0) - 22 * dt; if (I.jumpPressed && c.y <= gnd + 0.1 && ['raptor', 'saber', 'direwolf', 'parasaur', 'carno', 'equus', 'thyla', 'iguano', 'megalo'].includes(c.sp) && this.mst > 10 && !this.mexh) { c.vy = 8; this.mst -= 10; }
+      c.y += c.vy * dt; const depth = SEA - W.terrainH(c.x, c.z);
+      if (!W.zoneAt(c.x, c.z) && depth > (sp.h || 2) * scale * 0.7) { c.y = Math.max(c.y, SEA - (sp.h || 2) * scale * 0.6); c.vy = Math.max(c.vy, 0); c.swimming = true; } else c.swimming = false;
+      if (c.y <= gnd) { c.y = gnd; c.vy = 0; }
+    }
+    const pos = { x: c.x, y: c.y, z: c.z }; W.collide(pos, (sp.r || 1) * scale * 0.7, (sp.r || 1) * scale); G.build.collide(pos, (sp.r || 1) * scale * 0.7, c.y + 0.4, c.y + (sp.h || 2) * scale, true); c.x = pos.x; c.z = pos.z;
+    const seat = G.cr.seatPos(c); this.pos.x = seat.x; this.pos.y = seat.y; this.pos.z = seat.z; this.vel.x = c.vx; this.vel.z = c.vz; this.moving = 0;
+    this.zone = W.zoneAt(c.x, c.z); this.swim = false; this.under = !this.zone && this.pos.y + 1.2 < SEA;
+    if (this.zone && this.zone.kind === 'cave' && (sp.r || 1) * scale > 1.0) { G.ui.notify('この恐竜は洞窟に入れない'); this.dismount(true); }
+  }
+  mountAttack() {
+    const c = G.cr.get(this.mount); if (!c) return; const sp = SPECIES[c.sp]; this.cd = sp.atk.cd * 0.9; this.atkT = 0.3;
+    G.cr.riderAttack(c, this);
+  }
+  // ---------- セーブ ----------
+  serialize() {
+    const eq = {}; for (const s of SLOTS) if (this.eq[s]) eq[s] = Inv.serialize([this.eq[s]])[0];
+    const hot = this.hot.map(u => { const i = this.inv.findIndex(s => s.u === u); return i; });
+    return { name: this.name, look: this.look || null, lvl: this.lvl, xp: Math.round(this.xp), pts: this.pts, ep: this.ep, sl: this.sl, hp: Math.round(this.hp), st: Math.round(this.st), fd: Math.round(this.fd), wa: Math.round(this.wa), tor: Math.round(this.tor),
+      inv: Inv.serialize(this.inv), hot, eq, eng: [...this.eng], notes: [...this.notes], boss: this.boss, pos: { x: +this.pos.x.toFixed(1), y: +this.pos.y.toFixed(1), z: +this.pos.z.toFixed(1) }, dead: this.dead, wid: this.lastWid || null, playT: Math.round(this.playT), kills: this.kills, tames: this.tames };
+  }
+  load(d) {
+    if (!d) return; this.name = d.name || this.name; this.look = d.look || this.look || null; this.lvl = d.lvl || 1; this.xp = d.xp || 0; this.pts = d.pts || 0; this.ep = d.ep ?? 6; this.sl = { ...this.sl, ...(d.sl || {}) };
+    this.inv = Inv.deserialize(d.inv); this.hot = Array(10).fill(null); (d.hot || []).forEach((i, k) => { if (k < 10 && i >= 0 && this.inv[i]) this.hot[k] = this.inv[i].u; });
+    for (const s of SLOTS) this.eq[s] = d.eq && d.eq[s] ? Inv.deserialize([d.eq[s]])[0] : null;
+    this.eng = new Set([...(d.eng || []), ...STARTER_ENGRAMS]); this.notes = new Set(d.notes || []); this.boss = d.boss || {};
+    this.hp = d.hp ?? this.maxHp; this.st = d.st ?? this.maxSt; this.fd = d.fd ?? this.maxFd; this.wa = d.wa ?? this.maxWa; this.tor = d.tor || 0;
+    if (d.pos) this.pos = { ...d.pos }; this.dead = !!d.dead || !d.pos; this.lastWid = d.wid; this.playT = d.playT || 0; this.kills = d.kills || 0; this.tames = d.tames || 0;
+    if (this.hp <= 0) this.dead = true;
+  }
+}

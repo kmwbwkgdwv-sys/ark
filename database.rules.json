@@ -1,0 +1,24 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "accounts": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && $code.matches(/^[A-Z0-9]{12}$/)"
+      }
+    },
+    "worlds": {
+      "$wid": {
+        ".read": "auth != null",
+        ".write": "auth != null && $wid.matches(/^[A-Z0-9]{12}$/)"
+      }
+    },
+    "rooms": {
+      "$room": {
+        ".read": "auth != null",
+        ".write": "auth != null && $room.matches(/^[A-Z0-9]{6}$/)"
+      }
+    }
+  }
+}

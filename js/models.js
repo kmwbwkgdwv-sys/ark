@@ -1,0 +1,250 @@
+// プロシージャルモデル（恐竜・人・構造物・資源）
+import { Geo, MAT, M } from './engine/geom.js';
+import { m4, m4Compose, m4Mul, mulberry32, hexToRgb } from './engine/math.js';
+import { MATS } from './data/items.js';
+import { shade, MP } from './creatureModels.js';
+export { buildCreature, humanBones, buildHumanoid, buildPlayer, buildPerson, normLook, LOOK_OPT, DEFAULT_LOOK, shade, MP as MODEL_PARAMS } from './creatureModels.js';
+export { buildNode, buildDecor, buildLandmark } from './nature.js';
+
+const PI = Math.PI, H = PI / 2;
+
+// ==================== リグ ====================
+export class Rig {
+  constructor(bones) { // bones: [{p, o:[x,y,z]}]
+    this.b = bones; this.n = bones.length; this.rot = new Float32Array(this.n * 3); this.off = new Float32Array(this.n * 3);
+    this.mats = new Float32Array(Math.max(this.n, 1) * 16); this._l = m4(); this._w = m4();
+    const depth = (i) => { let d = 0, q = i; while (bones[q].p >= 0 && d < 64) { q = bones[q].p; d++; } return d; };
+    this.order = bones.map((_, i) => i).sort((a, b) => depth(a) - depth(b));
+  }
+  reset() { this.rot.fill(0); this.off.fill(0); }
+  compute() {
+    const L = this._l, M = this.mats;
+    for (let j = 0; j < this.n; j++) {
+      const i = this.order[j], bn = this.b[i], r = this.rot, o = this.off;
+      m4Compose(L, bn.o[0] + o[i * 3], bn.o[1] + o[i * 3 + 1], bn.o[2] + o[i * 3 + 2], r[i * 3], r[i * 3 + 1], r[i * 3 + 2]);
+      if (bn.p < 0) M.set(L, i * 16); else { m4Mul(this._w, M.subarray(bn.p * 16, bn.p * 16 + 16), L); M.set(this._w, i * 16); }
+    }
+    return M;
+  }
+  bone(i) { return this.mats.subarray(i * 16, i * 16 + 16); }
+}
+
+// ==================== 恐竜モデル ====================
+export function buildHeld(mdl) {
+  const g = new Geo(), wood = 0x7a5232, st = 0x8d8d88, mt = 0x9aa3aa;
+  const handle = (len = 0.7) => g.box(0.05, 0.05, len, wood, { z: len / 2 - 0.1 });
+  switch (mdl) {
+    case 'pick': handle(); g.box(0.06, 0.08, 0.5, st, { z: 0.55, ry: 0, rx: 0, y: 0 }).box(0.5, 0.07, 0.07, st, { z: 0.55 }); break;
+    case 'pickm': handle(); g.box(0.55, 0.06, 0.06, mt, { z: 0.55 }); break;
+    case 'axe': handle(); g.box(0.04, 0.22, 0.18, st, { z: 0.55, y: 0.08 }); break;
+    case 'axem': handle(); g.box(0.04, 0.26, 0.2, mt, { z: 0.55, y: 0.1 }); break;
+    case 'sickle': handle(0.4); g.box(0.03, 0.04, 0.35, mt, { z: 0.35, y: 0.15, rx: -1.0 }); break;
+    case 'torch': handle(0.6); g.ellipsoid(0.07, 0.09, 0.07, 0x3a2a1a, { z: 0.5 }); break;
+    case 'spear': g.box(0.04, 0.04, 1.8, wood, { z: 0.5 }); g.cyl(0.05, 0.0, 0.25, st, { z: 1.4, rx: H }, 0, 4); break;
+    case 'club': g.cyl(0.04, 0.09, 0.8, wood, { z: -0.1, rx: H }, 0, 6); break;
+    case 'sword': g.box(0.12, 0.04, 0.04, 0x5a3a20, { z: 0.05 }); g.box(0.07, 0.015, 0.9, mt, { z: 0.55 }); break;
+    case 'skin': g.ellipsoid(0.1, 0.14, 0.08, 0x8b5a2b, { z: 0.1 }); break;
+    case 'sling': g.box(0.03, 0.2, 0.03, wood, { z: 0.05, y: 0.08 }).box(0.2, 0.03, 0.03, wood, { z: 0.05, y: 0.18 }); break;
+    case 'bow': for (let k = -3; k <= 3; k++) g.box(0.03, 0.18, 0.03, wood, { y: k * 0.17, z: 0.1 + Math.cos(k / 3 * 1.2) * 0.12 - 0.05, rx: -k * 0.12 }); break;
+    case 'xbow': g.box(0.07, 0.07, 0.7, wood, { z: 0.25 }).box(0.7, 0.04, 0.05, mt, { z: 0.5 }); break;
+    case 'pistol': g.box(0.05, 0.14, 0.06, wood, { y: -0.05 }).box(0.05, 0.06, 0.3, mt, { z: 0.12, y: 0.04 }); break;
+    case 'rifle': g.box(0.06, 0.08, 1.2, wood, { z: 0.3 }).box(0.04, 0.04, 0.6, mt, { z: 0.7, y: 0.05 }).box(0.05, 0.05, 0.25, 0x222222, { y: 0.11, z: 0.3 }); break;
+    case 'ar': g.box(0.07, 0.12, 0.8, 0x2a2a2a, { z: 0.25 }).box(0.06, 0.2, 0.08, 0x2a2a2a, { y: -0.12, z: 0.2 }).box(0.04, 0.04, 0.4, 0x444444, { z: 0.75, y: 0.03 }); break;
+    case 'bola': g.ellipsoid(0.06, 0.06, 0.06, st, { z: 0.1 }); break;
+    case 'struct': g.box(0.25, 0.25, 0.25, 0xa08060, { z: 0.15 }); break;
+    case 'food': g.ellipsoid(0.08, 0.08, 0.08, 0xa03030, { z: 0.1 }); break;
+    default: return null;
+  }
+  return g;
+}
+
+// ==================== 資源ノード ====================
+const TROPHY_SZ = { raptor: 0.7, carno: 0.9, rex: 1.15, allo: 1.0, spino: 1.1, giga: 1.25, saber: 0.75, direwolf: 0.7, sarco: 0.95, mega: 1.0, mosa: 1.2, thyla: 0.72, bary: 0.95, yuty: 1.1, dunkle: 1.05 };
+function buildTrophy(g, sp) {
+  const k = TROPHY_SZ[sp] || 1, gold = 0xc9a03a, bone = 0xe9dfc4, wood = 0x5a3a20;
+  g.cyl(0.5, 0.55, 0.35, 0x4a4640, { y: 0.17 }, 0, 18); g.cyl(0.42, 0.45, 0.1, gold, { y: 0.39 }, 0, 18); g.cyl(0.14, 0.2, 0.25, wood, { y: 0.56 }, 0, 12);
+  const y = 0.72; // 頭骨
+  if (sp === 'saber' || sp === 'direwolf') {
+    g.ellipsoid(0.2 * k, 0.17 * k, 0.24 * k, bone, { y: y + 0.12 * k }, 0, 16, 12); g.tube([[0, y + 0.08 * k, 0.12 * k], [0, y + 0.04 * k, 0.38 * k]], [0.13 * k, 0.07 * k], bone, null, 0, 12);
+    for (const s of [-1, 1]) { g.ellipsoid(0.05 * k, 0.045 * k, 0.03 * k, 0x1a1410, { x: s * 0.1 * k, y: y + 0.17 * k, z: 0.16 * k }, 0, 10, 8); if (sp === 'saber') g.tube([[s * 0.06 * k, y, 0.3 * k], [s * 0.065 * k, y - 0.22 * k, 0.32 * k]], [0.025 * k, 0.004], bone, null, 0, 8); }
+  } else if (sp === 'mega' || sp === 'mosa') {
+    g.ellipsoid(0.22 * k, 0.2 * k, 0.32 * k, 0x8a9aa0, { y: y + 0.15 * k }, 0, 16, 12); g.ellipsoid(0.2 * k, 0.07 * k, 0.24 * k, 0xe8e4dc, { y: y + 0.02 * k, z: 0.1 * k }, 0, 16, 8);
+    for (let i = 0; i < 9; i++) { const a = (i / 8 - 0.5) * 2.4; g.cyl(0.022 * k, 0.002, 0.08 * k, 0xffffff, { x: Math.sin(a) * 0.17 * k, y: y + 0.07 * k, z: 0.1 * k + Math.cos(a) * 0.2 * k, rx: Math.PI }, 0, 6); }
+  } else {
+    g.ellipsoid(0.17 * k, 0.2 * k, 0.24 * k, bone, { y: y + 0.18 * k, z: -0.05 * k }, 0, 16, 12, 0, null, 0.06);
+    g.tube([[0, y + 0.16 * k, 0.1 * k], [0, y + 0.1 * k, 0.32 * k], [0, y + 0.06 * k, 0.5 * k]], [[0.15 * k, 0.15 * k], [0.13 * k, 0.11 * k], [0.08 * k, 0.07 * k]], bone, null, 0, 14);
+    g.tube([[0, y + 0.0, 0.0], [0, y - 0.03 * k, 0.25 * k], [0, y - 0.04 * k, 0.45 * k]], [[0.13 * k, 0.05 * k], [0.11 * k, 0.04 * k], [0.06 * k, 0.03 * k]], bone, null, 0, 12);
+    for (const s of [-1, 1]) { g.ellipsoid(0.055 * k, 0.06 * k, 0.05 * k, 0x1a1410, { x: s * 0.12 * k, y: y + 0.24 * k, z: 0.06 * k }, 0, 10, 8); g.ellipsoid(0.04 * k, 0.05 * k, 0.07 * k, 0x2a2018, { x: s * 0.1 * k, y: y + 0.16 * k, z: 0.27 * k }, 0, 10, 8);
+      for (let i = 0; i < 6; i++) g.cyl(0.018 * k, 0.002, 0.07 * k, 0xfff8e8, { x: s * (0.1 - i * 0.01) * k, y: y + 0.04 * k, z: (0.14 + i * 0.065) * k, rx: Math.PI }, 0, 6); }
+    if (sp === 'carno') for (const s of [-1, 1]) g.tube([[s * 0.1 * k, y + 0.32 * k, 0.02 * k], [s * 0.2 * k, y + 0.45 * k, 0.0]], [0.04 * k, 0.006], bone, null, 0, 8);
+    if (sp === 'spino') g.ellipsoid(0.03 * k, 0.1 * k, 0.14 * k, 0xa8442a, { y: y + 0.36 * k, z: 0.05 * k }, 0, 10, 8);
+  }
+  g.ellipsoid(0.42, 0.012, 0.42, gold, { y: 0.345 }, 0, 18, 3, 0.4);
+}
+export function buildStructure(t) {
+  const g = new Geo(); if (t.startsWith('trophy_')) { buildTrophy(g, t.slice(7)); return g; }
+  const [mat, part] = t.includes('_') ? t.split('_') : [null, t];
+  if (mat && MATS[mat]) {
+    const c = MATS[mat].col, d = shade(c, 0.78), l = shade(c, 1.12);
+    const SM = { wood: M(MAT.WOODX, 0.55), stone: M(MAT.STONE, 0.6), metal: M(MAT.METAL, 0.45), thatch: M(MAT.THATCH, 0.4) };
+    const rnd = (k) => { const x = Math.sin(k * 127.1 + w0 * 3.7) * 43758.5; return x - Math.floor(x); }; let w0 = 1;
+    // 板・石積み・金属パネル・わら束を「重ならない部品」で組む（面が重なってチラつかないように）
+    const plank = (w, h, d2, o) => {
+      const oy = o.y || 0, ox = o.x || 0; w0 += w * 3 + h; g.mat = SM[mat];
+      if (mat === 'wood') {
+        const n = Math.max(1, Math.round(h / 0.42)), ph = h / n; g.box(w * 0.97, h * 0.985, d2 * 0.8, shade(c, 0.6), o);
+        for (let k = 0; k < n; k++) g.box(w * (0.99 + rnd(k) * 0.01), ph - 0.03, d2 * (0.9 + rnd(k + 9) * 0.1), shade(c, 0.88 + rnd(k + 3) * 0.2), { ...o, y: oy - h / 2 + (k + 0.5) * ph });
+        g.mat = M(MAT.WOODY, 0.6); for (const sx of [-1, 1]) if (w > 1.5) g.box(0.14, h * 0.995, d2 * 1.12, shade(c, 0.75), { ...o, x: ox + sx * (w / 2 - 0.12) });
+        g.mat = M(MAT.METAL, 0.8); if (w > 1.5) for (const sx of [-1, 1]) for (let k = 0; k < n; k += 2) for (const sz of [-1, 1]) g.cyl(0.03, 0.025, 0.03, 0x3a3634, { ...o, x: ox + sx * (w / 2 - 0.12), y: oy - h / 2 + (k + 0.5) * ph, z: (o.z || 0) + sz * d2 * 0.56, rx: Math.PI / 2 * sz }, 0, 5);
+      } else if (mat === 'stone') {
+        const n = Math.max(1, Math.round(h / 0.45)), ph = h / n; g.box(w * 0.98, h * 0.99, d2 * 0.82, 0x6e6a62, o);
+        for (let r = 0; r < n; r++) { const cols = Math.max(1, Math.round(w / 0.7)), bw = w / cols, off = r % 2 ? bw * 0.5 : 0; for (let k = -1; k <= cols; k++) { let x0 = -w / 2 + k * bw + off, x1 = x0 + bw; x0 = Math.max(x0, -w / 2); x1 = Math.min(x1, w / 2); if (x1 - x0 < 0.12) continue; g.box(x1 - x0 - 0.035, ph - 0.035, d2 * (0.92 + rnd(r * 9 + k) * 0.1), shade(c, 0.85 + rnd(r * 5 + k) * 0.28), { ...o, x: ox + (x0 + x1) / 2, y: oy - h / 2 + (r + 0.5) * ph }); } }
+      } else if (mat === 'metal') {
+        g.box(w, h, d2 * 0.9, shade(c, 0.92), o);
+        for (const sz of [-1, 1]) { const z = (o.z || 0) + sz * d2 * 0.47; g.box(w * 0.98, 0.1, 0.04, l, { ...o, y: oy + h / 2 - 0.08, z }); g.box(w * 0.98, 0.1, 0.04, l, { ...o, y: oy - h / 2 + 0.08, z }); if (h > 1.5) g.box(w * 0.98, 0.08, 0.04, l, { ...o, z });
+          for (let k = 0; k < Math.round(w / 0.5); k++) for (const yy of [oy + h / 2 - 0.08, oy - h / 2 + 0.08]) g.ellipsoid(0.03, 0.03, 0.02, 0x8a8a88, { ...o, x: ox - w / 2 + (k + 0.5) * w / Math.round(w / 0.5), y: yy, z: z + sz * 0.025 }, 0, 5, 3); }
+      } else { // わら
+        g.box(w * 0.97, h * 0.98, d2 * 0.7, shade(c, 0.75), o); const n = Math.max(1, Math.round(h / 0.32)), ph = h / n;
+        for (let k = 0; k < n; k++) for (const sz of [-1, 1]) g.tube([[-w / 2, 0, 0], [w / 2, 0, 0]].map(([x]) => [ox + x * 0.99, oy - h / 2 + (k + 0.5) * ph, (o.z || 0) + sz * d2 * 0.32]), [ph * 0.55, ph * 0.55], shade(c, 0.9 + rnd(k) * 0.2), null, 0, 6);
+      }
+      g.mat = 0;
+    };
+    const deck = (y) => { // 床・天井の表面
+      g.mat = SM[mat];
+      if (mat === 'wood') { g.mat = M(MAT.WOODZ, 0.55); for (let k = 0; k < 10; k++) g.box(0.29, 0.1, 2.99, shade(c, 0.86 + rnd(k) * 0.22), { x: -1.5 + (k + 0.5) * 0.3, y: y - 0.05 }); }
+      else if (mat === 'stone') { for (let i = 0; i < 4; i++) for (let k = 0; k < 4; k++) g.box(0.72, 0.1 + rnd(i * 4 + k) * 0.02, 0.72, shade(c, 0.86 + rnd(i * 7 + k) * 0.25), { x: -1.125 + i * 0.75, y: y - 0.055, z: -1.125 + k * 0.75 }); }
+      else if (mat === 'metal') { g.box(3, 0.1, 3, shade(c, 0.95), { y: y - 0.05 }); for (const t of [-1, 0, 1]) { g.box(3, 0.03, 0.08, l, { y: y + 0.012, z: t * 1.0 }); for (let k = 0; k < 6; k++) g.ellipsoid(0.03, 0.02, 0.03, 0x8a8a88, { x: -1.25 + k * 0.5, y: y + 0.03, z: t * 1.0 }, 0, 5, 3); } }
+      else { g.box(3, 0.1, 3, c, { y: y - 0.05 }); for (let k = 0; k < 9; k++) g.tube([[-1.5, y + 0.01, -1.33 + k * 0.33], [1.5, y + 0.01, -1.33 + k * 0.33]], [0.09, 0.09], shade(c, 0.9 + rnd(k) * 0.2), null, 0, 5); }
+      g.mat = 0;
+    };
+    switch (part) {
+      case 'found': g.mat = mat === 'wood' ? M(MAT.WOODY, 0.7) : SM[mat]; g.box(3, 1.5, 3, d, { y: -0.85 }); g.mat = 0; deck(0); break;
+      case 'wall': plank(3, 3, 0.3, { y: 1.5 }); break;
+      case 'window': plank(3, 1.0, 0.3, { y: 0.5 }); plank(3, 0.8, 0.3, { y: 2.6 }); plank(0.9, 1.2, 0.3, { x: -1.05, y: 1.6 }); plank(0.9, 1.2, 0.3, { x: 1.05, y: 1.6 }); break;
+      case 'doorframe': plank(0.9, 3, 0.3, { x: -1.05, y: 1.5 }); plank(0.9, 3, 0.3, { x: 1.05, y: 1.5 }); plank(1.2, 0.6, 0.3, { y: 2.7 }); break;
+      case 'door': { g.mat = mat === 'wood' || mat === 'thatch' ? M(MAT.WOODY, 0.5) : SM[mat]; for (let k = 0; k < 4; k++) g.box(0.29, 2.4, 0.1, shade(c, 0.88 + rnd(k) * 0.2), { x: 0.15 + k * 0.3, y: 1.2 }); g.mat = M(MAT.WOODX, 0.6); for (let k = 0; k < 3; k++) g.box(1.16, 0.12, 0.05, d, { x: 0.6, y: 0.4 + k * 0.8, z: 0.075 }); g.mat = M(MAT.METAL, 0.7); g.cyl(0.04, 0.04, 0.14, 0x3a3634, { x: 1.04, y: 1.2, z: 0.1, rx: Math.PI / 2 }, 0, 6); g.ellipsoid(0.06, 0.06, 0.04, 0x4a4644, { x: 1.04, y: 1.2, z: 0.17 }, 0, 6, 4); for (const y of [0.4, 2.0]) g.box(0.25, 0.08, 0.13, 0x3a3634, { x: 0.12, y }); g.mat = 0; break; }
+      case 'ceil': g.mat = mat === 'wood' ? M(MAT.WOODX, 0.6) : SM[mat]; for (const z of [-1.2, 0, 1.2]) g.box(3, 0.12, 0.2, d, { y: 0.06, z }); g.mat = 0; deck(0.25); break;
+      case 'ramp': { g.mat = mat === 'wood' ? M(MAT.WOODX, 0.6) : SM[mat]; g.wedge(3, 3, 3, d); for (let k = 0; k < 6; k++) g.box(2.9, 0.12, 0.42, shade(c, 0.9 + rnd(k) * 0.18), { y: (k + 0.5) / 6 * 3 + 0.08, z: 1.5 - (k + 0.5) / 6 * 3, rx: -0.785 }); g.mat = 0; break; }
+      case 'pillar': g.mat = mat === 'wood' ? M(MAT.WOODY, 0.6) : SM[mat]; g.box(0.4, 2.85, 0.4, c, { y: 1.425 }); g.box(0.5, 0.15, 0.5, d, { y: 2.925 }); g.box(0.5, 0.12, 0.5, d, { y: 0.06 }); g.mat = 0; break;
+      case 'gateway': plank(0.6, 6, 0.8, { x: -3.3, y: 3 }); plank(0.6, 6, 0.8, { x: 3.3, y: 3 }); plank(6.0, 0.7, 0.8, { y: 5.65 }); break;
+      case 'gate': { g.mat = mat === 'wood' ? M(MAT.WOODY, 0.55) : SM[mat]; for (let k = 0; k < 20; k++) g.box(0.29, 5.6 - (k % 2) * 0.1, 0.22, shade(c, 0.86 + rnd(k) * 0.2), { x: -2.85 + k * 0.3, y: 2.8 }); g.mat = mat === 'wood' ? M(MAT.WOODX, 0.6) : SM[mat]; for (const y of [0.8, 2.8, 4.8]) for (const sz of [-1, 1]) g.box(5.95, 0.3, 0.08, d, { y, z: sz * 0.15 }); g.mat = M(MAT.METAL, 0.8); for (const y of [0.8, 2.8, 4.8]) for (let k = 0; k < 8; k++) for (const sz of [-1, 1]) g.ellipsoid(0.04, 0.04, 0.03, 0x3a3634, { x: -2.6 + k * 0.75, y, z: sz * 0.2 }, 0, 5, 3); g.mat = 0; break; }
+    }
+    return g;
+  }
+  switch (t) {
+    case 'campfire': for (let k = 0; k < 8; k++) { const a = k / 8 * PI * 2; g.ellipsoid(0.18, 0.13, 0.18, 0x7a7872, { x: Math.cos(a) * 0.6, y: 0.08, z: Math.sin(a) * 0.6 }, 0, 5, 3); } g.box(0.9, 0.12, 0.14, 0x5a3a22, { y: 0.12, ry: 0.5 }).box(0.9, 0.12, 0.14, 0x5a3a22, { y: 0.15, ry: -0.6 }).box(0.9, 0.12, 0.14, 0x4a2a18, { y: 0.18, ry: 1.6 }); break;
+    case 'torchstand': g.cyl(0.08, 0.06, 2.2, 0x6a4a2e, {}, 0, 6); g.cyl(0.25, 0.12, 0.25, 0x5a5a58, { y: 2.2 }, 0, 7); break;
+    case 'bag': g.box(0.9, 0.12, 2.0, 0x6a7a4a, { y: 0.06 }).box(0.6, 0.12, 0.35, 0xd8d0b0, { y: 0.15, z: -0.75 }); break;
+    case 'bed': g.box(1.2, 0.35, 2.2, 0x6a4a2e, { y: 0.18 }).box(1.1, 0.18, 2.1, 0xb8a878, { y: 0.44 }).box(0.8, 0.12, 0.4, 0xeae4d0, { y: 0.58, z: -0.8 }).box(1.2, 0.8, 0.12, 0x6a4a2e, { y: 0.4, z: -1.1 }); break;
+    case 'box_s': g.box(1.0, 0.65, 0.7, 0x8a6036, { y: 0.32 }).box(1.04, 0.08, 0.74, 0x5a3a20, { y: 0.66 }).box(0.1, 0.14, 0.04, 0xc0a030, { y: 0.55, z: 0.37 }); break;
+    case 'box_l': g.box(1.8, 1.1, 1.0, 0x7a5430, { y: 0.55 }).box(1.84, 0.1, 1.04, 0x4a3018, { y: 1.12 }).box(0.14, 0.2, 0.04, 0xc0a030, { y: 0.9, z: 0.52 }); break;
+    case 'mortar': g.cyl(0.35, 0.45, 0.4, 0x8d8d88, {}, 0, 8).cyl(0.06, 0.08, 0.6, 0x9a9890, { y: 0.3, rz: 0.5 }, 0, 5); break;
+    case 'cookpot': for (let k = 0; k < 6; k++) { const a = k / 6 * PI * 2; g.ellipsoid(0.2, 0.15, 0.2, 0x7a7872, { x: Math.cos(a) * 0.7, y: 0.1, z: Math.sin(a) * 0.7 }, 0, 5, 3); } g.cyl(0.55, 0.65, 0.7, 0x3a3a3c, { y: 0.25 }, 0, 10); g.cyl(0.62, 0.62, 0.06, 0x2a2a2c, { y: 0.95 }, 0, 10); break;
+    case 'forge': g.box(1.8, 1.2, 1.6, 0x77736a, { y: 0.6 }).box(0.9, 0.6, 0.05, 0x1a0a05, { y: 0.55, z: 0.81 }).cyl(0.35, 0.3, 1.6, 0x6a665e, { y: 1.2, z: -0.3 }, 0, 6); break;
+    case 'smithy': g.box(2.2, 0.9, 1.0, 0x6a4a2e, { y: 0.45 }).box(0.7, 0.3, 0.35, 0x4a4e52, { x: 0.5, y: 1.05 }).box(0.25, 0.1, 0.5, 0x4a4e52, { x: 0.5, y: 1.25 }).box(0.06, 0.06, 0.5, 0x6a4a2e, { x: -0.5, y: 0.95, rx: 0.2 }); break;
+    case 'fab': g.box(1.8, 1.6, 1.2, 0x5a6268, { y: 0.8 }).box(0.9, 0.5, 0.05, 0x40e0ff, { y: 1.1, z: 0.61 }, 0, 0.9).box(1.6, 0.1, 1.0, 0x30363a, { y: 1.65 }); break;
+    case 'bin': g.box(1.0, 0.7, 0.8, 0x7a8a8a, { y: 0.35 }).box(1.04, 0.08, 0.84, 0x4a5a5a, { y: 0.72 }); break;
+  }
+  return g;
+}
+
+// ==================== その他 ====================
+export function buildMisc(type, color = 0xffffff, variant = 0) {
+  const g = new Geo();
+  switch (type) {
+    case 'beam': g.cyl(0.6, 0.6, 400, color, {}, 0, 8, 1, false); break;
+    case 'obelisk': g.cyl(7, 7, 90, 0x3a3e48, {}, 0, 6); for (let k = 0; k < 6; k++) { const a = k / 6 * PI * 2; g.box(0.5, 90, 0.5, color, { x: Math.cos(a) * 7, y: 45, z: Math.sin(a) * 7 }, 0, 1); } g.cyl(7, 0.1, 10, 0x3a3e48, { y: 90 }, 0, 6); g.cyl(0.1, 7, 10, 0x3a3e48, { y: -10 }, 0, 6); for (let k = 0; k < 4; k++) g.cyl(7.3, 7.3, 1.2, color, { y: 15 + k * 20 }, 0, 6, 0.9, false); break;
+    case 'terminal': g.cyl(9, 10, 1.2, 0x4a4e58, {}, 0, 6); g.cyl(1.2, 1.5, 1.6, 0x3a3e48, { y: 1.2 }, 0, 6); g.box(1.6, 0.2, 1.0, color, { y: 2.9, rx: -0.5 }, 0, 1); for (let k = 0; k < 6; k++) { const a = k / 6 * PI * 2; g.box(0.6, 0.15, 0.6, color, { x: Math.cos(a) * 7.5, y: 0.7, z: Math.sin(a) * 7.5 }, 0, 1); } break;
+    case 'cave': { // 崖に口を開けた洞窟（+Z が外側）：岩のアーチ・崖に溶け込む岩盤・崩れた岩・鍾乳石・奥の暗闇
+      const r = mulberry32(977 + variant * 131), R = (a, b) => a + r() * (b - a);
+      const rockA = 0x6c675f, rockB = 0x534e47, moss = 0x4a5634;
+      g.mat = M(MAT.STONE, 0.45);
+      for (let i = 0; i <= 12; i++) { const a = Math.PI * i / 12, s = R(1.35, 2.0), x = Math.cos(a) * 4.5 * R(1.08, 1.2), y = Math.sin(a) * 6.3 + 0.2;
+        g.ellipsoid(s * R(0.95, 1.35), s * R(0.85, 1.2), s * R(1.2, 1.7), r() < 0.3 && y > 3 ? moss : rockA, { x, y, z: R(-1.4, 0.3), rx: R(-0.4, 0.4), ry: R(-0.5, 0.5), rz: R(-0.6, 0.6) }, 0, 10, 8, 0, rockB, R(0.18, 0.3), 0.25); }
+      for (const sx of [-1, 1]) {
+        g.ellipsoid(R(2.6, 3.4), R(2.4, 3.2), R(2.8, 3.6), rockB, { x: sx * R(5.8, 6.6), y: R(0.4, 1.0), z: R(0.6, 1.6), ry: R(0, 3) }, 0, 10, 8, 0, rockB, 0.28, 0.25);
+        g.ellipsoid(R(2.2, 3.0), R(4.0, 5.0), R(2.4, 3.0), rockA, { x: sx * R(10.5, 12), y: 1.5, z: R(-1, 0.5), rz: sx * 0.2 }, 0, 10, 8, 0, rockB, 0.25, 0.25);
+      }
+      // 断崖：入口を囲む半円形の岩壁。水平な地層の段・角ばった岩の張り出し・ひび。上は奥の斜面へ岩の肩となって消える
+      g.mat = M(MAT.STONE, 0.5);
+      { const Rr = 15, nP = 34, nH = 22, PT = [], top = [], noiseV = (a, b) => { const v = Math.sin(a * 12.9898 + b * 78.233 + variant * 3.1) * 43758.5453; return v - Math.floor(v); };
+        const sm = (a, b) => { const fa = Math.floor(a), fb = Math.floor(b), ta = a - fa, tb = b - fb, ua = ta * ta * (3 - 2 * ta), ub = tb * tb * (3 - 2 * tb); return (noiseV(fa, fb) * (1 - ua) + noiseV(fa + 1, fb) * ua) * (1 - ub) + (noiseV(fa, fb + 1) * (1 - ua) + noiseV(fa + 1, fb + 1) * ua) * ub; };
+        for (let i = 0; i <= nP; i++) { const ph = -1.2 + 2.4 * i / nP; top.push((15.5 + sm(ph * 3, 7) * 4) * Math.sqrt(Math.max(0, 1 - (ph / 1.26) ** 4)) + 0.5); }
+        for (let j = 0; j <= nH; j++) for (let i = 0; i <= nP; i++) {
+          const ph = -1.2 + 2.4 * i / nP, t = j / nH, H = top[i], y = -2 + (H + 2) * t;
+          const layer = Math.floor((y + 2) / 1.15), lv = noiseV(layer, Math.floor(ph * 5)); // 地層ごとに張り出し量が変わる段差
+          const d = (lv - 0.5) * 0.9 + (sm(ph * 9, y * 0.8) - 0.5) * 1.1 + (sm(ph * 26, y * 2.6) - 0.5) * 0.35 - Math.max(0, t - 0.82) * 4; // 上端は奥へ丸まる
+          const rr = Rr - d; PT.push([Math.sin(ph) * rr, y, -Rr * Math.cos(ph) + Rr - 1.4 + Math.cos(ph) * d * 0 - (Rr - rr) * Math.cos(ph) * 0 + 0, layer, d]);
+        }
+        const id = (j, i) => j * (nP + 1) + i, s0 = g.vcount, toneA = [0x7b7366, 0x6c655a, 0x847a6b, 0x625c54];
+        for (let j = 0; j <= nH; j++) for (let i = 0; i <= nP; i++) {
+          const P = PT[id(j, i)], ph = -1.2 + 2.4 * i / nP, rr = Rr - P[4], x = Math.sin(ph) * rr, z = -Rr * Math.cos(ph) + Rr - 1.4 + (Rr - rr) * Math.cos(ph) * 0;
+          P[0] = Math.sin(ph) * rr; P[2] = Rr - 1.4 - Math.cos(ph) * rr;
+        }
+        for (let j = 0; j <= nH; j++) for (let i = 0; i <= nP; i++) {
+          const P = PT[id(j, i)], a = PT[id(Math.min(nH, j + 1), i)], b = PT[id(Math.max(0, j - 1), i)], l = PT[id(j, Math.min(nP, i + 1))], rgt = PT[id(j, Math.max(0, i - 1))];
+          const ux = a[0] - b[0], uy = a[1] - b[1], uz = a[2] - b[2], vx = l[0] - rgt[0], vy = l[1] - rgt[1], vz = l[2] - rgt[2];
+          let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const ln = Math.hypot(nx, ny, nz) || 1; nx /= ln; ny /= ln; nz /= ln;
+          const ph = -1.2 + 2.4 * i / nP; if (-nx * Math.sin(ph) + nz * Math.cos(ph) < 0) { nx = -nx; ny = -ny; nz = -nz; } // 内側（入口側）向き
+          const c = hexToRgb(toneA[P[3] & 3]), k = (0.82 + 0.3 * sm(i * 0.7, j * 0.9)) * (P[4] < -0.5 ? 0.7 : 1); // くぼみは暗く
+          g._push(P[0], P[1], P[2], nx, ny, nz, [c[0] * k, c[1] * k, c[2] * k, g.mat], 0, null);
+        }
+        for (let j = 0; j < nH; j++) for (let i = 0; i < nP; i++) {
+          const ph = -1.2 + 2.4 * (i + 0.5) / nP, x = Math.sin(ph) * Rr, y = -2 + (top[i] + 2) * (j + 0.5) / nH;
+          if ((x / 4.6) ** 2 + ((y - 2.4) / 4.4) ** 2 < 1) continue; // 入口の穴
+          const A = s0 + id(j, i), B = s0 + id(j, i + 1), C = s0 + id(j + 1, i), D = s0 + id(j + 1, i + 1); g.i.push(A, C, B, B, C, D);
+        }
+        // 上端から奥の斜面へ続く岩の肩
+        const s1 = g.vcount; for (let k = 0; k <= 3; k++) for (let i = 0; i <= nP; i++) { const ph = -1.2 + 2.4 * i / nP, P = PT[id(nH, i)], back = k * 4.5, y = top[i] - k * k * 1.2 - 0.3, rr = Rr - P[4] + back;
+          const c = hexToRgb(toneA[(i + k) & 3]); g._push(Math.sin(ph) * rr, y, Rr - 1.4 - Math.cos(ph) * rr, 0, 1, 0, [c[0] * 0.9, c[1] * 0.92, c[2] * 0.85, g.mat], 0, null); }
+        for (let k = 0; k < 3; k++) for (let i = 0; i < nP; i++) { const A = s1 + k * (nP + 1) + i, B = A + 1, C = A + nP + 1, D = C + 1; g.i.push(A, C, B, B, C, D); }
+        // 角ばった岩の張り出し（地層の段に沿って）
+        for (let k = 0; k < 16; k++) { const ph = R(-1.05, 1.05), y = R(0.5, 13), x = Math.sin(ph) * (Rr - 0.6), z = Rr - 1.4 - Math.cos(ph) * (Rr - 0.6);
+          if ((x / 5.2) ** 2 + ((y - 2.4) / 5) ** 2 < 1) continue; g.box(R(1.4, 3.6), R(0.5, 1.2), R(1.0, 2.0), toneA[k & 3], { x, y, z, ry: -ph + R(-0.2, 0.2), rz: R(-0.08, 0.08) }); }
+      }
+      // 崖の足元のガレ場：崩れ落ちた角ばった岩と土砂の盛り上がり
+      for (const sd of [-1, 1]) { g.mat = M(MAT.STONE, 0.75); g.ellipsoid(R(5, 7), R(1.0, 1.6), R(3.5, 5), 0x6a5e4c, { x: sd * R(8.5, 11), y: -0.3, z: R(1.5, 3.5) }, 0, 12, 6, 0, 0x564c40, 0.25, 0.2); g.mat = M(MAT.STONE, 0.5);
+        for (let k = 0; k < 14; k++) { const sz = R(0.2, 1.2) * R(0.5, 1); g.box(sz * R(1, 1.7), sz * R(0.5, 1), sz * R(0.8, 1.4), r() < 0.5 ? 0x6c655a : 0x7b7366, { x: sd * R(5.5, 13), y: sz * 0.25 + R(0, 0.6), z: R(0.5, 6.5), ry: R(0, 6), rx: R(-0.5, 0.5), rz: R(-0.5, 0.5) }); } }
+      g.ellipsoid(R(5, 6), R(2.2, 2.8), R(3, 3.6), moss, { x: R(-2, 2), y: 12.6, z: -2.4 }, 0, 12, 8, 0, rockA, 0.25, 0.25);
+      for (let i = 0; i < 9; i++) { const s = R(0.35, 1.15), sd = r() < 0.5 ? -1 : 1; g.ellipsoid(s * R(1, 1.5), s * 0.75, s, r() < 0.3 ? moss : rockB, { x: sd * R(2.2, 7), y: s * 0.25, z: R(0.8, 5.5), ry: R(0, 6) }, 0, 8, 6, 0, rockB, 0.3, 0.3); }
+      g.mat = M(MAT.STONE, 0.15);
+      for (let i = 0; i < 7; i++) { const x = R(-3.2, 3.2), h = R(0.7, 1.9); g.cyl(R(0.2, 0.34), 0.03, h, 0x5c564e, { x, y: 6.4 - x * x * 0.11, z: R(-0.6, 0.6), rx: Math.PI, rz: R(-0.12, 0.12) }, 0, 6); }
+      g.mat = 0;
+      g.ellipsoid(4.2, 5.6, 3.4, 0x040404, { y: 0.5, z: -2.7 }, 0, 16, 10); // 奥の暗闇
+      g.box(8.4, 0.5, 7.5, 0x0d0c0a, { y: -0.05, z: -3.4 });
+      for (const sx of [-1, 1]) for (let k = 0; k < 3; k++) g.ellipsoid(0.12 + k * 0.04, 0.42 + k * 0.12, 0.12 + k * 0.04, color, { x: sx * (3.5 + k * 0.35), y: 0.5 + k * 0.1, z: 1.0 + k * 0.3, rz: sx * (0.25 + k * 0.2) }, 0, 6, 4, 0.9);
+      break; }
+    case 'nest': { // 野生の巣：小枝と草を編んだ輪に卵
+      const r = mulberry32(55); for (let i = 0; i < 26; i++) { const a = i / 26 * Math.PI * 2 + r() * 0.2, rr = 0.55 + r() * 0.12; g.cyl(0.025, 0.02, 0.5 + r() * 0.3, r() < 0.5 ? 0x6a5236 : 0x8a7048, { x: Math.cos(a) * rr, y: 0.08 + r() * 0.1, z: Math.sin(a) * rr, rz: Math.PI / 2, ry: -a + 0.3 + r() * 0.4, rx: (r() - 0.5) * 0.3 }, 0, 4); }
+      g.ellipsoid(0.6, 0.08, 0.6, 0x5a4a30, { y: 0.03 }, 0, 10, 4); for (let k = 0; k < 3; k++) g.ellipsoid(0.11, 0.15, 0.11, 0xe8e0c8, { x: Math.cos(k * 2.1) * 0.16, y: 0.16, z: Math.sin(k * 2.1) * 0.16, rx: 0.6, ry: k }, 0, 8, 6); break; }
+    case 'portal': g.box(1, 7, 1, 0x5a5650, { x: -3.5, y: 3.5 }).box(1, 7, 1, 0x5a5650, { x: 3.5, y: 3.5 }).box(8, 1, 1, 0x5a5650, { y: 7.5 }); g.box(6, 6.5, 0.2, 0x2a6a9a, { y: 3.3 }, 0, 0.5); break;
+    case 'note': g.cyl(0.35, 0.45, 1.0, 0x8a8478, {}, 0, 6); g.box(0.5, 0.08, 0.38, 0xe8d8a0, { y: 1.05, rx: -0.3 }, 0, 0.3); g.box(0.52, 0.03, 0.4, 0x7a2a1a, { y: 1.0, rx: -0.3 }); break;
+    case 'pedestal': g.cyl(0.8, 1.0, 1.2, 0x4a4e58, {}, 0, 6); g.cyl(0.9, 0.9, 0.1, color, { y: 1.2 }, 0, 6, 1); break;
+    case 'artifact': g.ellipsoid(0.4, 0.6, 0.4, color, {}, 0, 4, 2, 0.9); break;
+    case 'crate': g.box(1.4, 1.2, 1.4, 0x6a5a40, { y: 0.6 }); for (const y of [0.15, 1.05]) g.box(1.44, 0.12, 1.44, 0x8a8a80, { y }); g.box(1.44, 0.2, 0.2, color, { y: 0.6 }, 0, 1); break;
+    case 'sack': g.ellipsoid(0.35, 0.4, 0.3, 0x6a5030, { y: 0.35 }).cyl(0.12, 0.08, 0.2, 0x5a4020, { y: 0.7 }); break;
+    case 'egg': g.ellipsoid(0.22, 0.3, 0.22, color, { y: 0.3 }, 0, 8, 6); break;
+    case 'arrow': g.box(0.03, 0.03, 0.8, 0x7a5232, { z: -0.3 }).cyl(0.04, 0, 0.12, 0x8d8d88, { z: 0.1, rx: H }, 0, 4); break;
+    case 'bullet': g.box(0.05, 0.05, 0.4, 0xffe080, {}, 0, 1); break;
+    case 'dart': g.box(0.04, 0.04, 0.3, 0x50c0ff, {}, 0, 1); break;
+    case 'stoneProj': g.ellipsoid(0.08, 0.08, 0.08, 0x8d8d88); break;
+    case 'spit': g.ellipsoid(0.15, 0.15, 0.25, 0x80ff40, {}, 0, 6, 4, 1); break;
+    case 'fireball': g.ellipsoid(0.6, 0.6, 0.8, 0xff7020, {}, 0, 6, 4, 1); break;
+    case 'bolaP': g.ellipsoid(0.1, 0.1, 0.1, 0x8d8d88).box(0.9, 0.03, 0.03, 0x8b5a2b); break;
+    case 'bolaWrap': g.cyl(1.0, 1.0, 0.15, 0x8b5a2b, { y: 0.5 }, 0, 10, 0, false).cyl(1.0, 1.0, 0.15, 0x8b5a2b, { y: 1.2 }, 0, 10, 0, false); break;
+    case 'ring': g.cyl(1, 1, 0.08, color, {}, 0, 24, 1, false); break;
+    case 'stalag': g.cyl(0.6, 0.02, 2.5, 0x5a554e, {}, 0, 6); break;
+    case 'cavecrystal': { // 六角柱の結晶の群れ：根元は岩に埋まって暗く、先端ほど明るく光る（白飛びしない程度の発光）
+      const c0 = hexToRgb(color), body = c0.map(v => v * 0.5 + 0.04), tip = c0.map(v => Math.min(1, v * 0.85 + 0.12)), rock = [0.15, 0.15, 0.17];
+      g.ellipsoid(0.62, 0.2, 0.55, rock, { y: 0.03 }, 0, 9, 4); g.ellipsoid(0.3, 0.16, 0.34, rock, { x: 0.45, y: 0.02, z: -0.2 }, 0, 7, 3);
+      for (let k = 0; k < 9; k++) { const ang = k * 2.39996, tl = k === 0 ? 0.05 : 0.25 + (k % 3) * 0.2, len = k === 0 ? 1.9 : 0.45 + ((k * 37) % 11) / 11 * 1.2, r = 0.06 + len * 0.055,
+          px = k ? Math.sin(ang) * (0.12 + (k % 4) * 0.08) : 0, pz = k ? Math.cos(ang) * (0.12 + (k % 4) * 0.08) : 0, rx = Math.cos(ang) * tl, rz = -Math.sin(ang) * tl;
+        const ux = -Math.sin(rz), uy = Math.cos(rx) * Math.cos(rz), uz = Math.sin(rx) * Math.cos(rz), L = len * 0.78;
+        g.cyl(r, r * 0.9, L, body, { x: px, y: -0.05, z: pz, rx, rz }, 0, 6, 0.3);
+        g.cyl(r * 0.9, 0.006, len * 0.22 + r, tip, { x: px + ux * L, y: -0.05 + uy * L, z: pz + uz * L, rx, rz }, 0, 6, 0.55, false); }
+      break; }
+    case 'lava': g.cyl(1, 1, 0.1, 0xff5010, {}, 0, 16, 1); break;
+    case 'pillarArena': g.cyl(2.5, 3, 30, color, {}, 0, 8); break;
+  }
+  return g;
+}

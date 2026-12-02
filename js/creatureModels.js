@@ -1,0 +1,790 @@
+// 生物の詳細モデル（チューブ構造・目・歯・爪・模様）と人型
+import { Geo, MAT, M } from './engine/geom.js';
+import { furCoat, setMask, ribs, rings, tubeAt, mixHex, MUD, seedOf, sculpt, prof } from './anatomy.js';
+import { m4Compose } from './engine/math.js';
+
+const PI = Math.PI, H = PI / 2;
+export const shade = (c, f) => { const r = Math.min(255, ((c >> 16) & 255) * f), g = Math.min(255, ((c >> 8) & 255) * f), b = Math.min(255, (c & 255) * f); return (r << 16) | (g << 8) | b; };
+const mixc = (a, b, t) => { const f = (s) => [(s >> 16) & 255, (s >> 8) & 255, s & 255]; const A = f(a), B = f(b); return (Math.round(A[0] + (B[0] - A[0]) * t) << 16) | (Math.round(A[1] + (B[1] - A[1]) * t) << 8) | Math.round(A[2] + (B[2] - A[2]) * t); };
+const TOOTH = 0xf2ecd6, CLAW = 0x2b2622, HORN = 0xe8dcc0, BLACK = 0x0a0806;
+
+// ---------- 部品 ----------
+// lid: { c: 皮膚の色, rept: 爬虫類の鋭い目（上まぶたが前下がり＋眉の骨の張り出し） }
+function eyes(g, x, y, z, r, iris, bone, lid = null) {
+  const pp = g.pat; g.pat = 0;
+  for (const s of [-1, 1]) {
+    g.ellipsoid(r * 1.15, r * 0.75, r * 1.1, 0x000000, { x: s * x * 0.97, y: y + r * 0.1, z }, bone, 6, 4); // まぶた影
+    g.ellipsoid(r, r, r * 0.95, iris, { x: s * x, y, z }, bone, 9, 7);
+    g.ellipsoid(r * 0.62, r * 0.62, r * 0.4, shade(iris, 0.55), { x: s * (x + r * 0.62), y, z: z + r * 0.05 }, bone, 8, 5); // 虹彩の縁
+    g.ellipsoid(r * 0.24, r * (lid && lid.rept ? 0.86 : 0.5), r * 0.26, BLACK, { x: s * (x + r * 0.84), y, z: z + r * 0.08 }, bone, 6, 4); // 瞳（爬虫類は縦長のスリット）
+    g.box(r * 0.2, r * 0.2, r * 0.2, 0xffffff, { x: s * (x + r * 0.9), y: y + r * 0.36, z: z + r * 0.3 }, bone, 1.2);
+    if (lid) {
+      g.pat = 1; const lc = lid.c, lc2 = shade(lid.c, 0.78);
+      if (lid.rept) {
+        g.ellipsoid(r * 1.22, r * 0.6, r * 1.28, lc, { x: s * x * 0.99, y: y + r * 0.86, z: z - r * 0.05, rx: 0.34, rz: -s * 0.18 }, bone, 9, 6, 0, lc2); // 上まぶた（前が下がって睨む）
+        g.ellipsoid(r * 1.16, r * 0.5, r * 1.18, lc, { x: s * x * 0.99, y: y - r * 0.8, z, rx: -0.12 }, bone, 9, 6, 0, lc2); // 下まぶた
+        g.ellipsoid(r * 0.95, r * 0.55, r * 2.0, shade(lid.c, 0.86), { x: s * x * 0.9, y: y + r * 1.28, z: z + r * 0.35, rx: 0.22 }, bone, 8, 5, 0, null, 0.22, 0.2); // 眉の骨の張り出し
+      } else {
+        g.ellipsoid(r * 1.18, r * 0.55, r * 1.2, lc, { x: s * x * 0.99, y: y + r * 0.95, z, rx: 0.12 }, bone, 9, 6, 0, lc2);
+        g.ellipsoid(r * 1.1, r * 0.42, r * 1.1, lc, { x: s * x * 0.99, y: y - r * 0.9, z }, bone, 8, 5, 0, lc2);
+      }
+      g.pat = 0;
+    }
+  }
+  g.pat = pp;
+}
+function teeth(g, x, y, z0, z1, n, len, up, bone) { const pp = g.pat; g.pat = 0; for (let k = 0; k < n; k++) { const t = n > 1 ? k / (n - 1) : 0, z = z0 + (z1 - z0) * t, xx = x * (1 - t * 0.35); for (const s of [-1, 1]) g.cyl(len * 0.3, 0.003, len * (0.8 + 0.4 * Math.sin(k * 2.3) ** 2), TOOTH, { x: s * xx, y, z, rx: up ? 0.15 : PI - 0.15 }, bone, 4, 0, false); } g.pat = pp; }
+function claw(g, x, y, z, len, rx, bone, col = CLAW) { const pp = g.pat; g.pat = 0; g.cyl(len * 0.28, 0.004, len, col, { x, y, z, rx }, bone, 5); g.pat = pp; }
+function nostrils(g, x, y, z, r, bone) { const pp = g.pat; g.pat = 0; for (const s of [-1, 1]) g.ellipsoid(r, r * 0.6, r * 0.8, 0x1a1210, { x: s * x, y, z }, bone, 5, 3); g.pat = pp; }
+function bumps(g, pts, r, col, bone, n = 1) { for (const p of pts) g.ellipsoid(r, r * 0.6, r, col, { x: p[0], y: p[1], z: p[2] }, bone, 5, 3); }
+function membrane(g, pts, col, bone) { // 平面ポリゴン（両面）
+  const c = g._col(col), s = g.vcount; const [a, b] = [pts[0], pts[1]]; const cc = pts[2];
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = cc[0] - a[0], vy = cc[1] - a[1], vz = cc[2] - a[2]; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1;
+  for (const p of pts) g._push(p[0], p[1], p[2], nx / l, ny / l, nz / l, c, bone, null);
+  for (let k = 1; k < pts.length - 1; k++) g.i.push(s, s + k, s + k + 1);
+}
+const arc = (n, f) => Array.from({ length: n }, (_, i) => f(i / (n - 1), i));
+
+// ---------- パラメータ ----------
+export const MP = {
+  // 二足
+  dodo: { shape: 'biped', hip: 0.42, bl: 0.38, bw: 0.32, bh: 0.34, nl: 0.25, na: 0.4, hl: 0.3, hw: 0.14, hh: 0.16, tl: 0.15, tr: 0.1, al: 0, beak: 0xd8a83a, fluffy: true, iris: 0xd8b040, bird: true },
+  parasaur: { shape: 'biped', hip: 1.45, bl: 1.2, bw: 0.55, bh: 0.62, nl: 0.9, na: 0.75, hl: 0.75, hw: 0.26, hh: 0.3, tl: 2.6, tr: 0.35, al: 0.9, crest: true, duck: true, armBig: true, herb: true },
+  dilo: { shape: 'biped', hip: 0.8, bl: 0.55, bw: 0.26, bh: 0.3, nl: 0.55, na: 0.6, hl: 0.42, hw: 0.14, hh: 0.17, tl: 1.2, tr: 0.18, al: 0.35, frill: true, twin: true },
+  raptor: { shape: 'biped', hip: 0.95, bl: 0.7, bw: 0.3, bh: 0.33, nl: 0.5, na: 0.75, hl: 0.5, hw: 0.16, hh: 0.2, tl: 1.6, tr: 0.2, al: 0.45, feathers: true, sickle: true, iris: 0xd8a020 },
+  carno: { shape: 'biped', hip: 1.7, bl: 1.5, bw: 0.62, bh: 0.72, nl: 0.6, na: 0.9, hl: 0.9, hw: 0.34, hh: 0.42, tl: 3.2, tr: 0.42, al: 0.3, horns: true, osteo: true, iris: 0xe0a010 },
+  rex: { shape: 'biped', hip: 2.9, bl: 2.4, bw: 1.0, bh: 1.15, nl: 0.9, na: 0.85, hl: 1.7, hw: 0.62, hh: 0.72, tl: 5.2, tr: 0.7, al: 0.5, brow: true, osteo: true, iris: 0xd09020 },
+  spino: { shape: 'biped', hip: 2.6, bl: 2.3, bw: 0.85, bh: 0.95, nl: 1.3, na: 0.8, hl: 1.9, hw: 0.4, hh: 0.45, tl: 5.0, tr: 0.55, al: 0.9, sail: true, croc: true },
+  allo: { shape: 'biped', hip: 2.1, bl: 1.9, bw: 0.75, bh: 0.85, nl: 0.8, na: 0.85, hl: 1.3, hw: 0.42, hh: 0.5, tl: 4.2, tr: 0.55, al: 0.7, browHorn: true, osteo: true },
+  giga: { shape: 'biped', hip: 3.4, bl: 2.9, bw: 1.1, bh: 1.3, nl: 1.0, na: 0.85, hl: 2.2, hw: 0.6, hh: 0.75, tl: 6.5, tr: 0.8, al: 0.6, brow: true, spines: true, osteo: true, iris: 0xff4020 },
+  compy: { shape: 'biped', hip: 0.32, bl: 0.25, bw: 0.11, bh: 0.13, nl: 0.25, na: 0.6, hl: 0.18, hw: 0.06, hh: 0.08, tl: 0.55, tr: 0.07, al: 0.15, feathers: true },
+  galli: { shape: 'biped', hip: 1.5, bl: 0.7, bw: 0.35, bh: 0.4, nl: 1.1, na: 0.45, hl: 0.35, hw: 0.12, hh: 0.14, tl: 1.7, tr: 0.22, al: 0.55, beak: 0x6a5a40, feathers: true, herb: true, iris: 0x302010 },
+  pachy: { shape: 'biped', hip: 1.0, bl: 0.8, bw: 0.38, bh: 0.45, nl: 0.45, na: 0.7, hl: 0.45, hw: 0.22, hh: 0.3, tl: 1.6, tr: 0.25, al: 0.35, dome: true, herb: true },
+  theri: { shape: 'biped', hip: 2.4, bl: 1.4, bw: 0.9, bh: 1.1, nl: 1.8, na: 0.5, hl: 0.5, hw: 0.2, hh: 0.24, tl: 2.2, tr: 0.45, al: 1.8, beak: 0x5a4a30, feathers: true, bigClaws: true, herb: true },
+  // 四足
+  trike: { shape: 'quad', hip: 1.1, bl: 1.9, bw: 1.0, bh: 0.95, nl: 0.4, na: 1.3, hl: 1.1, hw: 0.55, hh: 0.55, tl: 1.9, tr: 0.45, frill: true, horns3: true, beak: 0x4a4036, herb: true },
+  stego: { shape: 'quad', hip: 1.45, fh: 0.95, bl: 2.1, bw: 0.95, bh: 1.05, nl: 0.7, na: 1.6, hl: 0.6, hw: 0.25, hh: 0.27, tl: 2.6, tr: 0.45, plates: true, beak: 0x5e5038, herb: true },
+  ankylo: { shape: 'quad', hip: 0.75, bl: 1.9, bw: 1.15, bh: 0.7, nl: 0.35, na: 1.5, hl: 0.6, hw: 0.4, hh: 0.3, tl: 2.0, tr: 0.35, armor: true, club: true, beak: 0x5e5038, herb: true },
+  bronto: { shape: 'quad', hip: 3.4, bl: 3.6, bw: 1.9, bh: 2.0, nl: 7.5, na: 0.55, hl: 1.0, hw: 0.4, hh: 0.45, tl: 9, tr: 1.1, lr: 0.6, sauropod: true, herb: true },
+  diplo: { shape: 'quad', hip: 2.6, bl: 2.8, bw: 1.3, bh: 1.4, nl: 6.5, na: 0.95, hl: 0.8, hw: 0.3, hh: 0.3, tl: 10, tr: 0.8, lr: 0.42, sauropod: true, herb: true },
+  sarco: { shape: 'quad', hip: 0.45, bl: 1.9, bw: 0.65, bh: 0.45, nl: 0.25, na: 1.55, hl: 1.6, hw: 0.32, hh: 0.24, tl: 2.6, tr: 0.35, croc: true, sprawl: true, osteo: true, iris: 0xc0b020 },
+  lystro: { shape: 'quad', hip: 0.35, bl: 0.45, bw: 0.3, bh: 0.28, nl: 0.12, na: 1.4, hl: 0.28, hw: 0.16, hh: 0.15, tl: 0.12, tr: 0.05, lr: 0.08, tusks: true, beak: 0x5e5038, herb: true },
+  mammoth: { shape: 'mammal', hip: 2.0, bl: 1.9, bw: 1.35, bh: 1.55, nl: 0.4, na: 1.1, hl: 1.0, hw: 0.65, hh: 0.8, tl: 0.5, tr: 0.15, lr: 0.42, trunk: true, fur: true, tusks: true, ears: 0.35, herb: true },
+  saber: { shape: 'mammal', hip: 0.95, bl: 1.05, bw: 0.48, bh: 0.5, nl: 0.35, na: 1.2, hl: 0.5, hw: 0.32, hh: 0.3, tl: 0.35, tr: 0.1, lr: 0.16, fangs: true, cat: true, ears: 0.1, iris: 0xc8d040 },
+  direwolf: { shape: 'mammal', hip: 0.95, bl: 0.95, bw: 0.4, bh: 0.45, nl: 0.4, na: 1.1, hl: 0.55, hw: 0.26, hh: 0.26, tl: 0.8, tr: 0.13, lr: 0.14, wolf: true, fur: true, ears: 0.14, bushy: true, iris: 0xd0b040 },
+  rhino: { shape: 'mammal', hip: 1.1, bl: 1.6, bw: 0.8, bh: 0.85, nl: 0.35, na: 1.4, hl: 0.8, hw: 0.38, hh: 0.4, tl: 0.3, tr: 0.08, lr: 0.25, fur: true, nose: true, ears: 0.12, herb: true },
+  megalo: { shape: 'mammal', hip: 1.4, bl: 1.1, bw: 0.45, bh: 0.55, nl: 0.7, na: 0.6, hl: 0.5, hw: 0.2, hh: 0.22, tl: 0.2, tr: 0.06, lr: 0.1, antlers: true, deer: true, ears: 0.12, herb: true },
+  dragon: { shape: 'dragon', hip: 1.6, bl: 1.8, bw: 0.9, bh: 0.95, nl: 2.0, na: 0.7, hl: 1.2, hw: 0.45, hh: 0.45, tl: 4.5, tr: 0.5, lr: 0.32, ws: 6, horns: true, spines: true, iris: 0xffc020 },
+  // 飛行
+  ptera: { shape: 'flyer', bl: 0.55, bw: 0.3, bh: 0.32, nl: 0.45, hl: 0.9, hw: 0.14, hh: 0.18, ws: 3.4, crest: true },
+  dimorph: { shape: 'flyer', bl: 0.3, bw: 0.16, bh: 0.17, nl: 0.15, hl: 0.35, hw: 0.12, hh: 0.16, ws: 1.1, bigHead: true },
+  argent: { shape: 'flyer', bl: 0.7, bw: 0.4, bh: 0.45, nl: 0.35, hl: 0.45, hw: 0.2, hh: 0.22, ws: 3.6, bird: true },
+  bat: { shape: 'flyer', bl: 0.35, bw: 0.25, bh: 0.25, nl: 0.1, hl: 0.25, hw: 0.14, hh: 0.14, ws: 1.2, bat: true },
+  // 海
+  mega: { shape: 'fish', bl: 3.2, bw: 0.85, bh: 1.0, hl: 1.3 },
+  ichthy: { shape: 'fish', bl: 2.2, bw: 0.45, bh: 0.55, hl: 0.9, dolphin: true },
+  mosa: { shape: 'marine', bl: 7.0, bw: 1.1, bh: 1.2, hl: 2.2, nl: 0, croc: true },
+  plesio: { shape: 'marine', bl: 2.6, bw: 1.0, bh: 0.8, hl: 0.6, nl: 4.0 },
+  // 節足
+  spider: { shape: 'spider', bl: 0.45, bw: 0.42, bh: 0.32, ab: 0.65, ll: 1.0 },
+  queen: { shape: 'spider', bl: 0.45, bw: 0.42, bh: 0.32, ab: 0.7, ll: 1.05, queen: true },
+  scorp: { shape: 'scorpion', bl: 0.8, bw: 0.45, bh: 0.25, ll: 0.6, tl: 1.4 },
+  ape: { shape: 'ape' },
+  // ---- 地域固有種 ----
+  iguano: { shape: 'biped', hip: 1.55, bl: 1.35, bw: 0.58, bh: 0.66, nl: 0.62, na: 0.8, hl: 0.72, hw: 0.23, hh: 0.29, tl: 2.8, tr: 0.4, al: 1.0, beak: 0x5e5038, armBig: true, thumb: true, herb: true, iris: 0x4a3018 },
+  bary: { shape: 'biped', hip: 1.5, bl: 1.3, bw: 0.48, bh: 0.55, nl: 0.75, na: 0.7, hl: 1.15, hw: 0.21, hh: 0.21, tl: 2.9, tr: 0.36, al: 0.8, croc: true, hook: true, osteo: true, iris: 0xd0c040 },
+  yuty: { shape: 'biped', hip: 2.3, bl: 2.0, bw: 0.8, bh: 0.9, nl: 0.85, na: 0.85, hl: 1.35, hw: 0.44, hh: 0.52, tl: 4.2, tr: 0.58, al: 0.5, feathers: true, plumage: true, iris: 0xe0a020 },
+  kentro: { shape: 'quad', hip: 1.0, bl: 1.45, bw: 0.68, bh: 0.72, nl: 0.5, na: 1.5, hl: 0.45, hw: 0.2, hh: 0.21, tl: 2.4, tr: 0.36, spikes: true, beak: 0x5e5038, herb: true },
+  moschops: { shape: 'quad', hip: 0.85, bl: 1.0, bw: 0.62, bh: 0.62, nl: 0.25, na: 1.3, hl: 0.42, hw: 0.3, hh: 0.29, tl: 0.35, tr: 0.13, lr: 0.16, herb: true, brow: true, iris: 0x302010 },
+  doed: { shape: 'quad', hip: 0.75, bl: 1.35, bw: 0.95, bh: 0.8, nl: 0.2, na: 1.45, hl: 0.42, hw: 0.27, hh: 0.25, tl: 1.5, tr: 0.28, lr: 0.22, shell: true, club: true, herb: true, iris: 0x201008 },
+  kapro: { shape: 'quad', hip: 0.42, bl: 1.3, bw: 0.42, bh: 0.32, nl: 0.2, na: 1.55, hl: 0.85, hw: 0.2, hh: 0.17, tl: 1.9, tr: 0.25, croc: true, sprawl: true, osteo: true, iris: 0xd0a020 },
+  megalania: { shape: 'quad', hip: 0.55, bl: 1.5, bw: 0.5, bh: 0.38, nl: 0.45, na: 1.35, hl: 0.55, hw: 0.24, hh: 0.19, tl: 2.4, tr: 0.3, sprawl: true, lizard: true, iris: 0xe0c030 },
+  daeodon: { shape: 'mammal', hip: 1.15, bl: 1.25, bw: 0.6, bh: 0.78, nl: 0.35, na: 1.25, hl: 0.75, hw: 0.32, hh: 0.36, tl: 0.3, tr: 0.06, lr: 0.17, boar: true, fur: true, ears: 0.12, iris: 0x302010 },
+  thyla: { shape: 'mammal', hip: 0.9, bl: 0.95, bw: 0.42, bh: 0.48, nl: 0.3, na: 1.2, hl: 0.48, hw: 0.3, hh: 0.28, tl: 0.75, tr: 0.11, lr: 0.15, cat: true, ears: 0.09, iris: 0xd8c040 },
+  castor: { shape: 'mammal', hip: 0.7, bl: 1.0, bw: 0.62, bh: 0.62, nl: 0.2, na: 1.25, hl: 0.45, hw: 0.3, hh: 0.28, tl: 0.9, tr: 0.16, lr: 0.14, fur: true, beaver: true, ears: 0.05, iris: 0x201008 },
+  equus: { shape: 'mammal', hip: 1.35, bl: 1.05, bw: 0.42, bh: 0.55, nl: 0.8, na: 0.55, hl: 0.62, hw: 0.2, hh: 0.24, tl: 0.5, tr: 0.09, lr: 0.1, deer: true, mane: true, ears: 0.1, iris: 0x201008 },
+  ovis: { shape: 'mammal', hip: 0.62, bl: 0.55, bw: 0.36, bh: 0.4, nl: 0.25, na: 1.0, hl: 0.3, hw: 0.15, hh: 0.17, tl: 0.12, tr: 0.06, lr: 0.07, deer: true, wool: true, curl: true, ears: 0.07, iris: 0x302010 },
+  paracer: { shape: 'mammal', hip: 3.3, bl: 2.2, bw: 1.15, bh: 1.45, nl: 1.5, na: 0.55, hl: 1.0, hw: 0.4, hh: 0.48, tl: 0.5, tr: 0.12, lr: 0.38, ears: 0.22, deer: true, iris: 0x201008 },
+  megather: { shape: 'mammal', hip: 1.9, bl: 1.5, bw: 0.95, bh: 1.15, nl: 0.45, na: 1.0, hl: 0.6, hw: 0.36, hh: 0.38, tl: 0.9, tr: 0.32, lr: 0.3, fur: true, sloth: true, ears: 0.06, iris: 0x201008 },
+  quetz: { shape: 'flyer', bl: 1.1, bw: 0.55, bh: 0.6, nl: 1.6, hl: 1.7, hw: 0.24, hh: 0.3, ws: 9, crest: true },
+  pela: { shape: 'flyer', bl: 0.5, bw: 0.3, bh: 0.32, nl: 0.3, hl: 0.5, hw: 0.13, hh: 0.15, ws: 3.4, bird: true },
+  tape: { shape: 'flyer', bl: 0.45, bw: 0.25, bh: 0.27, nl: 0.35, hl: 0.55, hw: 0.14, hh: 0.18, ws: 3.0, sailCrest: true },
+  dunkle: { shape: 'fish', bl: 2.6, bw: 0.85, bh: 0.95, hl: 1.1, armorHead: true },
+  basilo: { shape: 'marine', bl: 6.0, bw: 0.85, bh: 0.9, hl: 1.6, nl: 0, whale: true },
+};
+
+// ---------- 頭部（二足・四足共通） ----------
+function buildHead(g, p, c0, c1, c2, HB, JB) {
+  const hl = p.hl, hw = p.hw, hh = p.hh, iris = p.iris || 0xb08030;
+  g.pat = 1;
+  if (p.beak || p.duck) {
+    g.ellipsoid(hw, hh, hl * 0.42, c0, { y: hh * 0.1, z: hl * 0.2 }, HB, 10, 7, 0, c1);
+    const bc = p.duck ? shade(c1, 0.9) : p.beak;
+    g.pat = 0; g.tube(arc(4, t => [0, hh * (0.05 - t * 0.25), hl * (0.35 + t * 0.6)]), arc(4, t => [hw * (0.65 - t * 0.35), hh * (0.45 - t * 0.35)]), bc, null, HB, 8);
+    g.tube(arc(3, t => [0, -hh * 0.1, hl * (0.3 + t * 0.55)]), arc(3, t => [hw * (0.55 - t * 0.3), hh * (0.25 - t * 0.15)]), bc, null, JB, 7);
+    g.pat = 1;
+  } else if (p.croc) {
+    g.ellipsoid(hw * 1.1, hh, hl * 0.3, c0, { y: hh * 0.15, z: hl * 0.12 }, HB, 10, 7, 0, c1);
+    g.tube(arc(4, t => [0, hh * (0.1 - t * 0.12), hl * (0.25 + t * 0.75)]), arc(4, t => [hw * (0.8 - t * 0.35), hh * (0.5 - t * 0.2)]), c0, null, HB, 9, c1);
+    g.tube(arc(4, t => [0, -hh * 0.05, hl * (0.15 + t * 0.78)]), arc(4, t => [hw * (0.7 - t * 0.3), hh * (0.28 - t * 0.1)]), c1, null, JB, 8);
+    teeth(g, hw * 0.55, -hh * 0.18, hl * 0.35, hl * 0.95, 8, hh * 0.22, false, HB); teeth(g, hw * 0.5, hh * 0.08, hl * 0.3, hl * 0.9, 7, hh * 0.2, true, JB);
+    nostrils(g, hw * 0.15, hh * 0.25, hl * 0.97, hw * 0.07, HB);
+  } else {
+    // 獣脚類・一般の頭
+    g.ellipsoid(hw, hh, hl * 0.38, c0, { y: hh * 0.15, z: hl * 0.12 }, HB, 12, 8, 0, c1);
+    g.tube(arc(4, t => [0, hh * (0.15 - t * 0.22), hl * (0.2 + t * 0.78)]), arc(4, t => [hw * (0.92 - t * 0.42), hh * (0.72 - t * 0.32)]), c0, null, HB, 10, c1);
+    g.tube(arc(4, t => [0, -hh * 0.02 - t * hh * 0.05, hl * (0.08 + t * 0.8)]), arc(4, t => [hw * (0.85 - t * 0.4), hh * (0.32 - t * 0.12)]), c1, null, JB, 9);
+    if (!p.herb) { teeth(g, hw * 0.62, -hh * 0.22, hl * 0.35, hl * 0.95, 7, hh * 0.26, false, HB); teeth(g, hw * 0.58, hh * 0.1, hl * 0.3, hl * 0.86, 6, hh * 0.22, true, JB); }
+    nostrils(g, hw * 0.25, hh * 0.28, hl * 0.93, hw * 0.08, HB);
+  }
+  eyes(g, hw * 0.78, hh * 0.42, hl * (p.croc ? 0.2 : 0.3), Math.max(hw * 0.17, 0.025), iris, HB, { c: c0, rept: !p.fluffy && !p.bird });
+  // 頬・あごの筋肉とシワ（ゴツゴツした顔）
+  if (!p.beak && !p.duck && hl > 0.3) { for (const s of [-1, 1]) { g.ellipsoid(hw * 0.42, hh * 0.45, hl * 0.2, shade(c0, 1.03), { x: s * hw * 0.62, y: -hh * 0.05, z: hl * 0.02 }, HB, 8, 6, 0, c1, 0.05); g.ellipsoid(hw * 0.3, hh * 0.3, hl * 0.16, shade(c0, 0.95), { x: s * hw * 0.55, y: -hh * 0.35, z: hl * 0.05 }, JB, 7, 5, 0, c1, 0.06); } }
+  if (p.brow) { g.pat = 0; for (const s of [-1, 1]) g.ellipsoid(hw * 0.25, hh * 0.12, hl * 0.12, shade(c0, 0.8), { x: s * hw * 0.62, y: hh * 0.6, z: hl * 0.32 }, HB, 6, 4, 0, null, 0.2); g.pat = 1; }
+  if (p.browHorn) { g.pat = 0; for (const s of [-1, 1]) g.cyl(hw * 0.14, 0.01, hh * 0.45, shade(c2, 0.9), { x: s * hw * 0.55, y: hh * 0.55, z: hl * 0.38, rx: -0.3 }, HB, 5); for (let k = 0; k < 4; k++) g.ellipsoid(hw * 0.08, hh * 0.08, hl * 0.06, shade(c0, 0.85), { y: hh * 0.45, z: hl * (0.45 + k * 0.12) }, HB, 5, 3); g.pat = 1; }
+  if (p.horns) { g.pat = 0; for (const s of [-1, 1]) g.tube(arc(4, t => [s * (hw * 0.5 + t * hw * 0.5), hh * (0.55 + t * 0.35), hl * (0.25 - t * 0.05)]), arc(4, t => hw * (0.2 - t * 0.17)), HORN, null, HB, 6); g.pat = 1; }
+  if (p.crest) { g.pat = 0; g.tube(arc(5, t => [0, hh * (0.6 + t * 0.55), hl * (0.25 - t * 1.25)]), arc(5, t => hw * (0.42 - t * 0.25)), c2, null, HB, 7); g.pat = 1; }
+  if (p.twin) { g.pat = 0; for (const s of [-1, 1]) g.box(0.02, hh * 0.55, hl * 0.6, c2, { x: s * hw * 0.3, y: hh * 0.75, z: hl * 0.45, rz: s * 0.15 }, HB); g.pat = 1; }
+  if (p.frill && p.shape === 'biped') { g.pat = 0; for (const s of [-1, 1]) membrane(g, arc(5, (t) => [s * (hw * 0.9 + Math.sin(t * PI) * hh * 1.6), -hh * 0.6 + t * hh * 2.2, hl * 0.05 - Math.sin(t * PI) * 0.06]).concat([[s * hw * 0.8, -hh * 0.3, hl * 0.12]]), c2, HB); g.pat = 1; }
+  if (p.dome) { g.ellipsoid(hw * 1.15, hh * 0.75, hl * 0.32, shade(c2, 1.05), { y: hh * 0.75, z: hl * 0.05 }, HB, 12, 8); g.pat = 0; for (let k = 0; k < 10; k++) { const a = k / 10 * PI * 2; g.cyl(hw * 0.08, 0.005, hh * 0.18, HORN, { x: Math.cos(a) * hw * 1.0, y: hh * 0.6, z: hl * 0.05 + Math.sin(a) * hl * 0.25, rz: -Math.cos(a) * 0.9 }, HB, 4); } g.pat = 1; }
+  if (p.feathers && !p.beak) { g.pat = 0; for (let k = 0; k < 5; k++) g.blade(hw * 0.5, hh * 0.9, c2, { y: hh * 0.6, z: hl * (0.15 - k * 0.1), rx: -1.1 - k * 0.1 }, HB, -0.1); g.pat = 1; }
+}
+
+// ---------- 二足 ----------
+function buildBiped(g, p, c0, c1, c2, opt) {
+  const legLen = p.hip - p.bh * 0.15, tl = p.tl || 0.2, seg = tl / 4, lr = Math.max(p.bw * 0.3, 0.035);
+  const bones = [
+    { p: -1, o: [0, p.hip, 0] }, { p: 0, o: [0, p.bh * 0.25, p.bl * 0.78] }, { p: 1, o: [0, Math.cos(p.na) * p.nl, Math.sin(p.na) * p.nl] }, { p: 2, o: [0, -p.hh * 0.3, p.hl * 0.12] },
+    { p: 0, o: [0, p.bh * 0.1, -p.bl * 0.7] }, { p: 4, o: [0, 0, -seg] }, { p: 5, o: [0, 0, -seg] }, { p: 6, o: [0, 0, -seg] },
+    { p: 0, o: [p.bw * 0.6, -p.bh * 0.15, -p.bl * 0.05] }, { p: 8, o: [0, -legLen * 0.45, legLen * 0.08] }, { p: 9, o: [0, -legLen * 0.4, -legLen * 0.12] },
+    { p: 0, o: [-p.bw * 0.6, -p.bh * 0.15, -p.bl * 0.05] }, { p: 11, o: [0, -legLen * 0.45, legLen * 0.08] }, { p: 12, o: [0, -legLen * 0.4, -legLen * 0.12] },
+    { p: 0, o: [p.bw * 0.65, -p.bh * 0.05, p.bl * 0.62] }, { p: 0, o: [-p.bw * 0.65, -p.bh * 0.05, p.bl * 0.62] },
+  ];
+  g.pat = 1;
+  // 胴体
+  const belly = p.theri || p.bigClaws ? 1.25 : 1;
+  const BP = [[0, p.bh * 0.05, -p.bl * 0.85], [0, 0, -p.bl * 0.35], [0, -p.bh * 0.05 * belly, p.bl * 0.15], [0, p.bh * 0.1, p.bl * 0.6], [0, p.bh * 0.28, p.bl * 0.9]];
+  const BR = [[p.bw * 0.55, p.bh * 0.6], [p.bw * 0.95, p.bh * 0.95], [p.bw * belly, p.bh * belly], [p.bw * 0.85, p.bh * 0.85], [p.bw * 0.55, p.bh * 0.6]];
+  g.tube(BP, BR, c0, null, 0, 12, c1, false);
+  if (p.fluffy) { g.pat = 0.5; g.ellipsoid(p.bw * 1.1, p.bh * 1.05, p.bl * 1.1, c0, { y: 0.0 }, 0, 10, 7, 0, c1, 0.12, 0.2); for (const s of [-1, 1]) g.ellipsoid(0.07, 0.13, 0.22, shade(c0, 0.7), { x: s * p.bw * 0.95, y: 0.03, z: -0.03, rz: s * 0.3 }, 14 + (s < 0 ? 1 : 0), 6, 4); g.ellipsoid(0.12, 0.14, 0.09, c1, { y: 0.12, z: -p.bl * 0.95 }, 0, 6, 4, 0, null, 0.3); g.pat = 1; }
+  // 背中の装飾
+  if (p.sail) { g.pat = 0; const n = 9; for (let k = 0; k < n; k++) { const z = p.bl * (0.75 - k * 0.2), hgt = p.bh * (1.0 + Math.sin((k + 0.5) / n * PI) * 1.6); g.cyl(0.05, 0.02, hgt, shade(c2, 0.7), { y: p.bh * 0.6, z }, 0, 4); } membrane(g, [[0, p.bh * 0.7, p.bl * 0.85], ...arc(7, t => [0, p.bh * (0.7 + 1.0 + Math.sin(t * PI) * 1.55), p.bl * (0.78 - t * 1.62)]), [0, p.bh * 0.7, -p.bl * 0.9]], c2, 0); g.pat = 1; }
+  if (p.spines || p.osteo) { g.pat = 0; for (let k = 0; k < 10; k++) { const z = p.bl * (0.85 - k * 0.19); g.cyl(p.bw * (p.spines ? 0.1 : 0.06), 0.01, p.bh * (p.spines ? 0.3 : 0.12), shade(c0, 0.75), { y: p.bh * 0.92 - Math.abs(z / p.bl) * p.bh * 0.15, z }, 0, 4); } g.pat = 1; }
+  if (p.plumage) { g.pat = 0; g.ellipsoid(p.bw * 1.08, p.bh * 1.02, p.bl * 0.95, shade(c0, 1.06), { y: p.bh * 0.1, z: p.bl * 0.05 }, 0, 12, 8, 0, c1, 0.14, 0.22); g.ellipsoid(p.bw * 0.9, p.bh * 0.8, p.bl * 0.4, shade(c1, 0.95), { y: p.bh * 0.25, z: p.bl * 0.75 }, 0, 10, 6, 0, null, 0.16, 0.25); g.pat = 1; }
+  if (p.feathers && p.bl > 0.3) { g.pat = 0; for (let k = 0; k < 6; k++) g.blade(p.bw * 0.6, p.bh * 0.7, c2, { y: p.bh * 0.85, z: p.bl * (0.6 - k * 0.25), rx: -1.2 }, 0, -0.1); g.pat = 1; }
+  // 首
+  const nr0 = Math.min(p.bh * 0.62, p.bw * 0.9), nr1 = Math.max(p.hh * 0.75, p.hw * 0.8);
+  const dir = [0, Math.cos(p.na), Math.sin(p.na)];
+  g.tube(arc(5, t => [0, dir[1] * p.nl * t - Math.sin(t * PI) * p.nl * 0.06 - p.bh * 0.1 * (1 - t), dir[2] * p.nl * t + Math.sin(t * PI) * p.nl * 0.05 - p.bl * 0.1 * (1 - t)]), arc(5, t => [nr0 + (nr1 - nr0) * t, (nr0 + (nr1 - nr0) * t) * 1.08]), c0, null, 1, 10, c1, false);
+  if (p.feathers && p.nl > 0.4) { g.pat = 0; for (let k = 0; k < 4; k++) g.blade(nr0 * 0.8, nr0 * 1.1, c2, { y: dir[1] * p.nl * (k / 4) + nr0 * 0.6, z: dir[2] * p.nl * (k / 4), rx: -1.4 }, 1, -0.1); g.pat = 1; }
+  buildHead(g, p, c0, c1, c2, 2, 3);
+  // 尾
+  for (let i = 0; i < 4; i++) { const r0 = (p.tr || 0.2) * (1 - i * 0.24), r1 = (p.tr || 0.2) * (1 - (i + 1) * 0.24) + 0.01; g.tube([[0, 0, seg * 0.15], [0, 0, -seg * 0.5], [0, 0, -seg * 1.08]], [[r0 * 1.0, r0 * 1.15], [(r0 + r1) / 2, (r0 + r1) / 2 * 1.15], [r1, r1 * 1.15]], c0, null, 4 + i, 9, c1, i === 3); }
+  if (p.feathers) { g.pat = 0; for (let k = 0; k < 5; k++) for (const s of [-1, 1]) g.blade(seg * 0.4, seg * 0.9, c2, { x: s * 0.02, z: -seg * (0.2 + k * 0.15), rz: s * 1.3, rx: -0.3 }, 7, 0.1); g.pat = 1; }
+  // 脚
+  for (const [b1, b2, b3] of [[8, 9, 10], [11, 12, 13]]) {
+    g.ellipsoid(lr * 1.5, legLen * 0.3, lr * 2.0, c0, { y: -legLen * 0.18, z: legLen * 0.03, rx: -0.15 }, b1, 9, 6, 0, c1);
+    g.tube([[0, 0.02, 0], [0, -legLen * 0.2, -legLen * 0.06], [0, -legLen * 0.42, -legLen * 0.12]], [lr * 0.95, lr * 0.75, lr * 0.55], c0, null, b2, 8, mixHex(c0, MUD, 0.3), false);
+    g.tube([[0, 0.02, -0.01], [0, -legLen * 0.15, legLen * 0.05]], [lr * 0.55, lr * 0.45], mixHex(c0, MUD, 0.32), null, b3, 7, mixHex(c0, MUD, 0.5), false);
+    const fy = -legLen * 0.15 + lr * 0.25, fz = legLen * 0.05;
+    for (const a of p.bird || p.beak ? [-0.45, 0, 0.45] : [-0.38, 0, 0.38]) { const tlen = lr * (a === 0 ? 3.0 : 2.4); const tx = Math.sin(a) * tlen, tz = Math.cos(a) * tlen; g.tube([[0, fy, fz], [tx * 0.5, fy - lr * 0.1, fz + tz * 0.5], [tx, fy - lr * 0.2, fz + tz]], [lr * 0.32, lr * 0.26, lr * 0.18], mixHex(shade(c0, 0.85), MUD, 0.45), null, b3, 6); claw(g, tx * 1.02, fy - lr * 0.18, fz + tz * 1.02, lr * 0.6, 1.9, b3); }
+    if (p.sickle) claw(g, lr * 0.25, fy + lr * 0.4, fz + lr * 0.6, lr * 1.4, 0.6, b3);
+  }
+  // 腕
+  if (p.al) for (const [b, s] of [[14, 1], [15, -1]]) {
+    const al = p.al, ar = lr * (p.armBig ? 0.55 : p.bigClaws || p.hook ? 0.5 : 0.32);
+    g.tube([[0, 0, 0], [s * ar * 0.3, -al * 0.45, al * 0.12], [s * ar * 0.4, -al * 0.8, al * 0.3]], [ar * 1.2, ar, ar * 0.7], c0, null, b, 7, c1);
+    const nc = p.bigClaws ? 3 : p.brow || p.horns ? 2 : 3; for (let k = 0; k < nc; k++) claw(g, s * ar * 0.4 + (k - 1) * ar * 0.4, -al * 0.82, al * 0.32, p.bigClaws ? al * 0.55 : p.hook && k === 1 ? al * 0.42 : ar * 1.4, p.bigClaws ? 2.3 : 2.0, b, p.bigClaws ? 0xd8ccb0 : CLAW);
+    if (p.thumb) { const pp = g.pat; g.pat = 0; g.cyl(ar * 0.45, 0.004, ar * 1.5, HORN, { x: s * ar * 0.1, y: -al * 0.72, z: al * 0.36, rx: 0.9, rz: -s * 0.4 }, b, 5); g.pat = pp; }
+    if (p.feathers) { g.pat = 0; for (let k = 0; k < 4; k++) g.blade(al * 0.22, al * 0.55, c2, { x: s * ar, y: -al * (0.3 + k * 0.15), z: al * 0.1, rz: s * 1.6, rx: 0.5 }, b, 0.1); g.pat = 1; }
+  }
+  anatomyBiped(g, p, c0, c1, legLen, lr, seg, BP, BR, dir, nr0, nr1);
+  const meta = { seat: [0, p.hip + p.bh * 0.85, p.bl * 0.1], head: 2, mouth: [0, 0, p.hl], map: { neck: [1], head: 2, jaw: 3, tail: [4, 5, 6, 7], legs: [{ u: 8, l: 9, f: 10, ph: 0 }, { u: 11, l: 12, f: 13, ph: PI }], arms: [14, 15], biped: true } };
+  if (opt.saddle) { g.pat = 0; g.tube([[0, p.bh * 0.85, -p.bl * 0.2], [0, p.bh * 0.95, p.bl * 0.1], [0, p.bh * 0.85, p.bl * 0.4]], [[p.bw * 0.8, 0.08], [p.bw * 0.85, 0.12], [p.bw * 0.8, 0.08]], 0x5a3a20, null, 0, 8); g.box(p.bw * 2.15, 0.06, 0.14, 0x2a1a10, { y: p.bh * 0.3, z: p.bl * 0.1 }, 0); g.box(0.05, 0.4, 0.05, 0x8a8a80, { x: p.bw * 0.95, y: p.bh * 0.5, z: p.bl * 0.1 }, 0); g.box(0.05, 0.4, 0.05, 0x8a8a80, { x: -p.bw * 0.95, y: p.bh * 0.5, z: p.bl * 0.1 }, 0); }
+  return { bones, meta };
+}
+
+// ---------- 四足（恐竜・哺乳類・竜） ----------
+function buildQuad(g, p, c0, c1, c2, opt) {
+  const tl = p.tl || 0.3, seg = tl / 4, lr = p.lr || p.bw * 0.22, hip = p.hip, legLen = hip - p.bh * 0.3;
+  const longNeck = !!p.sauropod; const nl = p.nl;
+  const bones = [
+    { p: -1, o: [0, hip, 0] }, { p: 0, o: [0, p.bh * 0.3, p.bl * 0.85] }, null, null,
+    { p: 0, o: [0, p.bh * 0.2, -p.bl * 0.85] }, { p: 4, o: [0, 0, -seg] }, { p: 5, o: [0, 0, -seg] }, { p: 6, o: [0, 0, -seg] },
+    { p: 0, o: [p.bw * 0.62, -p.bh * 0.3, p.bl * 0.6] }, { p: 8, o: [0, -legLen * 0.5, 0] }, { p: 0, o: [-p.bw * 0.62, -p.bh * 0.3, p.bl * 0.6] }, { p: 10, o: [0, -legLen * 0.5, 0] },
+    { p: 0, o: [p.bw * 0.62, -p.bh * 0.3, -p.bl * 0.6] }, { p: 12, o: [0, -legLen * 0.5, 0] }, { p: 0, o: [-p.bw * 0.62, -p.bh * 0.3, -p.bl * 0.6] }, { p: 14, o: [0, -legLen * 0.5, 0] },
+  ];
+  const dir = [0, Math.cos(p.na), Math.sin(p.na)];
+  let neckBones = [1];
+  if (longNeck) { bones.push({ p: 1, o: [0, dir[1] * nl * 0.5, dir[2] * nl * 0.5] }); neckBones = [1, 16]; bones[2] = { p: 16, o: [0, dir[1] * nl * 0.5, dir[2] * nl * 0.5] }; }
+  else bones[2] = { p: 1, o: [0, dir[1] * nl, dir[2] * nl] };
+  bones[3] = { p: 2, o: [0, -p.hh * 0.3, p.hl * 0.1] };
+  let wingBase = bones.length; if (p.shape === 'dragon') bones.push({ p: 0, o: [p.bw * 0.5, p.bh * 0.6, p.bl * 0.3] }, { p: wingBase, o: [p.ws * 0.5, 0, 0] }, { p: 0, o: [-p.bw * 0.5, p.bh * 0.6, p.bl * 0.3] }, { p: wingBase + 2, o: [-p.ws * 0.5, 0, 0] });
+  g.pat = 1;
+  // 胴
+  const hump = p.trunk ? 1.12 : 1;
+  const BP = [[0, p.bh * 0.15, -p.bl * 1.0], [0, p.bh * 0.02, -p.bl * 0.55], [0, -p.bh * 0.05, 0], [0, p.bh * 0.08 * hump, p.bl * 0.55], [0, p.bh * 0.25, p.bl * 0.98]];
+  const BR = [[p.bw * 0.55, p.bh * 0.6], [p.bw * 0.95, p.bh * 0.95], [p.bw, p.bh], [p.bw * 0.95, p.bh * 0.97 * hump], [p.bw * 0.6, p.bh * 0.65]];
+  g.tube(BP, BR, c0, null, 0, 14, c1, false);
+  if (p.fur) { g.pat = 0.5; g.ellipsoid(p.bw * 1.05, p.bh * 0.7, p.bl * 0.95, shade(c0, 0.88), { y: -p.bh * 0.32 }, 0, 12, 7, 0, null, 0.18, 0.25); g.ellipsoid(p.bw * 0.98, p.bh * 0.95, p.bl * 0.55, shade(c0, 1.08), { y: p.bh * 0.2, z: p.bl * 0.45 }, 0, 12, 7, 0, null, 0.12, 0.2); g.pat = 1; }
+  if (p.wool) { g.pat = 0.5; g.ellipsoid(p.bw * 1.25, p.bh * 1.15, p.bl * 1.12, shade(c0, 1.02), { y: p.bh * 0.08 }, 0, 14, 9, 0, shade(c0, 0.92), 0.22, 0.35); g.pat = 1; }
+  if (p.plates) { g.pat = 0; for (let k = 0; k < 9; k++) { const z = p.bl * (0.85 - k * 0.2), s = 0.45 + Math.sin((k + 0.5) / 9 * PI) * 0.6; for (const sx of [-1, 1]) membrane(g, [[sx * 0.12, p.bh * 0.85, z - 0.25 * s + sx * 0.08], [sx * 0.2, p.bh * 0.85 + 0.95 * s, z + sx * 0.08], [sx * 0.12, p.bh * 0.85, z + 0.25 * s + sx * 0.08]], k % 2 ? c2 : shade(c2, 0.82), 0); } g.pat = 1; }
+  if (p.spikes) { g.pat = 0; for (let k = 0; k < 9; k++) { const z = p.bl * (0.85 - k * 0.2); if (k < 4) { const s2 = 0.28 + k * 0.05; for (const sx of [-1, 1]) membrane(g, [[sx * 0.08, p.bh * 0.85, z - 0.16 * s2 / 0.3 * 0.5 + sx * 0.05], [sx * 0.12, p.bh * 0.85 + 0.55 * s2 / 0.3 * 0.55, z + sx * 0.05], [sx * 0.08, p.bh * 0.85, z + 0.16 * s2 / 0.3 * 0.5 + sx * 0.05]], k % 2 ? c2 : shade(c2, 0.82), 0); } else for (const sx of [-1, 1]) g.cyl(0.06, 0.004, 0.42 + (k - 4) * 0.04, HORN, { x: sx * 0.1, y: p.bh * 0.9, z, rz: -sx * 0.35, rx: -0.35 }, 0, 5); }
+    for (const sx of [-1, 1]) g.cyl(0.08, 0.005, 0.7, HORN, { x: sx * p.bw * 0.85, y: p.bh * 0.15, z: -p.bl * 0.35, rz: -sx * 1.25, rx: -0.5 }, 0, 5); g.pat = 1; }
+  if (p.shell) { g.pat = 0; const sc0 = shade(c2, 1.1), sc1 = shade(c2, 0.85); g.ellipsoid(p.bw * 1.22, p.bh * 1.12, p.bl * 1.08, sc0, { y: p.bh * 0.12 }, 0, 18, 12, 0, sc1, 0.03, 0.3);
+    for (let r = 0; r < 5; r++) for (let k = 0; k < 9; k++) { const a = (r - 2) * 0.42, z = p.bl * (0.82 - k * 0.205), sh = Math.sqrt(Math.max(0, 1 - (z / (p.bl * 1.08)) ** 2)); g.ellipsoid(0.11, 0.05, 0.11, (r + k) % 2 ? sc1 : shade(c2, 0.95), { x: Math.sin(a) * p.bw * 1.2 * sh, y: p.bh * 0.12 + Math.cos(a) * p.bh * 1.1 * sh, z, rz: -a }, 0, 6, 3); }
+    g.ellipsoid(p.hw * 1.05, p.hh * 0.45, p.hl * 0.35, sc0, { y: p.hh * 0.55, z: p.hl * 0.15 }, 2, 8, 5); g.pat = 1; }
+  if (p.armor) { g.pat = 0; for (let r = 0; r < 4; r++) for (let k = 0; k < 7; k++) { const a = (r - 1.5) * 0.45, z = p.bl * (0.75 - k * 0.25); g.cyl(0.09, 0.01, 0.2 + (r === 0 || r === 3 ? 0.15 : 0), shade(c2, 0.9 + (k % 2) * 0.1), { x: Math.sin(a) * p.bw * 0.95, y: p.bh * (0.5 + Math.cos(a) * 0.4), z, rz: -a * 1.4 }, 0, 5); } for (const s of [-1, 1]) for (let k = 0; k < 6; k++) g.cyl(0.1, 0.01, 0.4, HORN, { x: s * p.bw * 1.0, y: -p.bh * 0.05, z: p.bl * (0.7 - k * 0.28), rz: -s * 1.4 }, 0, 5); g.pat = 1; }
+  if (p.spines || p.osteo) { g.pat = 0; for (let k = 0; k < 10; k++) { const z = p.bl * (0.9 - k * 0.2); g.cyl(p.bw * 0.08, 0.01, p.bh * (p.spines ? 0.35 : 0.14), shade(c0, 0.75), { y: p.bh * 0.95, z }, 0, 4); } if (p.croc) for (const s of [-1, 1]) for (let k = 0; k < 8; k++) g.ellipsoid(0.08, 0.05, 0.12, shade(c0, 0.8), { x: s * p.bw * 0.45, y: p.bh * 0.9, z: p.bl * (0.8 - k * 0.22) }, 0, 5, 3); g.pat = 1; }
+  // 首
+  const nr0 = longNeck ? p.bw * 0.5 : Math.min(p.bh * 0.7, p.bw * 0.8), nr1 = longNeck ? p.hw * 0.95 : Math.max(p.hh * 0.8, p.hw * 0.85);
+  if (nl > 0.2) {
+    if (longNeck) { for (let i = 0; i < 2; i++) { const a0 = i * 0.5, r0 = nr0 + (nr1 - nr0) * a0, r1 = nr0 + (nr1 - nr0) * (a0 + 0.5); g.tube(arc(4, t => [0, dir[1] * nl * 0.5 * t - (i === 0 ? p.bh * 0.15 * (1 - t) : 0), dir[2] * nl * 0.5 * t - (i === 0 ? p.bl * 0.1 * (1 - t) : 0)]), arc(4, t => [r0 + (r1 - r0) * t, (r0 + (r1 - r0) * t) * 1.15]), c0, null, neckBones[i], 10, c1, false); } }
+    else g.tube(arc(4, t => [0, dir[1] * nl * t - p.bh * 0.2 * (1 - t), dir[2] * nl * t - p.bl * 0.12 * (1 - t)]), arc(4, t => [nr0 + (nr1 - nr0) * t, (nr0 + (nr1 - nr0) * t) * 1.1]), p.fur ? shade(c0, 1.05) : c0, null, 1, 10, c1, false);
+  }
+  if (p.mane) { g.pat = 0; for (let k = 0; k < 8; k++) { const t = k / 7; g.blade(nr0 * 0.55, nr0 * 1.2, k % 2 ? c2 : shade(c2, 0.85), { y: dir[1] * nl * t + nr0 * (0.95 - t * 0.2) - p.bh * 0.2 * (1 - t), z: dir[2] * nl * t - p.bl * 0.12 * (1 - t) - 0.04, rx: -1.0 - t * 0.3 }, 1, -0.12); } g.pat = 1; }
+  if (p.fur && p.trunk) { g.pat = 0.5; g.ellipsoid(p.bw * 0.7, p.bh * 0.6, p.bl * 0.35, shade(c0, 1.1), { y: p.bh * 0.55, z: p.bl * 0.7 }, 0, 10, 6, 0, null, 0.2, 0.2); g.pat = 1; }
+  // 頭
+  if (p.shape === 'mammal') {
+    const hc = p.wool ? c1 : c0;
+    g.pat = 1; g.ellipsoid(p.hw, p.hh, p.hl * 0.45, hc, { y: p.hh * 0.05, z: p.hl * 0.2 }, 2, 12, 8, 0, c1, p.fur ? 0.1 : 0);
+    const snoutL = p.wolf ? 0.75 : p.cat ? 0.45 : p.boar ? 0.8 : p.mane ? 0.95 : p.deer ? 0.7 : p.nose ? 0.7 : 0.5;
+    g.tube(arc(4, t => [0, -p.hh * (0.05 + t * 0.12), p.hl * (0.3 + t * snoutL)]), arc(4, t => [p.hw * (0.7 - t * 0.35), p.hh * (0.6 - t * 0.3)]), hc, null, 2, 9, c1);
+    g.tube(arc(3, t => [0, -p.hh * 0.05, p.hl * (0.2 + t * snoutL * 0.85)]), arc(3, t => [p.hw * (0.5 - t * 0.2), p.hh * (0.2 - t * 0.08)]), c1, null, 3, 7);
+    g.pat = 0; g.ellipsoid(p.hw * 0.22, p.hh * 0.15, p.hw * 0.15, 0x161010, { y: -p.hh * 0.02, z: p.hl * (0.3 + snoutL) }, 2, 6, 4); g.pat = 1;
+    eyes(g, p.hw * 0.62, p.hh * 0.3, p.hl * 0.42, Math.max(p.hw * 0.13, 0.025), p.iris || 0x4a3018, 2, { c: hc, rept: false });
+    if (p.ears) { g.pat = 0; for (const s of [-1, 1]) { if (p.trunk) g.ellipsoid(0.06, p.ears * 1.4, p.ears * 1.1, shade(c0, 0.9), { x: s * p.hw * 0.9, y: 0, z: p.hl * 0.05, rz: s * 0.2 }, 2, 6, 4); else g.cyl(p.ears * 0.6, 0.01, p.ears * 1.3, shade(c0, 0.9), { x: s * p.hw * 0.55, y: p.hh * 0.7, z: 0, rz: -s * 0.35 }, 2, 5); } g.pat = 1; }
+    if (p.trunk) { g.pat = 1; g.tube(arc(6, t => [0, -p.hh * 0.2 - t * p.hl * 1.0, p.hl * (0.7 + Math.sin(t * 1.6) * 0.35)]), arc(6, t => p.hw * (0.32 - t * 0.17)), c0, null, 2, 8); g.pat = 0; for (const s of [-1, 1]) g.tube(arc(5, t => [s * p.hw * (0.45 + t * 0.25), -p.hh * (0.4 + t * 0.6) + t * t * p.hh * 1.2, p.hl * (0.55 + t * 0.9)]), arc(5, t => 0.1 - t * 0.07), 0xf3eedf, null, 2, 7); g.pat = 1; }
+    if (p.fangs) { g.pat = 0; for (const s of [-1, 1]) g.tube(arc(3, t => [s * p.hw * 0.3, -p.hh * (0.25 + t * 0.6), p.hl * (0.7 - t * 0.05)]), [0.04, 0.03, 0.005], TOOTH, null, 2, 5); g.pat = 1; }
+    if (p.nose) { g.pat = 0; g.tube(arc(4, t => [0, p.hh * (0.0 + t * 0.7), p.hl * (0.95 + t * 0.3 - t * t * 0.25)]), arc(4, t => 0.14 - t * 0.13), HORN, null, 2, 7); g.cyl(0.07, 0.005, 0.25, HORN, { y: p.hh * 0.35, z: p.hl * 0.65, rx: -0.3 }, 2, 5); g.pat = 1; }
+    if (p.antlers) { g.pat = 0; for (const s of [-1, 1]) { const base = [s * p.hw * 0.4, p.hh * 0.75, p.hl * 0.15]; g.tube([base, [s * 0.35, p.hh + 0.35, 0.05], [s * 0.85, p.hh + 0.55, -0.1], [s * 1.25, p.hh + 0.75, -0.05]], [0.05, 0.04, 0.03, 0.02], 0xd8c8a0, null, 2, 5); for (let k = 0; k < 4; k++) { const x0 = s * (0.4 + k * 0.25), y0 = p.hh + 0.4 + k * 0.08; g.tube([[x0, y0, 0], [x0 + s * 0.05, y0 + 0.35, 0.1 - k * 0.05]], [0.025, 0.01], 0xd8c8a0, null, 2, 4); } membrane(g, [[s * 0.5, p.hh + 0.45, -0.02], [s * 1.2, p.hh + 0.72, -0.06], [s * 1.0, p.hh + 0.95, 0.0], [s * 0.6, p.hh + 0.8, 0.02]], 0xcfbf98, 2); } g.pat = 1; }
+    if (p.boar) { g.pat = 0; for (const s of [-1, 1]) { g.ellipsoid(p.hw * 0.32, p.hh * 0.45, p.hl * 0.22, shade(c0, 0.9), { x: s * p.hw * 0.72, y: -p.hh * 0.45, z: p.hl * 0.35 }, 3, 7, 5); g.ellipsoid(p.hw * 0.2, p.hh * 0.25, p.hl * 0.15, shade(c0, 0.85), { x: s * p.hw * 0.55, y: -p.hh * 0.2, z: p.hl * 0.75 }, 2, 6, 4); g.cyl(0.035, 0.004, p.hh * 0.45, TOOTH, { x: s * p.hw * 0.3, y: -p.hh * 0.2, z: p.hl * 1.05, rz: -s * 0.25, rx: -0.2 }, 3, 4); }
+      for (let k = 0; k < 8; k++) g.blade(0.12, 0.22, shade(c0, 0.6), { y: p.hh * 0.6 + 0.05, z: -k * 0.12 + 0.1, rx: -1.2 }, 2, -0.05); g.pat = 1; }
+    if (p.beaver) { g.pat = 0; for (const s of [-1, 1]) g.box(p.hw * 0.16, p.hh * 0.32, 0.03, 0xd88a2a, { x: s * p.hw * 0.09, y: -p.hh * 0.32, z: p.hl * 0.92 }, 2, 0.3); g.pat = 1; }
+    if (p.mane) { g.pat = 0; for (let k = 0; k < 5; k++) g.blade(p.hw * 0.6, p.hh * 0.9, c2, { y: p.hh * 0.85, z: -k * 0.1 + 0.05, rx: -1.15 }, 2, -0.08); g.pat = 1; }
+    if (p.curl) { g.pat = 0; for (const s of [-1, 1]) g.tube(arc(7, t => { const a = t * PI * 1.6; return [s * (p.hw * 0.7 + Math.sin(a) * 0.04 + t * 0.06), p.hh * 0.55 + Math.cos(a) * 0.12 - 0.04, -0.02 - Math.sin(a) * 0.1 + t * 0.04]; }), arc(7, t => 0.045 - t * 0.03), 0xb8a888, null, 2, 6); g.pat = 1; }
+    if (p.wolf || p.cat) { teeth(g, p.hw * 0.3, -p.hh * 0.18, p.hl * (0.4), p.hl * (0.3 + snoutL * 0.9), 4, p.hh * 0.12, false, 2); }
+  } else if (p.shape === 'dragon') {
+    buildHead(g, { ...p, croc: false }, c0, c1, c2, 2, 3);
+  } else {
+    buildHead(g, p, c0, c1, c2, 2, 3);
+    if (p.frill) { g.pat = 0; const fr = p.hw * 2.4; membrane(g, [[0, 0, -0.05], ...arc(9, t => [Math.cos(t * PI) * fr, Math.sin(t * PI) * fr * 0.9 + p.hh * 0.2, -0.35 - Math.sin(t * PI) * 0.1])], c2, 2); for (let k = 0; k < 9; k++) { const a = k / 8 * PI; g.cyl(0.07, 0.005, 0.22, HORN, { x: Math.cos(a) * fr, y: Math.sin(a) * fr * 0.9 + p.hh * 0.2, z: -0.4, rz: a - H }, 2, 4); } g.pat = 1; }
+    if (p.horns3) { g.pat = 0; for (const s of [-1, 1]) g.tube(arc(4, t => [s * p.hw * (0.45 + t * 0.1), p.hh * (0.55 + t * 0.55), p.hl * (0.3 + t * 0.5)]), arc(4, t => 0.13 - t * 0.12), HORN, null, 2, 7); g.tube(arc(3, t => [0, p.hh * (0.25 + t * 0.35), p.hl * (0.88 + t * 0.1)]), [0.1, 0.06, 0.01], HORN, null, 2, 6); g.pat = 1; }
+    if (p.tusks) { g.pat = 0; for (const s of [-1, 1]) g.cyl(0.03, 0.005, p.hh * 0.6, HORN, { x: s * p.hw * 0.45, y: -p.hh * 0.25, z: p.hl * 0.75, rx: PI - 0.3 }, 2, 4); g.pat = 1; }
+    if (p.lizard) { g.pat = 0; for (const s of [-1, 1]) g.cyl(0.012, 0.004, p.hl * 0.35, 0xa02030, { x: s * 0.025, y: -p.hh * 0.12, z: p.hl * 1.05, rx: H - 0.1, rz: s * 0.25 }, 3, 4); for (let k = 0; k < 7; k++) g.ellipsoid(0.05, 0.03, 0.07, shade(c0, 0.75), { y: p.bh * 0.92, z: p.bl * (0.8 - k * 0.25) }, 0, 5, 3); g.pat = 1; }
+  }
+  // 尾
+  for (let i = 0; i < 4; i++) { const r0 = (p.tr || 0.15) * (1 - i * 0.23), r1 = (p.tr || 0.15) * (1 - (i + 1) * 0.23) + 0.01; g.tube([[0, 0, seg * 0.15], [0, 0, -seg * 0.5], [0, 0, -seg * 1.08]], [[r0, r0 * 1.1], [(r0 + r1) / 2, (r0 + r1) / 2 * 1.1], [r1, r1 * 1.1]], p.fur && !p.trunk ? shade(c0, 1.05) : c0, null, 4 + i, 8, c1, i === 3); }
+  if (p.bushy) { g.pat = 0.5; g.ellipsoid(p.tr * 1.8, p.tr * 1.8, seg * 2.2, shade(c0, 1.05), { z: -seg * 0.6 }, 6, 8, 5, 0, null, 0.25, 0.2); g.pat = 1; }
+  if (p.club) { g.pat = 0; g.ellipsoid(0.38, 0.24, 0.34, c2, { z: -seg }, 7, 8, 6, 0, null, 0.15); if (p.shell) for (let k = 0; k < 8; k++) { const a = k / 8 * PI * 2; g.cyl(0.06, 0.004, 0.32, HORN, { x: Math.cos(a) * 0.3, y: Math.sin(a) * 0.2, z: -seg, rz: a - H }, 7, 4); } g.pat = 1; }
+  if (p.spikes) { g.pat = 0; for (const s of [-1, 1]) for (const [b, L] of [[5, 0.45], [6, 0.6], [7, 0.75]]) g.cyl(0.05, 0.004, L, HORN, { x: s * 0.05, z: -seg * 0.4, rz: -s * 1.1, rx: -0.5 }, b, 5); g.pat = 1; }
+  if (p.beaver) { g.pat = 0; g.ellipsoid(0.3, 0.05, seg * 1.3, 0x2e2420, { z: -seg * 0.6 }, 6, 10, 4, 0, null, 0.02, 0.4); g.pat = 1; }
+  if (p.mane) { g.pat = 0; for (let k = 0; k < 7; k++) g.blade(0.06, tl * 2.6, k % 2 ? c2 : shade(c2, 0.8), { x: (k - 3) * 0.02, z: -0.02, rx: -2.55 - (k % 3) * 0.08, rz: (k - 3) * 0.06 }, 4, 0.12); g.pat = 1; }
+  if (p.plates) { g.pat = 0; for (const s of [-1, 1]) for (const k of [0, 1]) g.cyl(0.07, 0.005, 0.75, HORN, { x: s * 0.1, z: -seg * (0.3 + k * 0.45), rz: -s * 1.0, rx: -0.4 }, 7, 5); g.pat = 1; }
+  // 脚
+  const legs = [[8, 9, 1], [10, 11, -1], [12, 13, 1], [14, 15, -1]];
+  for (const [b1, b2, s] of legs) {
+    if (p.sprawl) { g.tube([[0, 0, 0], [s * legLen * 0.55, -legLen * 0.25, 0]], [lr * 1.1, lr * 0.85], c0, null, b1, 7); g.tube([[s * legLen * 0.55, -legLen * 0.25, 0], [s * legLen * 0.6, -legLen * 0.95, 0.05]], [lr * 0.8, lr * 0.6], c0, null, b2, 6); for (const a of [-0.5, 0, 0.5]) claw(g, s * legLen * 0.6 + Math.sin(a) * lr, -legLen * 0.97, 0.05 + Math.cos(a) * lr * 1.5, lr * 0.6, 1.8, b2); continue; }
+    g.ellipsoid(lr * 1.35, legLen * 0.32, lr * 1.45, p.fur ? shade(c0, 0.92) : c0, { y: -legLen * 0.18 }, b1, 9, 6, 0, c1, p.fur ? 0.15 : 0);
+    { const lc = p.wool ? c1 : p.fur ? shade(c0, 0.85) : c0; g.tube([[0, 0.05, 0], [0, -legLen * 0.25, lr * 0.05], [0, -legLen * 0.47, 0]], [lr * 0.95, lr * 0.82, lr * 0.78], lc, null, b2, 9, mixHex(lc, MUD, 0.42), false); }
+    if (p.sloth && b1 < 12) { g.ellipsoid(lr * 1.2, lr * 0.5, lr * 1.3, shade(c0, 0.85), { y: -legLen * 0.48, z: lr * 0.2 }, b2, 7, 4); for (const a of [-0.35, 0, 0.35]) claw(g, a * lr * 2.2, -legLen * 0.47, lr * 1.0, lr * 1.6, 2.2, b2, 0xd8ccb0); continue; }
+    if (p.deer) { g.pat = 0; g.cyl(lr * 0.8, lr * 0.9, lr * 0.6, 0x2a2018, { y: -legLen * 0.5 }, b2, 6); g.pat = 1; }
+    else if (p.cat || p.wolf) { g.ellipsoid(lr * 1.1, lr * 0.5, lr * 1.4, shade(c0, 0.9), { y: -legLen * 0.48, z: lr * 0.4 }, b2, 7, 4); for (const a of [-0.3, -0.1, 0.1, 0.3]) claw(g, a * lr * 2.5, -legLen * 0.5, lr * 1.6, lr * 0.4, 1.9, b2); }
+    else { g.ellipsoid(lr * 1.15, lr * 0.45, lr * 1.2, mixHex(shade(c0, 0.8), MUD, 0.45), { y: -legLen * 0.48, z: lr * 0.15 }, b2, 8, 4); g.pat = 0; for (const a of [-0.45, 0, 0.45]) g.ellipsoid(lr * 0.28, lr * 0.2, lr * 0.25, HORN, { x: Math.sin(a) * lr * 1.05, y: -legLen * 0.48, z: lr * 0.15 + Math.cos(a) * lr * 1.1 }, b2, 5, 3); g.pat = 1; }
+  }
+  if (p.shape === 'dragon') { g.pat = 0; for (const [b1, b2, sx] of [[wingBase, wingBase + 1, 1], [wingBase + 2, wingBase + 3, -1]]) { g.tube([[0, 0, 0], [sx * p.ws * 0.5, 0, 0]], [0.14, 0.1], c0, null, b1, 6); g.tube([[0, 0, 0], [sx * p.ws * 0.5, 0.1, -0.2]], [0.1, 0.04], c0, null, b2, 6); membrane(g, [[0, 0, 0.1], [sx * p.ws * 0.5, 0, 0], [sx * p.ws * 0.45, -0.1, -p.ws * 0.55], [sx * p.ws * 0.1, -0.2, -p.ws * 0.4]], c2, b1); membrane(g, [[0, 0, 0], [sx * p.ws * 0.5, 0.1, -0.2], [sx * p.ws * 0.2, -0.1, -p.ws * 0.5], [-sx * 0.05, -0.1, -p.ws * 0.55]], shade(c2, 0.85), b2); } g.pat = 1; }
+  anatomyQuad(g, p, c0, c1, legLen, lr, seg, BP, BR, longNeck, nl, dir, nr0, nr1);
+  const legMap = [{ u: 8, l: 9, ph: 0 }, { u: 10, l: 11, ph: PI }, { u: 12, l: 13, ph: PI }, { u: 14, l: 15, ph: 0 }];
+  const meta = { seat: [0, hip + p.bh * 0.92, p.bl * (longNeck ? 0.1 : 0.15)], head: 2, mouth: [0, 0, p.hl], map: { neck: neckBones, head: 2, jaw: 3, tail: [4, 5, 6, 7], legs: legMap, quad: true, wings: p.shape === 'dragon' ? [[wingBase, wingBase + 1, 1], [wingBase + 2, wingBase + 3, -1]] : null } };
+  if (opt.saddle) { g.pat = 0; const sz = Math.min(p.bl * 0.7, 1.6); g.tube([[0, p.bh * 0.92, meta.seat[2] - sz * 0.5], [0, p.bh * 1.02, meta.seat[2]], [0, p.bh * 0.92, meta.seat[2] + sz * 0.5]], [[p.bw * 0.75, 0.08], [p.bw * 0.8, 0.13], [p.bw * 0.75, 0.08]], 0x5a3a20, null, 0, 8); g.box(p.bw * 2.1, 0.07, 0.14, 0x2a1a10, { y: p.bh * 0.2, z: meta.seat[2] }, 0); if (longNeck) { g.box(3.0, 0.2, 3.4, 0x6a4a28, { y: p.bh * 1.1 }, 0); for (const [x, z] of [[1.4, 1.6], [-1.4, 1.6], [1.4, -1.6], [-1.4, -1.6]]) g.box(0.1, 0.8, 0.1, 0x4a3018, { x, y: p.bh * 1.1 + 0.4, z }, 0); } }
+  return { bones, meta };
+}
+
+// ---------- 飛行 ----------
+function buildFlyer(g, p, c0, c1, c2, opt) {
+  const bones = [{ p: -1, o: [0, p.bh * 0.6 + 0.4, 0] }, { p: 0, o: [0, p.bh * 0.3, p.bl * 0.8] }, { p: 1, o: [0, p.nl * 0.6, p.nl * 0.8] }, { p: 2, o: [0, -p.hh * 0.2, p.hl * 0.1] },
+    { p: 0, o: [0, 0, -p.bl * 0.8] }, { p: 0, o: [p.bw * 0.7, p.bh * 0.3, p.bl * 0.2] }, { p: 5, o: [p.ws * 0.45, 0, 0] }, { p: 0, o: [-p.bw * 0.7, p.bh * 0.3, p.bl * 0.2] }, { p: 7, o: [-p.ws * 0.45, 0, 0] },
+    { p: 0, o: [p.bw * 0.4, -p.bh * 0.6, -p.bl * 0.3] }, { p: 0, o: [-p.bw * 0.4, -p.bh * 0.6, -p.bl * 0.3] }];
+  g.pat = 1;
+  g.ellipsoid(p.bw, p.bh, p.bl, c0, {}, 0, 11, 8, 0, c1, p.bird ? 0.08 : 0, p.bird ? 0.2 : 0);
+  g.tube(arc(3, t => [0, p.nl * 0.6 * t, p.nl * 0.8 * t]), arc(3, t => p.bh * (0.4 - t * 0.15)), c0, null, 1, 8, c1, false);
+  g.ellipsoid(p.hw, p.hh, p.hl * (p.bigHead ? 0.4 : 0.3), c0, { z: p.hl * 0.15 }, 2, 9, 6, 0, c1);
+  if (p.bat) { g.pat = 0; for (const s of [-1, 1]) g.cyl(0.07, 0.01, 0.22, c0, { x: s * 0.08, y: p.hh * 0.6 }, 2, 4); teeth(g, 0.04, -0.03, 0.12, 0.2, 2, 0.05, false, 2); g.pat = 1; }
+  else if (p.bird) { g.pat = 0; g.tube(arc(4, t => [0, -t * p.hh * 0.4 + t * t * p.hh * 0.1, p.hl * (0.2 + t * 0.7)]), arc(4, t => [p.hw * (0.5 - t * 0.45), p.hh * (0.6 - t * 0.5)]), 0xe0c040, null, 2, 7); g.ellipsoid(p.bw * 0.6, p.bh * 0.5, 0.15, 0xf0f0f0, { y: -p.bh * 0.1, z: -0.05 }, 1, 8, 5); g.pat = 1; }
+  else { g.pat = 0; g.tube(arc(4, t => [0, -p.hh * 0.05 * t, p.hl * (0.2 + t * (p.bigHead ? 0.5 : 0.9))]), arc(4, t => [p.hw * (0.6 - t * 0.55), p.hh * (0.6 - t * 0.55)]), c1, null, 2, 7); if (p.bigHead) teeth(g, p.hw * 0.4, -p.hh * 0.2, p.hl * 0.25, p.hl * 0.6, 4, 0.05, false, 2); g.pat = 1; }
+  if (p.crest) { g.pat = 0; g.tube(arc(4, t => [0, p.hh * (0.3 + t * 0.3), -p.hl * (0.05 + t * 0.85)]), arc(4, t => [0.02, p.hh * (0.35 - t * 0.3)]), c2, null, 2, 6); g.pat = 1; }
+  if (p.sailCrest) { g.pat = 0; membrane(g, [[0, p.hh * 0.3, p.hl * 0.35], [0, p.hh * 1.2, p.hl * 0.4], [0, p.hh * 3.4, p.hl * 0.05], [0, p.hh * 2.6, -p.hl * 0.35], [0, p.hh * 0.4, -p.hl * 0.25]], c2, 2); g.cyl(0.015, 0.004, p.hh * 3.0, shade(c2, 0.6), { y: p.hh * 0.4, z: p.hl * 0.1, rx: -0.12 }, 2, 4); g.pat = 1; }
+  eyes(g, p.hw * 0.7, p.hh * 0.3, p.hl * 0.2, Math.max(p.hw * 0.2, 0.02), p.bird ? 0x302010 : 0xc09020, 2, p.bird ? null : { c: c0, rept: true });
+  g.tube([[0, 0, 0], [0, 0, -p.bl * 0.7]], [p.bw * 0.3, 0.01], c0, null, 4, 6);
+  if (p.bird) { g.pat = 0; for (let k = 0; k < 7; k++) g.blade(0.12, p.bl * 0.8, shade(c0, 0.8), { x: (k - 3) * 0.05, z: -p.bl * 0.2, rx: -H - 0.1, rz: (k - 3) * 0.12 }, 4, 0); g.pat = 1; }
+  g.pat = 0;
+  for (const [b1, b2, sx] of [[5, 6, 1], [7, 8, -1]]) {
+    g.tube([[0, 0, 0], [sx * p.ws * 0.45, 0, 0.05]], [p.bw * 0.22, 0.04], c0, null, b1, 6); g.tube([[0, 0, 0.05], [sx * p.ws * 0.45, 0, -0.05]], [0.045, 0.015], c0, null, b2, 5);
+    if (p.bird) { for (let k = 0; k < 6; k++) g.blade(p.ws * 0.1, p.bl * 1.2, k % 2 ? c2 : shade(c2, 0.85), { x: sx * p.ws * (0.05 + k * 0.07), y: 0, z: 0, rx: -H, ry: sx * 0.1 }, b1, 0.05); for (let k = 0; k < 7; k++) g.blade(p.ws * 0.09, p.bl * (1.3 - k * 0.05), k % 2 ? shade(c2, 0.7) : shade(c2, 0.6), { x: sx * p.ws * (0.04 + k * 0.065), y: 0, z: 0.03, rx: -H - 0.05, ry: sx * (0.2 + k * 0.05) }, b2, 0.05); }
+    else { membrane(g, [[0, 0, p.bl * 0.3], [sx * p.ws * 0.45, 0, 0.05], [sx * p.ws * 0.4, -0.02, -p.bl * 0.4], [0, -0.05, -p.bl * 0.9]], c2, b1); membrane(g, [[0, 0, 0.05], [sx * p.ws * 0.45, 0, -0.05], [0, -0.02, -p.bl * 0.4]], shade(c2, 0.85), b2); }
+  }
+  for (const b of [9, 10]) { g.tube([[0, 0, 0], [0, -0.35, 0.05]], [0.05, 0.03], p.bird ? 0xd0b040 : shade(c0, 0.7), null, b, 5); for (const a of [-0.4, 0, 0.4]) claw(g, Math.sin(a) * 0.08, -0.37, 0.05 + Math.cos(a) * 0.08, 0.06, 1.8, b); }
+  const meta = { seat: [0, p.bh * 1.5 + 0.4, 0], head: 2, mouth: [0, 0, p.hl * 0.6], map: { neck: [1], head: 2, jaw: 3, tail: [4], fwings: [[5, 6, 1], [7, 8, -1]], flegs: [9, 10] } };
+  if (opt.saddle) g.box(p.bw * 1.6, 0.15, p.bl * 0.9, 0x5a3a20, { y: p.bh * 0.85 }, 0);
+  return { bones, meta };
+}
+
+// ---------- 海の生物 ----------
+function buildFish(g, p, c0, c1, c2, opt) {
+  const bones = [{ p: -1, o: [0, 0, 0] }, { p: 0, o: [0, 0, p.bl * 0.4] }, { p: 1, o: [0, -p.bh * 0.25, 0.1] }, { p: 0, o: [0, 0, -p.bl * 0.35] }, { p: 3, o: [0, 0, -p.bl * 0.3] }, { p: 0, o: [p.bw * 0.8, -p.bh * 0.3, p.bl * 0.15] }, { p: 0, o: [-p.bw * 0.8, -p.bh * 0.3, p.bl * 0.15] }];
+  g.pat = 1;
+  g.tube([[0, 0, -p.bl * 0.45], [0, 0.02, -p.bl * 0.1], [0, 0.05, p.bl * 0.2], [0, 0.02, p.bl * 0.42]], [[p.bw * 0.5, p.bh * 0.5], [p.bw * 0.95, p.bh * 0.95], [p.bw, p.bh], [p.bw * 0.85, p.bh * 0.85]], c0, null, 0, 14, c1, false);
+  if (p.dolphin) { g.tube(arc(4, t => [0, 0.05 - t * 0.1, p.hl * (0.1 + t * 0.95)]), arc(4, t => [p.bw * (0.85 - t * 0.7), p.bh * (0.85 - t * 0.72)]), c0, null, 1, 10, c1); g.tube(arc(3, t => [0, -0.04, p.hl * (0.2 + t * 0.8)]), arc(3, t => [p.bw * (0.2 - t * 0.12), 0.05]), c1, null, 2, 6); teeth(g, 0.06, -0.05, p.hl * 0.6, p.hl * 1.0, 5, 0.04, true, 2); }
+  else { g.tube(arc(4, t => [0, 0.05 - t * 0.12, p.hl * (0.0 + t * 0.6)]), arc(4, t => [p.bw * (0.85 - t * 0.45), p.bh * (0.85 - t * 0.5)]), c0, null, 1, 12, c1); g.tube(arc(3, t => [0, 0, p.hl * (0.05 + t * 0.45)]), arc(3, t => [p.bw * (0.7 - t * 0.3), p.bh * 0.22]), c1, null, 2, 8); teeth(g, p.bw * 0.55, -p.bh * 0.12, p.hl * 0.1, p.hl * 0.55, 8, p.bh * 0.12, false, 1); teeth(g, p.bw * 0.5, p.bh * 0.12, p.hl * 0.08, p.hl * 0.45, 7, p.bh * 0.1, true, 2); g.pat = 0; for (const s of [-1, 1]) for (let k = 0; k < 5; k++) g.box(0.02, p.bh * 0.5, 0.04, shade(c0, 0.6), { x: s * p.bw * 0.82, y: 0, z: -p.hl * 0.1 - k * 0.12 }, 1); g.pat = 1; }
+  if (p.armorHead) { g.pat = 0; const ac = shade(c0, 0.7); g.ellipsoid(p.bw * 1.04, p.bh * 0.98, p.hl * 0.55, ac, { y: 0.06, z: p.hl * 0.12 }, 1, 12, 8, 0, shade(c1, 0.8), 0.02, 0.4); g.ellipsoid(p.bw * 0.9, p.bh * 0.35, p.hl * 0.45, ac, { y: -p.bh * 0.25, z: p.hl * 0.15 }, 2, 10, 6);
+    for (const s of [-1, 1]) { g.box(0.05, p.bh * 0.25, p.hl * 0.3, 0xd8d0b8, { x: s * p.bw * 0.3, y: -p.bh * 0.05, z: p.hl * 0.45 }, 2, 0.4); g.box(0.05, p.bh * 0.22, p.hl * 0.25, 0xd8d0b8, { x: s * p.bw * 0.32, y: p.bh * 0.08, z: p.hl * 0.45 }, 1, 0.4); }
+    for (let k = 0; k < 4; k++) g.ellipsoid(p.bw * 0.5, 0.04, 0.1, shade(ac, 0.8), { y: p.bh * 0.75, z: p.hl * (0.4 - k * 0.12) }, 1, 6, 3); g.pat = 1; }
+  eyes(g, p.bw * 0.68, p.bh * 0.25, p.hl * (p.dolphin ? 0.15 : 0.25), Math.max(p.bw * 0.1, 0.03), 0x101010, 1);
+  g.pat = 0;
+  membrane(g, [[0, p.bh * 0.9, p.bl * 0.15], [0, p.bh * 2.0, -p.bl * 0.05], [0, p.bh * 0.85, -p.bl * 0.15]], shade(c0, 0.9), 0);
+  g.tube([[0, 0, 0.1], [0, 0, -p.bl * 0.32]], [[p.bw * 0.5, p.bh * 0.5], [p.bw * 0.2, p.bh * 0.25]], c0, null, 3, 8);
+  if (p.dolphin) membrane(g, [[0, 0, 0], [p.bw * 1.6, 0, -p.bl * 0.25], [p.bw * 0.4, 0, -p.bl * 0.08], [-p.bw * 0.4, 0, -p.bl * 0.08], [-p.bw * 1.6, 0, -p.bl * 0.25]], c0, 4);
+  else membrane(g, [[0, 0, 0.05], [0, p.bh * 2.0, -p.bl * 0.22], [0, p.bh * 0.2, -p.bl * 0.06], [0, -p.bh * 1.3, -p.bl * 0.18]], c0, 4);
+  for (const [b, s] of [[5, 1], [6, -1]]) membrane(g, [[0, 0, 0.15], [s * p.bw * 1.6, -p.bh * 0.3, -p.bl * 0.12], [0, 0, -p.bl * 0.06]], shade(c0, 0.9), b);
+  const meta = { seat: [0, p.bh * 1.0, p.bl * 0.15], head: 1, mouth: [0, 0, p.hl * 0.6], map: { fish: true, head: 1, jaw: 2, tail: [3, 4], fins: [5, 6] } };
+  if (opt.saddle) g.box(p.bw * 1.5, 0.2, 1.4, 0x5a3a20, { y: p.bh * 0.95, z: p.bl * 0.15 }, 0);
+  return { bones, meta };
+}
+function buildMarine(g, p, c0, c1, c2, opt) { // モササウルス・プレシオサウルス
+  const plesio = p.nl > 0; const tl = plesio ? p.bl * 0.7 : p.bl * 0.55, seg = tl / 3;
+  const bones = [{ p: -1, o: [0, 0, 0] }, { p: 0, o: [0, p.bh * 0.1, p.bl * 0.5] }, null, null, { p: 0, o: [0, 0, -p.bl * 0.45] }, { p: 4, o: [0, 0, -seg] }, { p: 5, o: [0, 0, -seg] },
+    { p: 0, o: [p.bw * 0.8, -p.bh * 0.4, p.bl * 0.3] }, { p: 0, o: [-p.bw * 0.8, -p.bh * 0.4, p.bl * 0.3] }, { p: 0, o: [p.bw * 0.8, -p.bh * 0.4, -p.bl * 0.3] }, { p: 0, o: [-p.bw * 0.8, -p.bh * 0.4, -p.bl * 0.3] }];
+  let neckB = [];
+  if (plesio) { bones.push({ p: 1, o: [0, p.nl * 0.25, p.nl * 0.4] }); neckB = [1, 11]; bones[2] = { p: 11, o: [0, p.nl * 0.25, p.nl * 0.45] }; } else bones[2] = { p: 1, o: [0, 0, 0.05] };
+  bones[3] = { p: 2, o: [0, -p.hl * 0.12, p.hl * 0.05] };
+  g.pat = 1;
+  g.tube([[0, 0, -p.bl * 0.5], [0, 0.05, -p.bl * 0.15], [0, 0.08, p.bl * 0.15], [0, 0.05, p.bl * 0.52]], [[p.bw * 0.6, p.bh * 0.55], [p.bw, p.bh], [p.bw, p.bh * 0.95], [p.bw * 0.65, p.bh * 0.6]], c0, null, 0, 14, c1, false);
+  if (plesio) { g.tube(arc(4, t => [0, p.nl * 0.25 * t, p.nl * 0.4 * t - 0.2 * (1 - t)]), arc(4, t => [p.bw * (0.55 - t * 0.2), p.bh * (0.55 - t * 0.2)]), c0, null, 1, 9, c1, false); g.tube(arc(4, t => [0, p.nl * 0.25 * t, p.nl * 0.45 * t]), arc(4, t => [p.bw * (0.35 - t * 0.15), p.bh * (0.35 - t * 0.15)]), c0, null, 11, 9, c1, false); }
+  buildHead(g, { ...p, hw: plesio ? 0.16 : p.bw * 0.55, hh: plesio ? 0.16 : p.bh * 0.45, croc: true, iris: 0xd0c040 }, c0, c1, c2, 2, 3);
+  for (let i = 0; i < 3; i++) { const r0 = p.bw * (0.6 - i * 0.17), r1 = p.bw * (0.6 - (i + 1) * 0.17) + 0.03; g.tube([[0, 0, seg * 0.1], [0, 0, -seg * 1.05]], [[r0, r0 * 1.15], [r1, r1 * 1.2]], c0, null, 4 + i, 9, c1, false); }
+  g.pat = 0;
+  if (p.whale) { membrane(g, [[0, 0, 0], [p.bw * 2.0, 0, -seg * 0.9], [p.bw * 0.4, 0, -seg * 0.45], [-p.bw * 0.4, 0, -seg * 0.45], [-p.bw * 2.0, 0, -seg * 0.9]], shade(c0, 0.85), 6); membrane(g, [[0, p.bh * 0.9, p.bl * 0.0], [0, p.bh * 1.5, -p.bl * 0.08], [0, p.bh * 0.85, -p.bl * 0.15]], shade(c0, 0.85), 0); }
+  else if (!plesio) membrane(g, [[0, 0, 0], [0, p.bh * 1.2, -seg * 0.9], [0, 0, -seg * 0.4], [0, -p.bh * 0.8, -seg * 0.7]], shade(c0, 0.85), 6);
+  for (const [b, s, f] of [[7, 1, 1], [8, -1, 1], [9, 1, 0.8], [10, -1, 0.8]]) membrane(g, [[0, 0, p.bl * 0.05], [s * p.bw * 1.9 * f, -0.1, -p.bl * 0.1], [s * p.bw * 1.6 * f, -0.12, -p.bl * 0.2], [0, 0, -p.bl * 0.08]], shade(c0, 0.85), b);
+  const meta = { seat: [0, p.bh * 1.0, p.bl * 0.1], head: 2, mouth: [0, 0, p.hl], map: { marine: true, neck: neckB, head: 2, jaw: 3, tail: [4, 5, 6], fins: [7, 8, 9, 10] } };
+  if (opt.saddle) g.box(p.bw * 1.5, 0.2, 1.6, 0x5a3a20, { y: p.bh * 0.95, z: p.bl * 0.1 }, 0);
+  return { bones, meta };
+}
+
+// ---------- 節足 ----------
+function buildSpider(g, p, c0, c1, c2) {
+  const ll = p.ll; const bones = [{ p: -1, o: [0, 0.55, 0] }, { p: 0, o: [0, 0.1, -p.bl * 0.7] }, { p: 0, o: [0, -0.05, p.bl * 0.9] }];
+  for (let k = 0; k < 8; k++) { const side = k < 4 ? 1 : -1, i = k % 4; bones.push({ p: 0, o: [side * p.bw * 0.7, 0.05, p.bl * (0.5 - i * 0.33)] }); }
+  for (let k = 0; k < 8; k++) { const side = k < 4 ? 1 : -1; bones.push({ p: 3 + k, o: [side * ll * 0.55, ll * 0.35, 0] }); }
+  g.pat = 1; g.ellipsoid(p.bw, p.bh, p.bl, c0, {}, 0, 10, 7, 0, null, 0.08, 0.2);
+  g.ellipsoid(p.ab, p.ab * 0.85, p.ab * 1.2, c1, { z: -p.ab * 0.9, y: 0.15 }, 1, 12, 8, 0, null, 0.06, 0.25);
+  g.pat = 0; for (let k = 0; k < 5; k++) g.box(p.ab * 0.5 - k * 0.04, 0.03, 0.06, c2, { y: p.ab * 0.98 - k * 0.02, z: -p.ab * (0.5 + k * 0.22) }, 1, 0.5);
+  for (let k = 0; k < 6; k++) g.ellipsoid(0.04, 0.04, 0.03, 0xff3020, { x: (k % 3 - 1) * 0.07, y: p.bh * 0.55 + Math.floor(k / 3) * 0.05, z: p.bl * 0.92 }, 0, 5, 3, 0.9);
+  for (const s of [-1, 1]) g.tube([[s * 0.07, 0, 0], [s * 0.08, -0.12, 0.08], [s * 0.05, -0.22, 0.03]], [0.05, 0.035, 0.005], 0x101010, null, 2, 5);
+  g.pat = 1; for (let k = 0; k < 8; k++) { const side = k < 4 ? 1 : -1; g.tube([[0, 0, 0], [side * ll * 0.3, ll * 0.25, 0], [side * ll * 0.55, ll * 0.35, 0]], [0.07, 0.06, 0.05], c0, null, 3 + k, 6); g.tube([[0, 0, 0], [side * ll * 0.08, -ll * 0.45, 0], [side * ll * 0.12, -ll * 0.92, 0]], [0.05, 0.035, 0.015], c0, null, 11 + k, 5); }
+  if (p.queen) { g.pat = 0; for (let k = 0; k < 6; k++) g.cyl(0.12, 0.01, 0.5, c2, { x: (k - 2.5) * 0.12, y: p.bh * 0.8, z: p.bl * 0.3 - k * 0.05, rx: -0.6 }, 0, 5, 0.5); }
+  return { bones, meta: { seat: [0, 0.55 + p.bh, 0], head: 0, mouth: [0, 0, p.bl], map: { spider: true, legs8: [3, 11] } } };
+}
+function buildScorpion(g, p, c0, c1, c2, opt) {
+  const bones = [{ p: -1, o: [0, 0.45, 0] }, { p: 0, o: [0, 0, p.bl * 0.8] }, { p: 0, o: [p.bw * 0.7, 0, p.bl * 0.8] }, { p: 0, o: [-p.bw * 0.7, 0, p.bl * 0.8] }];
+  const ts = p.tl / 4; bones.push({ p: 0, o: [0, 0.05, -p.bl * 0.9] }, { p: 4, o: [0, ts * 0.7, -ts * 0.7] }, { p: 5, o: [0, ts, -0.1] }, { p: 6, o: [0, ts * 0.8, ts * 0.4] }, { p: 7, o: [0, 0.1, ts * 0.6] });
+  for (let k = 0; k < 6; k++) { const side = k < 3 ? 1 : -1, i = k % 3; bones.push({ p: 0, o: [side * p.bw * 0.8, 0, p.bl * (0.4 - i * 0.4)] }); }
+  for (let k = 0; k < 6; k++) { const side = k < 3 ? 1 : -1; bones.push({ p: 9 + k, o: [side * p.ll * 0.5, p.ll * 0.2, 0] }); }
+  g.pat = 1; for (let k = 0; k < 5; k++) g.ellipsoid(p.bw * (1 - k * 0.05), p.bh, p.bl * 0.25, c0, { z: p.bl * (0.7 - k * 0.35) }, 0, 10, 6, 0, c1);
+  g.ellipsoid(p.bw * 0.6, p.bh * 0.8, 0.25, c0, { z: 0.05 }, 1, 8, 5);
+  g.pat = 0; for (let k = 0; k < 2; k++) g.ellipsoid(0.03, 0.03, 0.03, 0x101010, { x: (k - 0.5) * 0.1, y: p.bh * 0.7, z: 0.15 }, 1, 4, 3, 0.4); g.pat = 1;
+  for (const [b, sx] of [[2, 1], [3, -1]]) { g.tube([[0, 0, 0], [sx * 0.1, 0, 0.3], [0, 0, 0.5]], [0.07, 0.06, 0.08], c0, null, b, 6); g.ellipsoid(0.15, 0.09, 0.22, c2, { z: 0.65, x: sx * 0.03 }, b, 7, 5); g.cyl(0.04, 0.005, 0.25, c2, { x: sx * 0.07, z: 0.8, rx: H }, b, 4); g.cyl(0.04, 0.005, 0.22, c2, { x: -sx * 0.03, z: 0.78, rx: H + 0.3 }, b, 4); }
+  for (let k = 4; k < 8; k++) g.ellipsoid(0.14 - (k - 4) * 0.015, 0.14 - (k - 4) * 0.015, ts * 0.6, c0, {}, k, 7, 5);
+  g.pat = 0; g.ellipsoid(0.1, 0.1, 0.12, 0xc0a030, {}, 8, 6, 4); g.cyl(0.04, 0.005, 0.3, 0x201810, { z: 0.05, rx: 0.6 }, 8, 4); g.pat = 1;
+  for (let k = 0; k < 6; k++) { const side = k < 3 ? 1 : -1; g.tube([[0, 0, 0], [side * p.ll * 0.5, p.ll * 0.2, 0]], [0.05, 0.04], c0, null, 9 + k, 5); g.tube([[0, 0, 0], [side * p.ll * 0.05, -p.ll * 0.95, 0]], [0.04, 0.015], c0, null, 15 + k, 5); }
+  const meta = { seat: [0, 0.45 + p.bh * 1.2, 0], head: 1, mouth: [0, 0, 0.4], map: { scorp: true, legs6: [9, 15] } };
+  if (opt.saddle) g.box(p.bw * 1.4, 0.12, p.bl * 0.9, 0x5a3a20, { y: p.bh * 0.9 }, 0);
+  return { bones, meta };
+}
+
+// ---------- 公開 ----------
+// ---------- 解剖学ディテール（筋肉の盛り上がり・肋骨・関節のシワ） ----------
+function anatomyBiped(g, p, c0, c1, legLen, lr, seg, BP, BR, dir, nr0, nr1) {
+  const furry = p.feathers || p.plumage || p.fluffy, pp = g.pat, mc = shade(c0, 1.04), dk = shade(c0, 0.76); g.pat = 1;
+  if (p.bl < 0.3) { g.pat = pp; return; }
+  // 太もも：前の大腿四頭筋・後ろのハムストリング・外側の張り。膝と足首にシワ
+  for (const [b, s] of [[8, 1], [11, -1]]) {
+    g.ellipsoid(lr * 1.05, legLen * 0.2, lr * 1.0, mc, { x: s * lr * 0.2, y: -legLen * 0.1, z: lr * 1.05, rx: -0.25 }, b, 9, 6, 0, c1, 0.04);
+    g.ellipsoid(lr * 0.95, legLen * 0.24, lr * 0.85, shade(c0, 0.97), { x: s * lr * 0.15, y: -legLen * 0.21, z: -lr * 0.95, rx: 0.15 }, b, 9, 6, 0, c1, 0.04);
+    g.ellipsoid(lr * 0.7, legLen * 0.26, lr * 1.2, mc, { x: s * lr * 0.95, y: -legLen * 0.15, z: lr * 0.1 }, b, 9, 6, 0, c1, 0.04);
+    rings(g, 3, lr * 0.9, lr * 0.17, dk, { y: -legLen * 0.02 }, b + 1);
+    rings(g, 3, lr * 0.52, lr * 0.11, shade(dk, 0.9), { y: 0.0 }, b + 2);
+  }
+  // 尾の付け根の大きな筋肉（太ももを後ろへ引く筋肉）と、尾の両脇の筋肉の筋
+  for (const s of [-1, 1]) g.ellipsoid(p.bw * 0.42, p.bh * 0.5, p.bl * 0.42, mc, { x: s * p.bw * 0.5, y: -p.bh * 0.18, z: -p.bl * 0.5 }, 0, 10, 7, 0, c1, 0.04);
+  for (let i = 0; i < 3; i++) { const r = (p.tr || 0.2) * (1 - i * 0.24); for (const s of [-1, 1]) g.ellipsoid(r * 0.5, r * 0.58, seg * 0.56, mc, { x: s * r * 0.56, y: r * 0.28, z: -seg * 0.48 }, 4 + i, 8, 5, 0, c1, 0.04); }
+  // 肩と上腕の盛り上がり
+  if (p.al) { const ar = lr * (p.armBig ? 0.55 : p.bigClaws || p.hook ? 0.5 : 0.32);
+    for (const [b, s] of [[14, 1], [15, -1]]) { g.ellipsoid(p.bw * 0.3, p.bh * 0.38, p.bl * 0.16, mc, { x: s * p.bw * 0.66, y: p.bh * 0.12, z: p.bl * 0.6, rz: s * 0.25 }, 0, 9, 6, 0, c1, 0.04); g.ellipsoid(ar * 1.5, p.al * 0.2, ar * 1.4, mc, { x: s * ar * 0.25, y: -p.al * 0.18, z: p.al * 0.07 }, b, 8, 5, 0, c1, 0.04); } }
+  // 肋骨の凹凸（羽毛の種類は羽で隠れるので省略）
+  if (!furry) ribs(g, BP, BR, -p.bl * 0.12, p.bl * 0.5, 6, shade(c0, 0.97), 0, p.bw * 0.05, p.bl * 0.08);
+  // 首：付け根のシワと喉のひだ、首の両脇の筋肉
+  if (!furry && p.nl > 0.3) {
+    const throat = [0, -dir[2], dir[1]];
+    for (const t of [0.6, 0.7, 0.8, 0.9]) { const r = nr0 + (nr1 - nr0) * t; rings(g, 1, r * 1.0, 0, dk, { y: dir[1] * p.nl * t - Math.sin(t * Math.PI) * p.nl * 0.06, z: dir[2] * p.nl * t + Math.sin(t * Math.PI) * p.nl * 0.05, rx: p.na }, 1, [0, throat[1] * r * 0.14, throat[2] * r * 0.14]); }
+    rings(g, 2, nr0 * 0.98, nr0 * 0.18, dk, { y: -p.bh * 0.06, z: -p.bl * 0.06, rx: p.na }, 1);
+    for (const s of [-1, 1]) g.ellipsoid(nr0 * 0.42, nr0 * 0.5, p.nl * 0.36, mc, { x: s * nr0 * 0.58, y: dir[1] * p.nl * 0.35, z: dir[2] * p.nl * 0.35, rx: p.na - Math.PI / 2 }, 1, 8, 5, 0, c1, 0.04);
+  }
+  g.pat = pp;
+}
+function anatomyQuad(g, p, c0, c1, legLen, lr, seg, BP, BR, longNeck, nl, dir, nr0, nr1) {
+  const mam = p.shape === 'mammal', pp = g.pat, mc = shade(c0, 1.04), dk = shade(c0, 0.76); g.pat = 1;
+  if (p.bl < 0.5) { g.pat = pp; return; }
+  // 肩甲骨・肩の筋肉、腰と太ももの付け根
+  for (const s of [-1, 1]) {
+    g.ellipsoid(p.bw * 0.34, p.bh * 0.48, p.bl * 0.2, mc, { x: s * p.bw * 0.66, y: p.bh * 0.02, z: p.bl * 0.58, rx: -0.25, rz: s * 0.12 }, 0, 10, 7, 0, c1, 0.04);
+    g.ellipsoid(p.bw * 0.38, p.bh * 0.52, p.bl * 0.26, mc, { x: s * p.bw * 0.64, y: -p.bh * 0.08, z: -p.bl * 0.58 }, 0, 10, 7, 0, c1, 0.04);
+  }
+  // 脚：前脚の後ろ側（上腕三頭筋）／後脚の前側（大腿四頭筋）、ひじ・ひざのシワ
+  if (!p.sprawl) for (const [b1, s, front] of [[8, 1, 1], [10, -1, 1], [12, 1, 0], [14, -1, 0]]) {
+    g.ellipsoid(lr * 1.0, legLen * 0.2, lr * 0.95, mc, { x: s * lr * 0.2, y: -legLen * 0.12, z: (front ? -1 : 1) * lr * 0.85 }, b1, 8, 5, 0, c1, 0.04);
+    if (!mam) rings(g, 3, lr * 0.9, lr * 0.16, dk, { y: 0.03 }, b1 + 1);
+  }
+  if (!mam) {
+    // 尾の付け根と尾の両脇の筋肉
+    for (let i = 0; i < 3; i++) { const r = (p.tr || 0.15) * (1 - i * 0.23); for (const s of [-1, 1]) g.ellipsoid(r * 0.5, r * 0.55, seg * 0.56, mc, { x: s * r * 0.55, y: r * 0.25, z: -seg * 0.48 }, 4 + i, 8, 5, 0, c1, 0.04); }
+    // 肋骨（甲羅・装甲の種類は省略）
+    if (!p.shell && !p.armor) ribs(g, BP, BR, -p.bl * 0.05, p.bl * 0.46, 6, shade(c0, 0.97), 0, p.bw * 0.045, p.bl * 0.07);
+    // 首のシワ：竜脚類は首の下側にたくさんのひだ
+    if (nl > 0.2) {
+      const throat = [0, -dir[2], dir[1]];
+      if (longNeck) { for (let k = 0; k < 7; k++) { const t = 0.12 + k * 0.12, r = nr0 + (nr1 - nr0) * t * 0.5; rings(g, 1, r * 1.0, 0, dk, { y: dir[1] * nl * 0.5 * t - p.bh * 0.15 * (1 - t), z: dir[2] * nl * 0.5 * t - p.bl * 0.1 * (1 - t), rx: p.na }, 1, [0, throat[1] * r * 0.15, throat[2] * r * 0.15]); } }
+      else rings(g, 3, nr0 * 0.95, nr0 * 0.16, dk, { y: dir[1] * nl * 0.25 - p.bh * 0.15, z: dir[2] * nl * 0.25 - p.bl * 0.09, rx: p.na }, 1);
+    }
+  }
+  g.pat = pp;
+}
+// 毛・羽毛の生え方（種類ごと）
+function furStyle(p) {
+  if (p.shape === 'biped' && (p.feathers || p.plumage || p.fluffy)) return 'feather';
+  if (p.shape === 'mammal') return 'fur';
+  if (p.shape === 'flyer') return p.bird ? 'bird' : p.bat ? 'fur' : 'fuzz';
+  return null;
+}
+function applyCoat(g, sp, p, c2) {
+  const st = furStyle(p); if (!st) return;
+  const NA = p.na ?? 0.8, neckF = [0, -Math.cos(NA), -Math.sin(NA)];
+  if (st === 'feather') {
+    // 首・背中・腕・尾は羽毛、頭の後ろとすねの上は産毛で少しずつウロコへ移り変わる。口元と足先はウロコのまま
+    const FB = new Set([0, 1, 4, 5, 6, 7, 8, 11, 14, 15]), hl = p.hl || 0.3, hip = p.hip || 1;
+    setMask(g, 0, (bi, x, y, z) => FB.has(bi) ? 0.5 : bi === 2 && z < hl * 0.18 ? 0.5 : (bi === 9 || bi === 12) && y > -hip * 0.14 ? 0.5 : null);
+    const fade = (bi, x, y, z) => bi === 2 ? 0.3 * Math.min(1, Math.max(0.12, (hl * 0.18 - z) / (hl * 0.4))) : bi === 9 || bi === 12 ? 0.45 * Math.min(1, Math.max(0.08, (y + hip * 0.14) / (hip * 0.14))) : 1;
+    const LEN = { 0: 1.2, 1: 1.9, 4: 1.05, 5: 0.95, 6: 0.85, 7: 0.75, 8: 0.95, 11: 0.95, 14: 1.8, 15: 1.8, 2: 1, 9: 1, 12: 1 };
+    const len = (bi, x, y, z, nx, ny) => (LEN[bi] || 0) * fade(bi, x, y, z) * (ny < -0.35 ? 0.65 : 1);
+    const flow = (bi) => bi === 1 ? neckF : bi >= 4 && bi <= 7 ? [0, -0.05, -1] : bi === 8 || bi === 11 || bi === 9 || bi === 12 ? [0, -1, -0.25] : bi === 14 || bi === 15 ? [0, -0.7, -0.7] : bi === 2 ? [0, -0.2, -1] : [0, -0.3, -1];
+    const big = p.plumage ? 1.15 : 1;
+    // 下層：空気を含んだ細かい綿毛（短く、立ち上がって乱れる）
+    furCoat(g, { seed: seedOf(sp) + 1, n: p.fluffy ? 1200 : 1700, wr: 0.5, cov: 2.4, lift: 0.38, messy: 0.1, feather: false, hMul: 0.26 * big, root: 0.62, tip: 1.18, vary: 0.14, flow, len });
+    // 上層：重なり合う長い羽毛（綿毛の上に浮かせて、ふっくらした厚みを出す）
+    furCoat(g, { seed: seedOf(sp), n: p.fluffy ? 1000 : 1400, wr: 0.32, cov: 2.4, lift: 0.13, messy: 0.04, feather: true, hMul: 0.55 * big, puff: 0.1, accent: [c2, 0.1], tip: 1.12, root: 0.55, vary: 0.12, flow, len: (bi, x, y, z, nx, ny) => bi === 2 || bi === 9 || bi === 12 ? 0 : len(bi, x, y, z, nx, ny) });
+  } else if (st === 'fur') {
+    setMask(g, 0, () => 0.5);
+    const shaggy = p.fur && (p.trunk || p.sloth || p.nose || p.bl > 1.4), sleek = !p.fur && !p.wool, ruff = p.wolf || p.mane || p.bushy;
+    const k = shaggy ? 0.85 : sleek ? 0.36 : p.wool ? 0.5 : 0.55;
+    furCoat(g, { seed: seedOf(sp), n: shaggy ? 1900 : sleek ? 1100 : 1600, wr: p.wool ? 0.4 : 0.2, cov: 2.6, lift: sleek ? 0.05 : p.wool ? 0.4 : shaggy ? 0.07 : 0.1, messy: p.wool ? 0.2 : shaggy ? 0.07 : sleek ? 0.01 : 0.04, hMul: k, root: 0.5,
+      flow: (bi, x, y, z) => bi === 0 ? [0, -0.4, -1] : bi === 1 || bi === 16 ? neckF : bi === 2 || bi === 3 ? [0, -0.15, -1] : bi >= 4 && bi <= 7 ? [0, -0.1, -1] : bi >= 8 && bi <= 15 ? [0, -1, 0] : [0, -1, -0.3],
+      len: (bi) => bi === 0 ? 1.0 : bi === 1 || bi === 16 ? (ruff ? 1.9 : 1.3) : bi === 2 ? 0.35 : bi === 3 ? 0.28 : bi >= 4 && bi <= 7 ? (p.bushy ? 1.5 : 1.1) : bi === 8 || bi === 10 || bi === 12 || bi === 14 ? 0.8 : bi >= 9 && bi <= 15 ? 0.45 : 0 });
+  } else {
+    const FB = new Set(st === 'bird' ? [0, 1, 4] : [0, 1]); setMask(g, 0, (bi) => FB.has(bi) ? 0.5 : null);
+    furCoat(g, { seed: seedOf(sp), n: st === 'bird' ? 700 : 600, wr: st === 'bird' ? 0.38 : 0.16, cov: 2.4, lift: st === 'fuzz' ? 0.15 : 0.1, messy: 0.04, feather: st === 'bird', hMul: st === 'fuzz' ? 0.4 : 0.62,
+      flow: (bi) => bi === 1 ? [0, -0.6, -0.8] : [0, -0.2, -1], len: (bi) => bi === 1 ? 1.3 : 1.0 });
+  }
+}
+
+export function buildCreature(sp, cols, opt = {}) {
+  const p = MP[sp]; const [c0, c1, c2] = cols; const g = new Geo(); let r;
+  if (p.shape === 'biped') r = buildBiped(g, p, c0, c1, c2, opt);
+  else if (p.shape === 'quad' || p.shape === 'mammal' || p.shape === 'dragon') r = buildQuad(g, p, c0, c1, c2, opt);
+  else if (p.shape === 'flyer') r = buildFlyer(g, p, c0, c1, c2, opt);
+  else if (p.shape === 'fish') r = buildFish(g, p, c0, c1, c2, opt);
+  else if (p.shape === 'marine') r = buildMarine(g, p, c0, c1, c2, opt);
+  else if (p.shape === 'spider') r = buildSpider(g, p, c0, c1, c2);
+  else if (p.shape === 'scorpion') r = buildScorpion(g, p, c0, c1, c2, opt);
+  else { const bones = humanBones(); g.pat = 1; buildHumanoid(g, { skin: c1, body: c0, legs: c0, hands: shade(c0, 0.8), feet: shade(c0, 0.6), fur: true, face: c1 }); r = { bones, meta: { seat: [0, 1.9, 0], head: 2, mouth: [0, 0, 0.3], map: { human: true } } }; }
+  g.pat = 0;
+  // 部位ごとの質感（顔・足先はウロコ、背中・首は毛や羽毛）と、立体的な毛並み
+  if (Geo.detail >= 0.5) applyCoat(g, sp, p, cols[2]); else { const st = furStyle(p); if (st === 'fur') setMask(g, 0, () => 0.5); }
+  return { geo: g, bones: r.bones, meta: r.meta, shape: p.shape, p };
+}
+
+// ---------- 人型 ----------
+export function humanBones() {
+  return [
+    { p: -1, o: [0, 0.95, 0] }, { p: 0, o: [0, 0.12, 0] }, { p: 1, o: [0, 0.55, 0] }, { p: 2, o: [0, -0.05, 0.05] },
+    { p: 1, o: [0.22, 0.47, 0] }, { p: 4, o: [0, -0.3, 0] }, { p: 1, o: [-0.22, 0.47, 0] }, { p: 6, o: [0, -0.3, 0] },
+    { p: 0, o: [0.11, -0.02, 0] }, { p: 8, o: [0, -0.45, 0] }, { p: 0, o: [-0.11, -0.02, 0] }, { p: 10, o: [0, -0.45, 0] },
+    // 指（12:左手の4本指 13:左親指 14:右手の4本指 15:右親指）。指の付け根の関節が原点
+    { p: 5, o: [0, -0.352, 0] }, { p: 5, o: [-0.012, -0.302, 0.03] }, { p: 7, o: [0, -0.352, 0] }, { p: 7, o: [0.012, -0.302, 0.03] },
+  ];
+}
+// bones: 0腰 1胴 2頭 3顎 4左上腕 5左前腕 6右上腕 7右前腕 8左腿 9左脛 10右腿 11右脛
+export function buildHumanoid(g, c) {
+  const F = c.fur, pp = g.pat;
+  // 胴
+  g.tube([[0, -0.02, 0], [0, 0.18, 0.01], [0, 0.38, 0.02], [0, 0.5, 0.0]], [[0.15, 0.1], [0.16, 0.11], [0.19, 0.12], [0.14, 0.09]], c.body, null, 1, 10, null, false);
+  g.tube([[0, -0.1, 0], [0, 0.04, 0]], [[0.16, 0.11], [0.15, 0.1]], c.legs, null, 0, 10, null, false);
+  g.tube([[0, 0.0, 0], [0, 0.03, 0], [0, 0.06, 0]], [[0.165, 0.115], [0.17, 0.12], [0.165, 0.115]], 0x3a2a18, null, 0, 12, null, false);
+  for (const sx of [-1, 1]) g.tube([[0, 0.47, -0.005], [sx * 0.1, 0.475, -0.005], [sx * 0.2, 0.455, 0]], [[0.06, 0.075], [0.065, 0.07], [0.068, 0.062]], c.body, null, 1, 9, null, false);
+  g.tube([[0, 0.46, 0], [0, 0.58, 0.01]], [0.055, 0.05], c.skin, null, 1, 7, null, false);
+  if (F) { g.ellipsoid(0.24, 0.32, 0.17, c.body, { y: 0.28 }, 1, 10, 7, 0, null, 0.15, 0.25); }
+  // 頭
+  g.pat = 0; g.ellipsoid(0.105, 0.13, 0.115, c.skin, { y: 0.13 }, 2, 12, 9);
+  g.ellipsoid(0.045, 0.03, 0.03, c.skin, { y: 0.11, z: 0.11 }, 2, 6, 4);
+  for (const s of [-1, 1]) { g.ellipsoid(0.017, 0.013, 0.008, 0xffffff, { x: s * 0.04, y: 0.15, z: 0.098 }, 2, 6, 4); g.ellipsoid(0.009, 0.01, 0.006, 0x2a1a10, { x: s * 0.04, y: 0.15, z: 0.104 }, 2, 5, 3); g.box(0.035, 0.008, 0.01, shade(c.hair ?? 0x2a1c10, 1), { x: s * 0.042, y: 0.175, z: 0.104 }, 2); g.ellipsoid(0.015, 0.025, 0.02, c.skin, { x: s * 0.105, y: 0.13, z: 0 }, 2, 5, 3); }
+  g.box(0.04, 0.008, 0.01, 0x8a4a3a, { y: 0.075, z: 0.105 }, 2);
+  if (c.helm) g.ellipsoid(0.122, 0.09, 0.13, c.helm, { y: 0.19 }, 2, 10, 6, 0, null, 0.05);
+  else g.ellipsoid(0.112, 0.085, 0.122, c.hair ?? 0x2a1c10, { y: 0.19, z: -0.01 }, 2, 10, 6, 0, null, 0.1, 0.2);
+  if (F) { g.ellipsoid(0.15, 0.16, 0.15, c.body, { y: 0.15, z: -0.02 }, 2, 9, 6, 0, null, 0.15, 0.2); g.ellipsoid(0.1, 0.08, 0.06, c.face, { y: 0.1, z: 0.1 }, 2, 8, 5); }
+  g.pat = pp;
+  // 腕
+  for (const [u, l, s] of [[4, 5, 1], [6, 7, -1]]) {
+    g.ellipsoid(0.07, 0.06, 0.065, c.body, { x: s * 0.01, y: 0 }, u, 7, 5);
+    g.tube([[0, 0, 0], [0, -0.15, 0], [0, -0.3, 0]], [0.055, 0.05, 0.045], c.body, null, u, 7, null, false);
+    g.tube([[0, 0, 0], [0, -0.14, 0.005], [0, -0.27, 0.01]], [0.045, 0.04, 0.035], c.skinArm ?? c.skin, null, l, 7, null, false);
+    g.ellipsoid(0.04, 0.055, 0.03, c.hands, { y: -0.31, z: 0.01 }, l, 6, 4);
+  }
+  // 脚
+  for (const [u, l] of [[8, 9], [10, 11]]) {
+    g.tube([[0, 0.02, 0], [0, -0.22, 0.005], [0, -0.45, 0]], [0.075, 0.068, 0.058], c.legs, null, u, 8, null, false);
+    g.tube([[0, 0, 0], [0, -0.2, -0.01], [0, -0.38, 0]], [0.058, 0.05, 0.045], c.legs, null, l, 8, null, false);
+    g.tube([[0, -0.36, -0.03], [0, -0.42, 0.04], [0, -0.44, 0.13]], [[0.055, 0.05], [0.06, 0.045], [0.05, 0.03]], c.feet, null, l, 7);
+  }
+}
+// ---------- プレイヤーの見た目 ----------
+export const LOOK_OPT = {
+  skin: [0xf6d8c0, 0xedc3a2, 0xdcab84, 0xc48f63, 0xa47048, 0x7e5236, 0x593823],
+  hairCol: [0x1c130c, 0x3b2516, 0x6b4426, 0xa67638, 0xdcbc7c, 0xbab3ab, 0x8e2c1c, 0x2e3e70],
+  eye: [0x4a2e18, 0x22160e, 0x3d6eaa, 0x4d7d3a, 0x8a6a36, 0x6e7078],
+  hair: ['坊主', 'ショート', 'くせ毛', 'ロング', 'ポニーテール', 'おだんご', 'モヒカン', '三つ編み'],
+  beard: ['なし', '無精ひげ', 'あごひげ', 'ヤギひげ'],
+  paint: ['なし', '赤い戦化粧', '青い点描', '黒い隈取り'],
+};
+export const DEFAULT_LOOK = { sx: 'm', skin: 2, hair: 1, hc: 1, eye: 0, beard: 0, h: 1, b: 0.5, paint: 0 };
+export function normLook(l) {
+  const L = { ...DEFAULT_LOOK, ...(l || {}) }; const ci = (v, n) => Math.max(0, Math.min(n - 1, Math.round(+v || 0)));
+  return { sx: L.sx === 'f' ? 'f' : 'm', skin: ci(L.skin, LOOK_OPT.skin.length), hair: ci(L.hair, LOOK_OPT.hair.length), hc: ci(L.hc, LOOK_OPT.hairCol.length), eye: ci(L.eye, LOOK_OPT.eye.length), beard: ci(L.beard, LOOK_OPT.beard.length), h: Math.max(0.9, Math.min(1.1, +L.h || 1)), b: Math.max(0, Math.min(1, L.b ?? 0.5)), paint: ci(L.paint, LOOK_OPT.paint.length) };
+}
+// なめらかな人体（骨は humanBones と同じ）。服・防具は体の上に重ねる「殻」で表現
+export function buildPerson(g, look, eq = {}) {
+  const L = normLook(look), F = L.sx === 'f', B = L.b, skin = LOOK_OPT.skin[L.skin], hair = LOOK_OPT.hairCol[L.hc], iris = LOOK_OPT.eye[L.eye];
+  const skinD = shade(skin, 0.86), lip = F ? mixc(shade(skin, 0.82), 0xb05a5a, 0.3) : shade(skin, 0.82);
+  const cloth = 0x6e5236, top = 0x7a5a3c;
+  const chest = eq.chest, legs = eq.legs, hands = eq.hands, feet = eq.feet, helm = eq.head;
+  const armK = (F ? 0.86 : 1) * (0.84 + B * 0.36), chK = (F ? 0.9 : 1) * (0.93 + B * 0.14), thK = (F ? 1.06 : 1) * (0.9 + B * 0.2);
+  const SH = 0.011; // 殻の厚み（服の下の肌は作らない：面が重なってチラつくのを防ぐ）
+  const EM = eq.m || {}, MK = { cloth: MAT.CLOTH, hide: MAT.LEATHER, fur: MAT.LEATHER, chitin: MAT.BONE, flak: MAT.METAL };
+  const wear = (slot) => { g.mat = M(MK[EM[slot]] || MAT.CLOTH, 0.55); };
+  const S = 16, pp = g.pat, v0 = g.vcount; g.pat = 0;
+  // ---- 解剖学的な体づくりの道具 ----
+  // 肌は MAT.SKIN（毛穴・皮下散乱）。服の下の肌は作らず、服は筋肉の形に沿った「殻」にする
+  const SK = M(MAT.SKIN, 0.25); const bare = () => { g.mat = SK; };
+  const SKIN = { c: skin, add: 0, set: bare, bare: true }, cov = (item, slot) => item ? { c: item, add: SH, set: () => wear(slot), bare: false } : SKIN;
+  const mK = (F ? 0.6 : 1) * (0.72 + B * 0.56); // 筋肉量（体格スライダー）
+  // 筋肉の間にできる溝・くぼみの陰影（後でまとめて頂点に焼き込む）
+  const BO = (() => { const hb = humanBones(), o = []; hb.forEach(b => { const q = b.p < 0 ? [0, 0, 0] : o[b.p]; o.push([q[0] + b.o[0], q[1] + b.o[1], q[2] + b.o[2]]); }); return o; })();
+  const OCC = [], TM = new Float32Array(16);
+  const occ = (bone, x, y, z, r) => OCC.push({ b: bone, x: x + BO[bone][0], y: y + BO[bone][1], z: z + BO[bone][2], r });
+  const mus = (d, rx, ry, rz, t, bone, seg = 12, ring = 9) => {
+    if (!d) return; d.set(); g.ellipsoid(rx + d.add, ry + d.add, rz + d.add, d.c, t, bone, seg, ring);
+    const R = [rx, ry, rz], k = R.indexOf(Math.max(rx, ry, rz)), sm = (rx + ry + rz - R[k]) / 2; m4Compose(TM, 0, 0, 0, t.rx || 0, t.ry || 0, t.rz || 0);
+    const L = R[k] - sm, n = L > sm * 0.25 ? Math.ceil(L / sm) + 1 : 1;
+    for (let i = 0; i < n; i++) { const q = n > 1 ? -L + 2 * L * i / (n - 1) : 0; occ(bone, (t.x || 0) + TM[k * 4] * q, (t.y || 0) + TM[k * 4 + 1] * q, (t.z || 0) + TM[k * 4 + 2] * q, sm * 0.95); }
+  };
+  const limb = (d, P, R, bone, seg = S, cap = false) => {
+    if (!d) return; d.set(); g.tube(P, R.map(r => [r[0] + d.add, r[1] + d.add]), d.c, null, bone, seg, null, cap);
+    for (let i = 0; i < P.length; i++) { occ(bone, P[i][0], P[i][1], P[i][2], Math.min(R[i][0], R[i][1]) * 0.95); if (i) occ(bone, (P[i][0] + P[i - 1][0]) / 2, (P[i][1] + P[i - 1][1]) / 2, (P[i][2] + P[i - 1][2]) / 2, Math.min(R[i][0], R[i][1], R[i - 1][0], R[i - 1][1]) * 0.95); }
+  };
+  const rowsT = (rows) => [rows.map(r => [0, r[0], r[3] || 0]), rows.map(r => [r[2], r[1]])]; // [y, 幅, 奥行き, z] → 点列と [奥行き, 幅]
+  // 彫刻チューブ：d＝肌か服（服は筋肉の形に沿った殻）、bumps＝筋肉・骨の膨らみ
+  const BMP = (y, a, wy, th, wt) => ({ y, a, wy, th, wt });
+  const TH = (out, front, sx = 1) => Math.atan2(front, out * sx); // 外側(+)/内側(-)・前(+)/後ろ(-) から角度へ
+  const FR = Math.PI / 2, BK = -Math.PI / 2;
+  const part = (d, o) => { if (!d) return; d.set(); sculpt(g, { ...o, col: d.c, add: (o.add || 0) + d.add, bk: d.bare ? 1 : 0.55, occ }); };
+  const mb = (list, k) => list.map(m => ({ ...m, a: m.a * (m.a > 0 ? k : 1) }));
+  // --- 骨盤（0）：お尻と腰まわり（腰布／ズボン）
+  const PD = legs ? cov(legs, 'legs') : { c: cloth, add: SH * 1.5, set: () => { g.mat = M(MAT.CLOTH, 0.7); }, bare: false };
+  const hipW = (F ? 1.08 : 1) * chK;
+  part(PD, { bone: 0, y0: -0.175, y1: 0.13, na: 22, rx: prof([[-0.175, 0.11], [-0.13, 0.15], [-0.05, 0.163], [0.04, 0.158], [0.13, 0.148]].map(r => [r[0], r[1] * hipW])), rz: prof([[-0.175, 0.075], [-0.13, 0.1], [-0.05, 0.11], [0.04, 0.108], [0.13, 0.104]]), cz: prof([[-0.175, -0.01], [0.13, 0]]),
+    bumps: [...[-1, 1].map(sx => BMP(-0.075, 0.026 * (F ? 1.25 : 1), 0.06, TH(0.5, -1, sx), 0.5)), BMP(-0.11, -0.012, 0.05, BK, 0.12)], capBot: true });
+  // --- 胴（1）：胸郭の逆三角形、厚い胸板、背中の広がり、腹筋の割れ目、背骨の溝
+  const T = F ? { w: [[-0.06, 0.148], [0.0, 0.132], [0.07, 0.126], [0.16, 0.134], [0.26, 0.148], [0.34, 0.156], [0.4, 0.155], [0.44, 0.15], [0.47, 0.134], [0.5, 0.096], [0.53, 0.068]],
+                  d: [[-0.06, 0.102], [0.0, 0.094], [0.07, 0.09], [0.16, 0.095], [0.26, 0.1], [0.34, 0.102], [0.4, 0.097], [0.44, 0.09], [0.47, 0.078], [0.5, 0.06], [0.53, 0.054]] }
+              : { w: [[-0.06, 0.144], [0.0, 0.141], [0.07, 0.14], [0.16, 0.153], [0.26, 0.171], [0.34, 0.18], [0.4, 0.18], [0.44, 0.176], [0.47, 0.158], [0.5, 0.112], [0.53, 0.076]],
+                  d: [[-0.06, 0.101], [0.0, 0.099], [0.07, 0.098], [0.16, 0.105], [0.26, 0.114], [0.34, 0.118], [0.4, 0.111], [0.44, 0.101], [0.47, 0.086], [0.5, 0.066], [0.53, 0.058]] };
+  const cw = (y, v) => v * (y > 0.12 ? chK : 1 + (chK - 1) * Math.max(0, y) / 0.12), cd = (y, v) => v * (y > 0.12 ? 0.95 + B * 0.1 : 1);
+  const tK = mK;
+  const torsoB = [
+    ...[-1, 1].flatMap(sx => [
+      BMP(0.352, 0.017 * tK, 0.052, TH(0.55, 0.78, sx), 0.42), BMP(0.322, 0.007 * tK, 0.024, TH(0.55, 0.8, sx), 0.4), // 大胸筋（下の縁がくっきり）
+      BMP(0.055, 0.009 * tK, 0.05, TH(1, 0.28, sx), 0.42), // 腹斜筋
+      ...[0.238, 0.27, 0.302].map(y => BMP(y, 0.004 * tK, 0.012, TH(1, 0.4, sx), 0.16)), // 前鋸筋
+      BMP(0.29, 0.02 * tK, 0.09, TH(1, -0.55, sx), 0.5), // 広背筋
+      BMP(0.375, 0.011 * tK, 0.06, TH(0.45, -1, sx), 0.3), // 肩甲骨
+      BMP(0.1, 0.008 * tK, 0.1, BK + sx * 0.26, 0.13), // 脊柱起立筋
+      BMP(0.462, 0.016 * tK, 0.034, TH(1, -0.4, sx), 0.5), BMP(0.5, 0.012 * tK, 0.026, TH(0.7, -0.3, sx), 0.45), // 僧帽筋
+      BMP(0.47, 0.0045, 0.017, TH(0.5, 0.8, sx), 0.4), // 鎖骨
+      ...(F ? [] : [0.236, 0.17, 0.104, 0.036].map(y => BMP(y, 0.0055 * tK, 0.021, FR + sx * 0.2, 0.13))), // 腹直筋（割れた腹筋）
+    ]),
+    BMP(0.34, -0.005, 0.07, FR, 0.12), BMP(0.14, F ? -0.001 : -0.0035, 0.12, FR, 0.07), BMP(0.2, -0.008, 0.22, BK, 0.1), // 胸骨・正中線・背骨の溝
+  ];
+  const TD = cov(chest, 'chest');
+  part(TD, { bone: 1, y0: -0.06, y1: 0.535, na: 28, step: 0.012, rx: (y) => cw(y, prof(T.w)(y)), rz: (y) => cd(y, prof(T.d)(y)), cz: prof([[-0.06, 0], [0.07, 0.004], [0.26, 0.012], [0.36, 0.014], [0.45, 0.0], [0.535, 0.002]]), bumps: torsoB });
+  if (!chest && !F) { for (const sx of [-1, 1]) { g.mat = 0; g.ellipsoid(0.0075, 0.0065, 0.004, mixc(skin, 0x7a3a2a, 0.35), { x: sx * 0.09 * chK, y: 0.326, z: 0.14 * (0.95 + B * 0.1) }, 1, 8, 5); } } // 乳首
+  if (!chest) { g.mat = 0; g.ellipsoid(0.007, 0.009, 0.0045, shade(skin, 0.55), { y: 0.0, z: 0.1035 }, 1, 8, 5); } // へそ
+  if (F) { if (chest) wear('chest'); else g.mat = M(MAT.CLOTH, 0.6); for (const sx of [-1, 1]) g.ellipsoid(0.066 + (chest ? SH : 0), 0.062 + (chest ? SH : 0), 0.056, chest || top, { x: sx * 0.064, y: 0.33, z: 0.07 * chK }, 1, 14, 10);
+    if (!chest) { g.mat = M(MAT.CLOTH, 0.6); sculpt(g, { bone: 1, y0: 0.26, y1: 0.4, na: 26, rx: (y) => cw(y, prof(T.w)(y)) + SH, rz: (y) => cd(y, prof(T.d)(y)) + SH, cz: prof([[0.26, 0.012], [0.4, 0.012]]), col: top }); } }
+  bare();
+  // 首：胸鎖乳突筋（耳の後ろから鎖骨の内側へ斜め）・のどぼとけ
+  const nk = (F ? 0.86 : 1) * (0.92 + B * 0.16);
+  part(SKIN, { bone: 1, y0: 0.44, y1: 0.635, na: 20, rx: prof([[0.44, 0.074 * nk], [0.5, 0.064 * nk], [0.56, 0.057 * nk], [0.635, 0.053 * nk]]), rz: prof([[0.44, 0.066 * nk], [0.5, 0.058 * nk], [0.56, 0.054 * nk], [0.635, 0.052 * nk]]), cz: prof([[0.44, -0.004], [0.635, 0.012]]),
+    bumps: [...[-1, 1].flatMap(sx => [BMP(0.575, 0.008 * nk, 0.03, TH(1, 0.2, sx), 0.4), BMP(0.505, 0.008 * nk, 0.028, TH(0.4, 0.85, sx), 0.32)]), ...(F ? [] : [BMP(0.548, 0.008, 0.014, FR, 0.22)]), BMP(0.5, -0.004, 0.04, FR, 0.16)] });
+  // --- 頭（2）
+  const hs = F ? 0.95 : 1; bare();
+  g.ellipsoid(0.1 * hs, 0.118 * hs, 0.11 * hs, skin, { y: 0.15, z: -0.012 }, 2, 18, 14);
+  g.ellipsoid((F ? 0.078 : 0.086), 0.08, 0.085, skin, { y: 0.085, z: 0.022 }, 2, 16, 12);
+  g.ellipsoid(F ? 0.036 : 0.046, 0.032, 0.036, skin, { y: 0.03, z: 0.07 }, 2, 12, 8);
+  for (const sx of [-1, 1]) g.ellipsoid(0.03, 0.02, 0.022, skin, { x: sx * 0.052, y: 0.11, z: 0.066 }, 2, 10, 7);
+  g.tube([[0, 0.142, 0.102], [0, 0.12, 0.116], [0, 0.103, 0.124]], [0.011, 0.015, 0.016], skin, null, 2, 10, null, false);
+  g.ellipsoid(0.021, 0.014, 0.014, skin, { y: 0.1, z: 0.12 }, 2, 10, 7);
+  for (const sx of [-1, 1]) g.ellipsoid(0.007, 0.005, 0.006, skinD, { x: sx * 0.01, y: 0.094, z: 0.124 }, 2, 6, 4);
+  g.ellipsoid(0.03, 0.0085, 0.013, lip, { y: 0.073, z: 0.101 }, 2, 12, 6); g.ellipsoid(0.026, 0.007, 0.011, shade(lip, 0.94), { y: 0.062, z: 0.098 }, 2, 12, 6);
+  for (const sx of [-1, 1]) {
+    g.mat = 0; g.ellipsoid(0.017, 0.011, 0.009, 0xf4f0ea, { x: sx * 0.039, y: 0.14, z: 0.088 }, 2, 12, 8);
+    g.ellipsoid(0.009, 0.009, 0.004, iris, { x: sx * 0.039, y: 0.14, z: 0.0955 }, 2, 10, 6);
+    g.ellipsoid(0.0042, 0.0042, 0.002, 0x080604, { x: sx * 0.039, y: 0.14, z: 0.0988 }, 2, 8, 5);
+    bare(); g.ellipsoid(0.019, 0.0065, 0.01, skin, { x: sx * 0.039, y: 0.151, z: 0.089 }, 2, 10, 6); // まぶた
+    g.ellipsoid(0.028, 0.011, 0.014, skin, { x: sx * 0.041, y: 0.163, z: 0.088 }, 2, 10, 6); // 眉骨
+    g.mat = 0; g.ellipsoid(0.023, 0.005, 0.006, hair, { x: sx * 0.042, y: 0.167, z: 0.098, rz: sx * -0.12 }, 2, 10, 6); // 眉
+    bare(); g.ellipsoid(0.012, 0.03, 0.022, skin, { x: sx * 0.099 * hs, y: 0.128, z: -0.002 }, 2, 10, 8); // 耳
+  }
+  // 化粧
+  g.mat = 0;
+  if (L.paint === 1) for (const sx of [-1, 1]) for (const k of [0, 1]) g.ellipsoid(0.03, 0.0055, 0.008, 0xa81e1e, { x: sx * 0.062, y: 0.1 + k * 0.017, z: 0.083 - k * 0.004, rz: sx * 0.25 }, 2, 10, 6);
+  if (L.paint === 2) for (const sx of [-1, 1]) for (let k = 0; k < 3; k++) g.ellipsoid(0.0065, 0.0065, 0.004, 0x2a5ab0, { x: sx * (0.05 + k * 0.012), y: 0.108 - k * 0.006, z: 0.088 - k * 0.006 }, 2, 8, 5);
+  if (L.paint === 3) for (const sx of [-1, 1]) g.ellipsoid(0.028, 0.02, 0.006, 0x141010, { x: sx * 0.042, y: 0.142, z: 0.093 }, 2, 12, 8);
+  // ひげ
+  if (!F && L.beard) {
+    const bc = L.beard === 1 ? mixc(skin, hair, 0.45) : hair;
+    if (L.beard === 1) g.ellipsoid(0.084, 0.06, 0.07, bc, { y: 0.068, z: 0.032 }, 2, 16, 10);
+    if (L.beard === 2) { g.ellipsoid(0.088, 0.07, 0.074, bc, { y: 0.058, z: 0.035 }, 2, 16, 10, 0, null, 0.12, 0.2); g.ellipsoid(0.03, 0.009, 0.012, bc, { y: 0.084, z: 0.106 }, 2, 10, 6); }
+    if (L.beard === 3) { g.ellipsoid(0.026, 0.034, 0.024, bc, { y: 0.036, z: 0.082 }, 2, 12, 8, 0, null, 0.1); g.ellipsoid(0.028, 0.008, 0.011, bc, { y: 0.083, z: 0.105 }, 2, 10, 6); }
+  }
+  // 髪
+  if (helm) { g.ellipsoid(0.118 * hs, 0.1, 0.13 * hs, helm, { y: 0.19, z: -0.012 }, 2, 18, 12); g.ellipsoid(0.112 * hs, 0.02, 0.124 * hs, shade(helm, 0.8), { y: 0.142, z: -0.012 }, 2, 18, 6); }
+  else if (L.hair > 0) {
+    const cap = (j) => g.ellipsoid(0.108 * hs, 0.092, 0.12 * hs, hair, { y: 0.184, z: -0.016 }, 2, 18, 12, 0, null, j, 0.15);
+    switch (L.hair) {
+      case 1: cap(0.05); for (const sx of [-1, 1]) g.ellipsoid(0.012, 0.028, 0.018, hair, { x: sx * 0.095, y: 0.13, z: 0.03 }, 2, 8, 6); break;
+      case 2: cap(0.14); g.ellipsoid(0.085, 0.034, 0.05, hair, { x: 0.02, y: 0.232, z: 0.06, rz: -0.25, rx: 0.3 }, 2, 14, 8, 0, null, 0.2); break;
+      case 3: cap(0.06); g.tube([[0, 0.2, -0.06], [0, 0.08, -0.1], [0, -0.04, -0.1], [0, -0.13, -0.085]], [[0.105, 0.06], [0.11, 0.05], [0.1, 0.04], [0.085, 0.025]], hair, null, 2, 16, null, true); for (const sx of [-1, 1]) g.tube([[sx * 0.09, 0.18, 0.02], [sx * 0.1, 0.08, 0.0], [sx * 0.095, -0.02, -0.02]], [[0.022, 0.03], [0.022, 0.03], [0.015, 0.02]], hair, null, 2, 10); break;
+      case 4: cap(0.04); g.tube([[0, 0.2, -0.11], [0, 0.14, -0.15], [0, 0.04, -0.16], [0, -0.06, -0.14]], [0.03, 0.034, 0.026, 0.012], hair, null, 2, 12); g.ellipsoid(0.02, 0.014, 0.02, 0x7a2a2a, { y: 0.2, z: -0.118 }, 2, 10, 6); break;
+      case 5: cap(0.04); g.ellipsoid(0.052, 0.046, 0.052, hair, { y: 0.25, z: -0.085 }, 2, 14, 10, 0, null, 0.08); break;
+      case 6: for (let k = 0; k < 7; k++) { const a = -0.9 + k * 0.32; g.ellipsoid(0.016, 0.045, 0.03, hair, { y: 0.15 + Math.cos(a) * 0.118, z: -0.01 + Math.sin(a) * 0.12, rx: a }, 2, 8, 6); } g.ellipsoid(0.104 * hs, 0.086, 0.116 * hs, mixc(skin, hair, 0.25), { y: 0.18, z: -0.016 }, 2, 16, 10); break;
+      case 7: cap(0.05); for (const sx of [-1, 1]) { g.tube([[sx * 0.085, 0.14, -0.04], [sx * 0.1, 0.05, -0.03], [sx * 0.095, -0.05, 0.0], [sx * 0.09, -0.13, 0.02]], [0.026, 0.024, 0.02, 0.014], hair, null, 2, 10, null, true, 0); g.ellipsoid(0.014, 0.012, 0.014, 0x7a2a2a, { x: sx * 0.09, y: -0.12, z: 0.018 }, 2, 8, 5); } break;
+    }
+  }
+  // --- 腕（4,5 / 6,7）：丸い肩（三角筋）、力こぶ、馬蹄形の上腕三頭筋、肘の骨、前腕の筋肉、細くなる手首
+  const aK = (F ? 0.84 : 1) * (0.86 + B * 0.28);
+  for (const [u, l, sx] of [[4, 5, 1], [6, 7, -1]]) {
+    const ak = (rows) => prof(rows.map(r => [r[0], r[1] * aK]));
+    part(cov(chest, 'chest'), { bone: u, y0: 0.047, y1: -0.315, na: 22, capTop: true,
+      rx: ak([[-0.315, 0.038], [-0.27, 0.041], [-0.22, 0.046], [-0.16, 0.05], [-0.11, 0.053], [-0.07, 0.06], [-0.03, 0.068], [0.0, 0.068], [0.022, 0.057], [0.038, 0.035], [0.047, 0.008]]),
+      rz: ak([[-0.315, 0.039], [-0.27, 0.043], [-0.22, 0.048], [-0.16, 0.052], [-0.11, 0.055], [-0.07, 0.061], [-0.03, 0.07], [0.0, 0.07], [0.022, 0.059], [0.038, 0.037], [0.047, 0.008]]),
+      cx: prof([[-0.315, 0], [-0.1, sx * 0.004], [0.0, sx * 0.008], [0.047, sx * 0.004]]), cz: prof([[-0.315, -0.002], [-0.15, 0.003], [0.047, 0]]),
+      cav: 0.02, bumps: mb([BMP(-0.055, 0.012, 0.04, TH(0.4, 1, sx), 0.45), BMP(-0.055, 0.012, 0.04, TH(0.4, -1, sx), 0.45), BMP(-0.105, -0.0045, 0.018, TH(1, 0, sx), 1.1), // 三角筋の前後と、腕との境目のくびれ
+        BMP(-0.178, 0.02, 0.055, FR, 0.5), BMP(-0.125, 0.016, 0.062, TH(0.7, -0.8, sx), 0.45), BMP(-0.15, 0.015, 0.068, TH(-0.5, -0.8, sx), 0.4), // 力こぶ・上腕三頭筋
+        BMP(-0.225, 0.009, 0.045, TH(1, 0.2, sx), 0.45), BMP(-0.16, 0.008, 0.05, TH(-1, 0.6, sx), 0.4), BMP(-0.18, -0.003, 0.08, TH(1, -0.1, sx), 0.18)], mK) });
+    // 前腕（手袋をしていれば手首側は手袋）
+    const FA = { rx: ak([[-0.292, 0.021], [-0.26, 0.023], [-0.22, 0.027], [-0.16, 0.034], [-0.1, 0.042], [-0.04, 0.047], [0.01, 0.043], [0.032, 0.032]]), rz: ak([[-0.292, 0.027], [-0.26, 0.029], [-0.22, 0.032], [-0.16, 0.039], [-0.1, 0.046], [-0.04, 0.051], [0.01, 0.045], [0.032, 0.034]]),
+      cz: prof([[-0.292, 0.01], [-0.1, 0.008], [0.032, -0.004]]),
+      cav: 0.02, bumps: mb([BMP(-0.05, 0.015, 0.05, TH(0.6, 0.8, sx), 0.5), BMP(-0.06, 0.01, 0.05, TH(1, 0.3, sx), 0.45), BMP(-0.07, 0.011, 0.06, TH(-1, -0.2, sx), 0.6), BMP(-0.08, 0.01, 0.06, TH(0.6, -0.6, sx), 0.45), BMP(0.0, 0.009, 0.018, BK, 0.32),
+        BMP(-0.15, 0.002, 0.1, BK, 0.2), BMP(-0.255, 0.005, 0.012, TH(0.2, -1, sx), 0.35), BMP(-0.262, 0.003, 0.012, TH(1, 0.6, sx), 0.4)], mK) };
+    if (hands) { part(SKIN, { ...FA, bone: l, y0: 0.032, y1: -0.09, na: 18, capTop: true }); part(cov(hands, 'hands'), { ...FA, bone: l, y0: -0.07, y1: -0.292, na: 18 }); }
+    else part(SKIN, { ...FA, bone: l, y0: 0.032, y1: -0.292, na: 18, capTop: true });
+    if (!hands) bare(); buildHand(g, hands || skin, l, sx, !!hands, F);
+  }
+  // --- 脚（8,9 / 10,11）：太もも（外側広筋・内側広筋の涙型・大腿直筋・ハムストリング・内転筋）、膝の皿、ふくらはぎの二つの膨らみ、アキレス腱とくるぶし
+  const lK = (F ? 1.04 : 1) * (0.88 + B * 0.24);
+  for (const [u, l, sx] of [[8, 9, 1], [10, 11, -1]]) {
+    const lk = (rows) => prof(rows.map(r => [r[0], r[1] * lK]));
+    part(cov(legs, 'legs'), { bone: u, y0: 0.055, y1: -0.455, na: 22,
+      rx: lk([[-0.455, 0.052], [-0.42, 0.056], [-0.36, 0.067], [-0.28, 0.078], [-0.18, 0.089], [-0.08, 0.096], [0.0, 0.094], [0.055, 0.087]]),
+      rz: lk([[-0.455, 0.052], [-0.42, 0.055], [-0.36, 0.067], [-0.28, 0.08], [-0.18, 0.091], [-0.08, 0.098], [0.0, 0.096], [0.055, 0.09]]), cav: 0.018,
+      cz: prof([[-0.455, 0.004], [-0.3, 0.012], [-0.15, 0.012], [0.055, 0]]),
+      bumps: mb([BMP(-0.22, 0.015, 0.1, TH(1, 0.2, sx), 0.55), BMP(-0.355, 0.017, 0.045, TH(-0.55, 0.85, sx), 0.45), BMP(-0.18, 0.011, 0.12, FR, 0.4), BMP(-0.2, 0.012, 0.1, BK, 0.55), BMP(-0.27, -0.003, 0.07, BK, 0.1),
+        BMP(-0.09, 0.01, 0.07, TH(-1, -0.1, sx), 0.5), BMP(-0.25, -0.003, 0.14, TH(1, -0.15, sx), 0.12), BMP(-0.29, -0.0025, 0.12, TH(-0.3, 0.9, sx), 0.12)], mK) });
+    if (!legs) { g.mat = M(MAT.CLOTH, 0.7); sculpt(g, { bone: u, y0: 0.06, y1: -0.15, na: 22, col: cloth, rx: lk([[-0.15, 0.093], [-0.08, 0.1], [0.0, 0.098], [0.06, 0.092]]), rz: lk([[-0.15, 0.095], [-0.08, 0.102], [0.0, 0.1], [0.06, 0.096]]), cz: prof([[-0.15, 0.012], [0.06, 0]]), add: SH * 2 + 0.008 * mK }); bare(); } // 腰布
+    const SH_ = { cav: 0.018, rx: lk([[-0.392, 0.028], [-0.34, 0.027], [-0.28, 0.033], [-0.2, 0.045], [-0.12, 0.053], [-0.06, 0.055], [0.0, 0.054], [0.045, 0.05]]), rz: lk([[-0.392, 0.032], [-0.34, 0.029], [-0.28, 0.034], [-0.2, 0.047], [-0.12, 0.056], [-0.05, 0.057], [0.0, 0.056], [0.045, 0.052]]),
+      cz: prof([[-0.392, 0.0], [-0.25, -0.006], [-0.1, -0.008], [0.045, 0.004]]),
+      bumps: mb([BMP(0.0, 0.011, 0.024, FR, 0.36), BMP(-0.05, 0.004, 0.02, FR, 0.2), ...[-1, 1].map(s2 => BMP(0.008, 0.004, 0.03, TH(s2, 0.15), 0.4)), BMP(-0.11, 0.018, 0.055, TH(-0.7, -0.75, sx), 0.5), BMP(-0.09, 0.015, 0.05, TH(0.7, -0.75, sx), 0.45), BMP(-0.2, 0.006, 0.06, BK, 0.7),
+        BMP(-0.15, 0.002, 0.12, TH(-0.15, 0.9, sx), 0.12), BMP(-0.12, 0.004, 0.08, TH(0.55, 0.75, sx), 0.3), BMP(-0.33, 0.004, 0.045, BK, 0.25), ...[-1, 1].map(s2 => BMP(-0.34, -0.003, 0.03, BK + s2 * 0.65, 0.25)), BMP(-0.365, 0.007, 0.014, TH(-1, 0.05, sx), 0.35), BMP(-0.38, 0.007, 0.014, TH(1, -0.15, sx), 0.35)], mK) };
+    const lowD = feet ? cov(feet, 'feet') : legs ? cov(legs, 'legs') : SKIN;
+    if (legs || feet) { part(cov(legs, 'legs'), { ...SH_, bone: l, y0: 0.045, y1: -0.19, na: 20 }); part(lowD, { ...SH_, bone: l, y0: -0.17, y1: -0.392, na: 20 }); }
+    else part(SKIN, { ...SH_, bone: l, y0: 0.045, y1: -0.392, na: 20 });
+    // 足
+    const fc = feet || skin;
+    if (feet) wear('feet'); else bare();
+    g.ellipsoid(0.034 + (feet ? 0.006 : 0), 0.03, 0.04, fc, { y: -0.41, z: -0.012 }, l, 10, 8);
+    g.tube([[0, -0.4, -0.02], [0, -0.425, 0.04], [0, -0.438, 0.11], [0, -0.442, 0.155]], [[0.034, 0.03], [0.042, 0.026], [0.044, 0.02], [0.036, 0.014]], fc, null, l, 12, null, true);
+    if (feet) { g.mat = M(MAT.LEATHER, 0.8); g.tube([[0, -0.446, -0.03], [0, -0.452, 0.06], [0, -0.452, 0.16]], [[0.038, 0.006], [0.046, 0.006], [0.037, 0.006]], shade(feet, 0.55), null, l, 10, null, true); }
+    bare();
+  }
+  g.mat = 0;
+  bakeCreases(g, v0, OCC, BO);
+  g.pat = pp;
+}
+// 筋肉どうしの境目・くぼみに落ちる影を頂点色に焼き込む（球の遮蔽を近似した簡易アンビエントオクルージョン）
+// 同じ部位（胴／左腕／右腕／左脚／右脚）の中だけで計算し、手足を動かしても不自然な影が残らないようにする
+const GRP = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 1, 1, 2, 2];
+function bakeCreases(g, v0, OCC, BO) {
+  const P = g.p, N = g.n, C = g.c, B = g.b;
+  for (let v = v0; v < g.vcount; v++) {
+    const bi = Math.floor(B[v] * 0.5 + 0.01), gr = GRP[bi] ?? 0, o = BO[bi] || [0, 0, 0];
+    const px = P[v * 3] + o[0], py = P[v * 3 + 1] + o[1], pz = P[v * 3 + 2] + o[2], nx = N[v * 3], ny = N[v * 3 + 1], nz = N[v * 3 + 2];
+    let a = 0;
+    for (const s of OCC) {
+      if (GRP[s.b] !== gr && !(s.b === 0 && gr >= 3)) continue;
+      const dx = s.x - px, dy = s.y - py, dz = s.z - pz, d2 = dx * dx + dy * dy + dz * dz, r2 = s.r * s.r; if (d2 < r2 * 0.97 || d2 > r2 * 16) continue;
+      const d = Math.sqrt(d2), c = (dx * nx + dy * ny + dz * nz) / d; if (c <= 0.05) continue;
+      a += c * r2 / d2;
+    }
+    const k = 1 - 0.5 * Math.min(1, a * 0.9) ** 0.85;
+    C[v * 4] *= k; C[v * 4 + 1] *= k; C[v * 4 + 2] *= k * 0.97;
+  }
+}
+// 手：手のひら（厚み）・手の甲の骨と腱・指の関節のしわ・爪。指は少し内側に丸まり、小指ほど深く曲がる
+// sx=+1 は左手（+x 側）。手のひらは体の内側（-sx）を向き、親指は前（+z）
+const FINGERS = [[0.025, 0.068, 0.0096, 0.3], [0.0085, 0.075, 0.0099, 0.4], [-0.008, 0.071, 0.0092, 0.5], [-0.0235, 0.057, 0.0081, 0.6]]; // [z, 長さ, 太さ, 関節ごとの曲がり]
+function buildHand(g, col, l, sx, glove, F) {
+  const fb = l === 5 ? 12 : 14, tb = fb + 1, k = F ? 0.92 : 1, nail = mixc(col, 0xf0c8b8, glove ? 0 : 0.45), crease = shade(col, 0.82);
+  const pm = g.mat; if (glove) g.mat = M(MAT.LEATHER, 0.6);
+  // 手のひら（厚みあり）と手の甲
+  g.ellipsoid(0.019 * k, 0.047 * k, 0.04 * k, col, { x: -sx * 0.004, y: -0.312, z: 0.002 }, l, 12, 9);
+  g.ellipsoid(0.011, 0.034 * k, 0.03 * k, shade(col, 0.97), { x: -sx * 0.014, y: -0.318, z: -0.006 }, l, 10, 7); // 手のひら側の膨らみ（小指球）
+  g.ellipsoid(0.012, 0.024, 0.016, shade(col, 0.97), { x: -sx * 0.012, y: -0.306, z: 0.026 }, l, 8, 6); // 母指球
+  // 手の甲の腱と指の付け根の骨（ナックル）
+  for (const [z] of FINGERS) { g.tube([[sx * 0.012, -0.286, z * 0.55], [sx * 0.015, -0.322, z * 0.85], [sx * 0.011, -0.348, z]], [0.0035, 0.0035, 0.003], shade(col, 1.04), null, l, 5); g.ellipsoid(0.0085 * k, 0.0075, 0.0082 * k, shade(col, 1.03), { x: sx * 0.008, y: -0.351, z }, l, 7, 5); }
+  // 4本の指（それぞれ関節で曲げる。骨 fb の原点＝付け根の関節）
+  for (const [z, len, r, cv] of FINGERS) {
+    const L = len * k, seg = [0.46, 0.3, 0.24], pts = [[0, 0, z]]; let a = 0, x = 0, y = 0;
+    for (let i = 0; i < 3; i++) { a += cv * (i === 0 ? 0.6 : 1); x += -sx * Math.sin(a) * L * seg[i]; y += -Math.cos(a) * L * seg[i]; pts.push([x, y, z + (i + 1) * z * 0.04]); }
+    g.tube(pts, [r * k, r * 0.92 * k, r * 0.84 * k, r * 0.7 * k], col, null, fb, 8, null, true);
+    // 関節のしわ（手の甲側）と指先の腹
+    for (let i = 1; i < 3; i++) g.ellipsoid(r * 0.9 * k, 0.0022, r * 0.75 * k, crease, { x: pts[i][0] + sx * r * 0.45, y: pts[i][1], z: pts[i][2] }, fb, 6, 3);
+    // 爪
+    const tp = pts[3], pv = pts[2], dx = tp[0] - pv[0], dy = tp[1] - pv[1], dl = Math.hypot(dx, dy) || 1;
+    g.ellipsoid(r * 0.62 * k, 0.0016, r * 0.75 * k, nail, { x: tp[0] - dx / dl * r * 0.9 + sx * r * 0.62 * Math.cos(a), y: tp[1] - dy / dl * r * 0.9 + r * 0.62 * Math.sin(a), z: tp[2], rz: sx * a }, fb, 7, 3);
+  }
+  // 親指（骨 tb）
+  { const pts = [[0, 0, 0], [-sx * 0.008, -0.022, 0.014], [-sx * 0.017, -0.04, 0.022], [-sx * 0.026, -0.054, 0.024]];
+    g.tube(pts, [0.0125 * k, 0.0108 * k, 0.0098 * k, 0.0082 * k], col, null, tb, 8, null, true);
+    g.ellipsoid(0.0055, 0.0016, 0.0065, nail, { x: -sx * 0.021 + sx * 0.007, y: -0.05, z: 0.03, rz: sx * 0.6, rx: -0.3 }, tb, 7, 3);
+    g.ellipsoid(0.009, 0.0022, 0.008, crease, { x: -sx * 0.012 + sx * 0.008, y: -0.031, z: 0.024 }, tb, 6, 3); }
+  g.mat = pm;
+}
+export function buildPlayer(equip, look) { const g = new Geo(); buildPerson(g, look, equip || {}); return g; }

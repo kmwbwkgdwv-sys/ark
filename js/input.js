@@ -1,0 +1,80 @@
+// 入力：キーボード・マウス・タッチ
+import { G } from './state.js';
+import { clamp } from './engine/math.js';
+
+export class Input {
+  constructor(canvas) {
+    this.c = canvas; this.keys = new Set(); this.I = { mx: 0, mz: 0, camYaw: 0, camPitch: -0.2, jump: false, jumpPressed: false, sprint: false, crouch: false, attack: false, attackPressed: false, interactPressed: false, reloadPressed: false, rotatePressed: false, hotPressed: null };
+    this.touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window; this.locked = false; this.joy = null; this.look = null; this.crouchToggle = false; this.sprintToggle = false; this.btnHeld = new Set();
+    this.press = new Set(); this.uiBlock = false;
+    addEventListener('keydown', e => this.kd(e)); addEventListener('keyup', e => this.keys.delete(e.code));
+    canvas.addEventListener('mousedown', e => { if (this.touch) return; G.audio && G.audio.init(); if (!this.locked && !this.uiBlock) { canvas.requestPointerLock && canvas.requestPointerLock(); return; } if (e.button === 0) { this.I.attack = true; this.press.add('attack'); } if (e.button === 2) this.aim = true; });
+    addEventListener('mouseup', e => { if (e.button === 0) this.I.attack = false; if (e.button === 2) this.aim = false; });
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+    document.addEventListener('pointerlockchange', () => { this.locked = document.pointerLockElement === canvas; });
+    addEventListener('mousemove', e => { if (!this.locked) return; const s = 0.0024 * G.settings.sens; this.I.camYaw -= e.movementX * s; this.I.camPitch = clamp(this.I.camPitch - e.movementY * s * (G.settings.invert ? -1 : 1), -1.45, 1.3); });
+    addEventListener('wheel', e => { if (this.uiBlock || !G.started) return; const p = G.player; if (!p) return; this.I.hotPressed = ((p.sel + (e.deltaY > 0 ? 1 : -1)) + 10) % 10; }, { passive: true });
+    if (this.touch) this.setupTouch();
+    addEventListener('blur', () => { this.keys.clear(); this.I.attack = false; });
+  }
+  kd(e) {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    if (!this.keys.has(e.code)) this.press.add(e.code); this.keys.add(e.code); G.audio && G.audio.init();
+    if (['Tab', 'Space'].includes(e.code)) e.preventDefault();
+  }
+  setupTouch() {
+    const zone = document.getElementById('touch'); zone.style.display = 'block';
+    const jb = document.getElementById('joy'), jk = document.getElementById('joyKnob');
+    const ts = (e) => {
+      G.audio && G.audio.init(); if (this.layoutEdit) return;
+      for (const t of e.changedTouches) {
+        const el = document.elementFromPoint(t.clientX, t.clientY); const btn = el && el.closest('[data-btn]');
+        if (btn) { const b = btn.dataset.btn; this.btnDown(b, t.identifier); btn.classList.add('on'); e.preventDefault(); continue; }
+        if (el && el.closest('.panel,.hud-click,#hotbar,.modal')) continue;
+        if (t.clientX < innerWidth * 0.42 && !this.joy) { this.joy = { id: t.identifier, x: t.clientX, y: t.clientY }; const js = G.settings.joyScale || 1; jb.style.display = 'block'; jb.style.left = (t.clientX - 60 * js) + 'px'; jb.style.top = (t.clientY - 60 * js) + 'px'; jk.style.transform = 'translate(0,0)'; e.preventDefault(); }
+        else if (!this.look) { this.look = { id: t.identifier, x: t.clientX, y: t.clientY }; e.preventDefault(); }
+      }
+    };
+    const tm = (e) => {
+      for (const t of e.changedTouches) {
+        if (this.joy && t.identifier === this.joy.id) { let dx = t.clientX - this.joy.x, dy = t.clientY - this.joy.y; const l = Math.hypot(dx, dy), m = 55 * (G.settings.joyScale || 1); if (l > m) { dx = dx / l * m; dy = dy / l * m; } jk.style.transform = `translate(${dx}px,${dy}px)`; this.I.mx = dx / m; this.I.mz = -dy / m; this.joySprint = l > m * 0.94 && -dy / m > 0.8; e.preventDefault(); }
+        else if (this.look && t.identifier === this.look.id) { const s = 0.0055 * G.settings.sens; this.I.camYaw -= (t.clientX - this.look.x) * s; this.I.camPitch = clamp(this.I.camPitch - (t.clientY - this.look.y) * s * (G.settings.invert ? -1 : 1), -1.45, 1.3); this.look.x = t.clientX; this.look.y = t.clientY; e.preventDefault(); }
+        else if (this.btnTouch && this.btnTouch.get(t.identifier) === 'attack') { const s = 0.004 * G.settings.sens; const lp = this.atkLook || (this.atkLook = { x: t.clientX, y: t.clientY }); this.I.camYaw -= (t.clientX - lp.x) * s; this.I.camPitch = clamp(this.I.camPitch - (t.clientY - lp.y) * s, -1.45, 1.3); lp.x = t.clientX; lp.y = t.clientY; }
+      }
+    };
+    const te = (e) => {
+      for (const t of e.changedTouches) {
+        if (this.joy && t.identifier === this.joy.id) { this.joy = null; this.I.mx = this.I.mz = 0; jb.style.display = 'none'; this.joySprint = false; }
+        if (this.look && t.identifier === this.look.id) this.look = null;
+        if (this.btnTouch && this.btnTouch.has(t.identifier)) { const b = this.btnTouch.get(t.identifier); this.btnUp(b); this.btnTouch.delete(t.identifier); document.querySelectorAll(`[data-btn="${b}"]`).forEach(x => x.classList.remove('on')); if (b === 'attack') this.atkLook = null; }
+      }
+    };
+    document.getElementById('game').addEventListener('touchstart', ts, { passive: false });
+    addEventListener('touchmove', tm, { passive: false }); addEventListener('touchend', te); addEventListener('touchcancel', te);
+  }
+  btnDown(b, id) {
+    (this.btnTouch || (this.btnTouch = new Map())).set(id, b); this.btnHeld.add(b);
+    if (b === 'attack') { this.I.attack = true; this.press.add('attack'); }
+    else if (b === 'jump') { this.I.jump = true; this.press.add('Space'); }
+    else if (b === 'crouch') { this.crouchToggle = !this.crouchToggle; }
+    else if (b === 'sprint') { this.sprintToggle = !this.sprintToggle; }
+    else this.press.add('btn:' + b);
+  }
+  btnUp(b) { this.btnHeld.delete(b); if (b === 'attack') this.I.attack = false; if (b === 'jump') this.I.jump = false; }
+  // 毎フレーム：押下状態から入力をまとめる
+  poll() {
+    const I = this.I, k = this.keys, p = this.press;
+    if (!this.touch || !this.joy) { if (!this.touch || k.size) { I.mx = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0); I.mz = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0); } }
+    if (this.uiBlock) { I.mx = I.mz = 0; }
+    I.jump = k.has('Space') || this.btnHeld.has('jump'); I.jumpPressed = p.has('Space');
+    I.sprint = k.has('ShiftLeft') || k.has('ShiftRight') || this.sprintToggle || !!this.joySprint;
+    if (p.has('KeyC') || p.has('ControlLeft')) this.crouchToggle = !this.crouchToggle; I.crouch = this.crouchToggle;
+    I.attackPressed = p.has('attack'); if (this.uiBlock) { I.attack = false; I.attackPressed = false; }
+    I.interactPressed = p.has('KeyE') || p.has('btn:use'); I.reloadPressed = p.has('KeyR') || p.has('btn:reload'); I.rotatePressed = p.has('KeyQ') || p.has('btn:rotate') || (p.has('KeyR') && G.player && G.player.heldItem() && G.player.heldItem().cat === 'struct');
+    I.hotPressed = I.hotPressed ?? null; for (let i = 0; i < 10; i++) if (p.has('Digit' + ((i + 1) % 10))) I.hotPressed = i;
+    I.aim = this.aim;
+    const ui = { inv: p.has('KeyI') || p.has('Tab') || p.has('btn:inv'), map: p.has('KeyM') || p.has('btn:map'), journal: p.has('KeyJ'), skills: p.has('KeyK'), party: p.has('KeyP') || p.has('btn:party'), menu: p.has('Escape') || p.has('btn:menu'), chat: p.has('Enter') || p.has('btn:chat'), cam: p.has('KeyV') || p.has('btn:cam'), drop: p.has('KeyG'), whistle: p.has('KeyX') || p.has('btn:whistle'), wFollow: p.has('KeyT'), wStay: p.has('KeyH'), wAttack: p.has('KeyU') };
+    I.grabPressed = p.has('KeyF') || p.has('btn:grab');
+    p.clear(); const out = { ...I, ui }; I.hotPressed = null; return out;
+  }
+}
