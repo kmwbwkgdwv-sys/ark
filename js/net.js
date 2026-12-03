@@ -144,9 +144,19 @@ export class Net {
   wp(sub) { return `worlds/${this.wid}/${sub}`; }
   // ---- ルーム ----
   rp(sub) { return `rooms/${this.room}/${sub}`; }
+  // v8.2：島ごとの「サーバーコード」（6文字・ずっと同じ）。友達は毎回同じコードで入れる
+  async inviteCode(wid, name) {
+    // コードからどの島かを引けるように、まだサーバーを開いていなくても「閉じたルーム」の目印を置いておく
+    const stub = (c) => this.db.set('rooms/' + c + '/meta', { wid, host: wid, hostName: name || (this.me && this.me.name) || '', closed: true, created: this.now(), hb: 0 }).catch(() => { });
+    let rc = null; try { rc = await this.db.get('worlds/' + wid + '/invite'); } catch { }
+    if (rc) { const m = await this.db.get('rooms/' + rc + '/meta').catch(() => null); if (!m) { await stub(rc); return rc; } if (m.wid === wid) return rc; } // 他の島に使われていなければそのまま
+    for (let k = 0; k < 10; k++) { const c = genCode(6); const ex = await this.db.get('rooms/' + c + '/meta').catch(() => null); if (ex) continue; try { await this.db.set('worlds/' + wid + '/invite', c); } catch { } await stub(c); return c; }
+    return null;
+  }
   async createRoom(code, name, wid) {
+    const inv = await this.inviteCode(wid, name).catch(() => null);
     for (let k = 0; k < 10; k++) {
-      const rc = genCode(6); const ex = await this.db.get('rooms/' + rc + '/meta'); if (ex && !ex.closed) continue;
+      const rc = k === 0 && inv ? inv : genCode(6); const ex = await this.db.get('rooms/' + rc + '/meta'); if (ex && !ex.closed && !(rc === inv && this.now() - (ex.hb || 0) > 60000)) continue; // 固定コードは、前のルームが閉じた・止まっていれば使い回す
       // host=島の持ち主（データはこの島に保存）、sim=いま世界を動かしている人（持ち主が落ちたら他の人が引き継ぐ）
       await this.db.set('rooms/' + rc, { meta: { host: code, hostName: name, wid, sim: code, simName: name, hb: this.now(), created: this.now(), tod: 0.3 }, mem: { [code]: { n: name, t: this.now() } } });
       this.room = rc; this.isHost = true; this.me = { code, name };

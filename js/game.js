@@ -112,7 +112,7 @@ export class Game {
   async createParty() {
     if (G.net.room) return; const rc = await G.net.createRoom(G.code, G.player.name, G.worldId); this.roomMeta = null; this.members = new Map(); this.subRoom(true);
     for (const c of G.cr.list.values()) if (!c.tamed) this.netCreatureInfo(c);
-    G.ui.notify(`🎉 パーティーを作成しました。ルームコード：${rc}`, 'lv'); return rc;
+    G.ui.notify(`サーバーを開きました。サーバーコード：${rc}（友達に教えると入れます）`, 'lv'); return rc;
   }
   async joinParty(rc) {
     const pre = await G.net.db.get('rooms/' + rc + '/meta').catch(() => null);
@@ -126,6 +126,18 @@ export class Game {
     G.tod = res.meta.tod ?? G.tod; if (res.meta.wid !== G.code) G.ui.notify(`${res.meta.hostName} の島に参加しました`, 'lv'); this.saveSoon();
     try { await G.net.db.set('accounts/' + G.code + '/servers/' + res.meta.wid, { n: res.meta.hostName, rc, t: this.now() }); } catch { }
     return res;
+  }
+  // v8.2：サーバーコード（またはルームコード）で入る。だれかが遊んでいれば合流、だれもいなければメンバーになって自分が島を起動する
+  async joinByCode(rc) {
+    const net = G.net; if (net.room) return { ok: false, msg: '先にいまのパーティーを抜けてください' };
+    const m = await net.db.get('rooms/' + rc + '/meta').catch(() => null);
+    if (!m) return { ok: false, msg: net.online ? 'コードが見つかりません（打ち間違いか、まだ一度もサーバーを開いていない島）' : 'オフラインのため、友達の島には入れません' };
+    if (m.wid === G.code) return { ok: false, msg: 'これは自分の島のコードです' };
+    if (!m.closed && this.now() - (m.hb || 0) < 20000) return await this.joinParty(rc);
+    const mres = await net.db.transaction('worlds/' + m.wid + '/members', (x) => { x = x || {}; const n = Object.keys(x).filter(k => k !== m.wid).length + 1; if (!x[G.code] && n >= 4) return undefined; x[G.code] = { n: G.player.name, t: this.now() }; return x; });
+    if (!mres.committed) return { ok: false, msg: 'この島のメンバーは最大4人です（持ち主を含む）' };
+    try { await net.db.set('accounts/' + G.code + '/servers/' + m.wid, { n: m.hostName || m.simName || '仲間', rc, t: this.now() }); } catch { }
+    return await this.wakeShared(m.wid);
   }
   // dissolve：島の持ち主が「解散」したとき（全員が自分の島へ戻る）
   async leaveParty(silent, dissolve = false) {
