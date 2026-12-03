@@ -8,6 +8,10 @@ import { UI } from './ui.js';
 import { Input } from './input.js';
 import { Audio } from './fx.js';
 import { openLookEditor } from './charEditor.js';
+import { TitleScene } from './title.js';
+import { TitleMusic, uiHover, uiSelect } from './titleMusic.js';
+import { pict } from './pict.js';
+import { WEATHER } from './weather.js';
 
 const $ = (s) => document.querySelector(s);
 const show = (id) => { document.querySelectorAll('.tscreen').forEach(e => e.classList.toggle('hidden', e.id !== id)); };
@@ -16,19 +20,98 @@ const CODE_KEY = 'primal_code';
 async function boot() {
   try { Object.assign(G.settings, JSON.parse(localStorage.getItem('primal_settings') || '{}')); } catch { }
   G.net = new Net(); G.audio = new Audio();
+  // v8：タイトルのリアルタイム3D背景（ゲーム本編と同じ描画で作る。動かない端末は今までの背景）
+  try { T.scene = new TitleScene($('#cv')); T.scene.onRoar = () => T.music && T.music.roarNow(0.7); frame(); } catch (e) { console.warn('title 3D', e); $('#title').classList.add('no3d'); }
   $('#tStatus').textContent = '接続中…';
   const online = await G.net.init(FIREBASE_CONFIG);
-  $('#tStatus').innerHTML = online ? '🟢 オンライン（Firebaseと同期）' : `🟠 オフライン（この端末のみに保存）${G.net.lastErr ? `<br><small>${G.net.lastErr}</small>` : ''}`;
-  const saved = localStorage.getItem(CODE_KEY);
-  if (saved) { $('#btnCont').classList.remove('hidden'); $('#contCode').textContent = fmtCode(saved); }
+  $('#tStatus').innerHTML = (online ? 'オンライン（Firebaseと同期）' : `オフライン（この端末のみに保存）${G.net.lastErr ? `<br><small>${G.net.lastErr}</small>` : ''}`) + '　<span class="dim">v8</span>';
+  const saved = localStorage.getItem(CODE_KEY); T.code = saved;
+  if (saved) { $('#btnCont').classList.remove('hidden'); $('#contCode').textContent = '引き継ぎコード ' + fmtCode(saved); preloadChar(saved); } else $('#contCode').textContent = 'はじめての人は「新規ワールド作成」から';
   $('#btnNew').onclick = () => newGame();
   $('#btnCont').onclick = () => continueGame(saved);
-  // 描画が止まって自動で再読み込みした時は、そのまま続きから再開する（v7.1）
-  try { const rs = sessionStorage.getItem('primal_resume'); if (rs) { sessionStorage.removeItem('primal_resume'); if (saved && rs === saved) setTimeout(() => continueGame(saved), 50); } } catch { }
   $('#btnRestore').onclick = () => show('sRestore');
   $('#btnRestoreGo').onclick = () => restore();
-  document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => show('sTitle'));
+  document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => { show('sTitle'); });
+  // メニュー（触れると光って右へずれ、軽い電子音）
+  for (const b of document.querySelectorAll('#tMenu .tmi')) {
+    b.addEventListener('pointerenter', () => { if (!b.classList.contains('on')) uiHover(); });
+    b.addEventListener('click', () => { uiSelect(); menu(b.dataset.m); });
+  }
+  $('#btnByeBack').onclick = () => { $('#tBye').classList.add('hidden'); };
+  // 描画が止まって自動で再読み込みした時は、そのまま続きから再開する（v7.1）
+  try { const rs = sessionStorage.getItem('primal_resume'); if (rs) { sessionStorage.removeItem('primal_resume'); if (saved && rs === saved) { setTimeout(() => continueGame(saved), 50); show('sTitle'); return; } } } catch { }
   show('sTitle');
+  // 「画面をタップしてはじめる」：ブラウザは触れるまで音を鳴らせないので、最初のタップで音楽と環境音を始める
+  $('#title').classList.add('tapping'); $('#tTap').classList.remove('hidden');
+  const go = () => { removeEventListener('pointerdown', go, true); removeEventListener('keydown', go, true); $('#title').classList.remove('tapping'); $('#tTap').classList.add('hidden'); startTitleAudio(); };
+  addEventListener('pointerdown', go, true); addEventListener('keydown', go, true);
+}
+// ---------- タイトル画面（v8） ----------
+const T = { scene: null, music: null, code: null, ch: null, name: null, acc: null, worlds: null, sel: undefined };
+function startTitleAudio() { G.audio.init(); if (!G.audio.ctx || T.music || G.started || G.booting) return; T.music = new TitleMusic(G.audio); T.music.start(); }
+function stopTitle() { if (T.music) { T.music.stop(); T.music = null; } if (T.scene) { T.scene.stop(); T.scene = null; } }
+async function loadChar(code) {
+  const acc = await G.net.loadAccount(code).catch(() => null);
+  let local = null; try { local = JSON.parse(localStorage.getItem('primal_char_' + code) || 'null'); } catch { }
+  let ch = acc && acc.char ? acc.char : local;
+  if (acc && acc.char && local) { const lt = local.svAt || 0, at = acc.char.svAt || 0, lp = local.playT || 0, ap = acc.char.playT || 0; if (lt && at ? lt > at && lp >= ap - 1 : lp > ap) ch = local; }
+  return { acc, ch, name: (acc && acc.name) || (ch && ch.name) || null };
+}
+async function preloadChar(code) { try { const r = await loadChar(code); Object.assign(T, r); if (T.scene && r.ch) T.scene.setCharacter(r.ch); } catch (e) { console.warn(e); } }
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function frame() { if (!T.scene) return; const wide = innerWidth >= 1100; T.scene.frameIdle = wide ? 0.22 : 0.3; T.scene.frameFocus = wide ? -0.02 : -0.36; }
+addEventListener('resize', frame);
+function panel(html) { const p = $('#tPanel'); p.innerHTML = html; p.classList.remove('hidden'); $('#title').classList.add('tpOpen'); frame(); p.querySelectorAll('.x').forEach(x => x.onclick = () => closePanel()); return p; }
+function closePanel() { $('#tPanel').classList.add('hidden'); $('#title').classList.remove('tpOpen'); document.querySelectorAll('#tMenu .tmi').forEach(b => b.classList.remove('on')); T.sel = undefined; T.scene && T.scene.setFocus(false); }
+function menu(m) {
+  document.querySelectorAll('#tMenu .tmi').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  if (m === 'play') { if (!T.code) { newGame(); return; } worldPanel(); }
+  else if (m === 'new') { closePanel(); newGame(); }
+  else if (m === 'char') settingsPanel();
+  else if (m === 'quit') { closePanel(); if (T.music) T.music.setVol(0.0001); $('#tBye').classList.remove('hidden'); try { window.close(); } catch { } setTimeout(() => T.music && T.music.setVol(G.settings.music ?? 0.8), 400); }
+}
+const WIC = { clear: 'w_clear', cloudy: 'w_cloudy', rain: 'w_rain', storm: 'w_storm', fog: 'w_fog' };
+async function worldPanel() {
+  const p = panel(`<div class="tph">ワールドを選ぶ <small>SELECT WORLD</small><button class="x">閉じる</button></div><div class="tpb" id="twList"><div class="twr"><b>読み込み中…</b></div></div>
+    <div class="tpf"><div class="who" id="twWho"></div><button class="btnJoin" id="btnJoin" disabled>参加（JOIN）</button></div>`);
+  if (!T.ch && T.code) await preloadChar(T.code);
+  $('#twWho').innerHTML = T.name ? `<b>${esc(T.name)}</b>${T.ch ? `　Lv ${T.ch.lvl || 1}` : ''}<br><small>選んだ島の神殿にあなたが立ちます</small>` : '';
+  const code = T.code, acc = T.acc; const list = [{ wid: null, n: '自分の島', owner: true }];
+  for (const [w, v] of acc && acc.servers ? Object.entries(acc.servers) : []) if (w !== code) list.push({ wid: w, n: `${v.n || '仲間'} の島`, owner: false });
+  const rows = await Promise.all(list.map(async (r) => { const wid = r.wid || code; let live = 0, member = r.owner, meta = null;
+    try { meta = await G.net.db.get('worlds/' + wid + '/meta'); const rc = await G.net.db.get('worlds/' + wid + '/room'); const m = rc ? await G.net.db.get('rooms/' + rc + '/meta') : null; if (m && !m.closed && G.net.now() - (m.hb || 0) < 20000) live = Object.keys(await G.net.db.get('rooms/' + rc + '/mem') || {}).length; if (!r.owner) { const ms = await G.net.db.get('worlds/' + wid + '/members') || {}; member = !!ms[code]; } } catch { }
+    return { ...r, live, member, day: meta && meta.day || 1, w: meta && meta.w || 'clear' }; }));
+  T.worlds = rows.filter(r => r.member);
+  const box = $('#twList'); if (!box) return;
+  box.innerHTML = T.worlds.map((r, i) => { const wx = WEATHER[r.w] || WEATHER.clear;
+    return `<button class="twr" data-i="${i}"><b>${esc(r.n)}</b><span class="wx">${pict(WIC[r.w] || 'w_clear')}<span>${esc(wx.n)}</span></span><span class="wm"><span class="${r.live ? 'live' : 'sleep'}">${r.live ? `オンライン ${r.live}人` : 'だれもいない（スリープ中）'}</span><span>${r.day}日目</span>${r.owner ? '<span>持ち主：あなた</span>' : '<span>メンバー</span>'}</span></button>`; }).join('') || '<div class="twr"><b>まだ島がありません</b></div>';
+  box.querySelectorAll('.twr[data-i]').forEach(b => { b.addEventListener('pointerenter', () => uiHover()); b.onclick = () => { uiSelect(); selectWorld(+b.dataset.i); }; });
+  if (T.worlds.length) selectWorld(0);
+}
+function selectWorld(i) {
+  const r = T.worlds && T.worlds[i]; if (!r) return; T.sel = r.wid;
+  document.querySelectorAll('#twList .twr').forEach(b => b.classList.toggle('on', +b.dataset.i === i));
+  if (T.scene) { if (T.ch) T.scene.setCharacter(T.ch); T.scene.setFocus(true); }
+  const j = $('#btnJoin'); j.disabled = false; j.textContent = r.live ? '合流（JOIN）' : '参加（JOIN）'; j.onclick = () => { uiSelect(); continueGame(T.code, r.wid); };
+}
+function settingsPanel() {
+  const st = G.settings, q = st.lite ? 'lite' : String(st.quality ?? 1);
+  const p = panel(`<div class="tph">キャラクター・設定 <small>SURVIVOR</small><button class="x">閉じる</button></div><div class="tpb">
+    <div class="tset"><h4>キャラクター</h4><div class="row">${T.name ? `<b>${esc(T.name)}</b>${T.ch ? `　Lv ${T.ch.lvl || 1}` : ''}` : 'まだキャラクターがいません'}</div>
+      <div class="row">${T.ch ? '<button data-s="look">見た目を変える</button>' : ''}<button data-s="restore">引き継ぎコードで復元</button></div></div>
+    ${T.code ? `<div class="tset"><h4>引き継ぎコード</h4><div class="row"><span class="code">${fmtCode(T.code)}</span><button data-s="copy">コピー</button></div><div class="row"><small class="dim">別の端末で続きを遊ぶ時に使います。必ず控えてください。</small></div></div>` : ''}
+    <div class="tset"><h4>画質</h4><div class="row">${[['lite', '軽い'], ['0', '低'], ['1', '標準'], ['2', '高']].map(([k, n]) => `<button data-q="${k}" class="${q === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+    <div class="tset"><h4>音量</h4><div class="row">効果音・環境音 <input type="range" min="0" max="1" step="0.05" value="${st.sound ?? 0.6}" data-v="sound"></div><div class="row">音楽　　　　 <input type="range" min="0" max="1" step="0.05" value="${st.music ?? 0.8}" data-v="music"></div></div>
+  </div>`);
+  const save = () => { try { localStorage.setItem('primal_settings', JSON.stringify(G.settings)); } catch { } };
+  p.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { const k = b.dataset.q; if (k === 'lite') G.settings.lite = true; else { G.settings.lite = false; G.settings.quality = +k; } save(); uiSelect(); settingsPanel(); });
+  p.querySelectorAll('[data-v]').forEach(r => r.oninput = () => { const v = +r.value; G.settings[r.dataset.v] = v; save(); if (r.dataset.v === 'sound') G.audio.setVol(v); else if (T.music) T.music.setVol(v); });
+  const b = (k) => p.querySelector(`[data-s="${k}"]`);
+  if (b('restore')) b('restore').onclick = () => { closePanel(); show('sRestore'); };
+  if (b('copy')) b('copy').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(fmtCode(T.code)); b('copy').textContent = 'コピーしました'; };
+  if (b('look')) b('look').onclick = () => { closePanel(); openLookEditor({ title: `${T.name || ''} の見た目を変える`, look: T.ch && T.ch.look, cancelText: 'もどる', onCancel: () => show('sTitle'), onDone: async (look) => {
+    T.ch.look = look; T.ch.svAt = Date.now(); try { localStorage.setItem('primal_char_' + T.code, JSON.stringify(T.ch)); } catch { } try { await G.net.saveChar(T.code, T.ch); } catch (e) { console.warn(e); }
+    if (T.scene) T.scene.setCharacter(T.ch); show('sTitle'); } }); };
 }
 
 async function newGame() {
@@ -62,7 +145,7 @@ function askName(code) {
   inp.onkeydown = (e) => { if (e.key === 'Enter') $('#btnStart').click(); };
 }
 
-async function continueGame(code) {
+async function continueGame(code, pickWid) {
   if (G.contBusy) return; G.contBusy = true; setTimeout(() => { G.contBusy = false; }, 4000);
   G.audio.init(); show('sLoad'); $('#loadMsg').textContent = 'データを同期中…';
   let acc = null; try { acc = await G.net.loadAccount(code); } catch { }
@@ -74,6 +157,7 @@ async function continueGame(code) {
   const name = (acc && acc.name) || (ch && ch.name);
   if (!name) { askName(code); return; }
   // 共有ワールド（v7）：メンバーになっている仲間の島があれば、どの島で遊ぶか選べる（誰もいない島は自分が起動できる）
+  if (pickWid !== undefined) { start(code, name, ch, null, pickWid); return; } // タイトルのワールド一覧で選んだ島
   const sv = acc && acc.servers ? Object.entries(acc.servers).filter(([w]) => w !== code) : [];
   if (sv.length) { const wid = await chooseWorld(code, sv); start(code, name, ch, null, wid); return; }
   start(code, name, ch);
@@ -101,7 +185,8 @@ async function chooseWorld(code, list) {
 }
 function start(code, name, ch, look, wid = null) {
   if (G.booting) return; G.booting = true; // 二重に起動しない（連打・二重タップで描画ループが2つ動き、重く・ちらつくのを防ぐ）
-  show('sLoad'); $('#loadMsg').textContent = '島を生成中…';
+  show('sLoad'); $('#loadMsg').textContent = '島を生成中…'; $('#tPanel').classList.add('hidden');
+  stopTitle(); // タイトルの3Dと音楽を止めて、メモリを本編にゆずる
   setTimeout(async () => {
     try {
       G.code = code; G.name = name;

@@ -25,8 +25,17 @@ export class Input {
   setupTouch() {
     const zone = document.getElementById('touch'); zone.style.display = 'block';
     const jb = document.getElementById('joy'), jk = document.getElementById('joyKnob');
+    // v7.1：指が離れた知らせ（touchend）が届かず「スライドが効かない」状態が残るのを防ぐ。
+    // いま画面にある指の一覧と照らし合わせて、もう無い指の操作は終わらせる
+    const endJoy = () => { this.joy = null; this.I.mx = this.I.mz = 0; jb.style.display = 'none'; this.joySprint = false; };
+    const alive = (e) => { const ids = new Set(); for (const t of e.touches) ids.add(t.identifier);
+      if (this.joy && !ids.has(this.joy.id)) endJoy(); if (this.look && !ids.has(this.look.id)) this.look = null;
+      if (this.btnTouch) for (const [id, b] of [...this.btnTouch]) if (!ids.has(id)) { this.btnUp(b); this.btnTouch.delete(id); document.querySelectorAll(`[data-btn="${b}"]`).forEach(x => x.classList.remove('on')); if (b === 'attack') this.atkLook = null; } };
+    this.resetTouches = () => { if (this.joy) endJoy(); this.look = null; if (this.btnTouch) { for (const b of this.btnTouch.values()) this.btnUp(b); this.btnTouch.clear(); } this.atkLook = null; document.querySelectorAll('[data-btn].on').forEach(x => { if (!['sprint', 'crouch'].includes(x.dataset.btn)) x.classList.remove('on'); }); };
+    addEventListener('touchstart', alive, { passive: true, capture: true });
+    addEventListener('blur', () => this.resetTouches()); document.addEventListener('visibilitychange', () => { if (document.hidden) this.resetTouches(); });
     const ts = (e) => {
-      G.audio && G.audio.init(); if (this.layoutEdit) return;
+      G.audio && G.audio.init(); if (this.layoutEdit) return; alive(e);
       for (const t of e.changedTouches) {
         const el = document.elementFromPoint(t.clientX, t.clientY); const btn = el && el.closest('[data-btn]');
         if (btn) { const b = btn.dataset.btn; this.btnDown(b, t.identifier); btn.classList.add('on'); e.preventDefault(); continue; }
@@ -36,9 +45,10 @@ export class Input {
       }
     };
     const tm = (e) => {
+      if (!this.joy && !this.look && !(this.btnTouch && this.btnTouch.size)) return;
       for (const t of e.changedTouches) {
-        if (this.joy && t.identifier === this.joy.id) { let dx = t.clientX - this.joy.x, dy = t.clientY - this.joy.y; const l = Math.hypot(dx, dy), m = 55 * (G.settings.joyScale || 1); if (l > m) { dx = dx / l * m; dy = dy / l * m; } jk.style.transform = `translate(${dx}px,${dy}px)`; this.I.mx = dx / m; this.I.mz = -dy / m; this.joySprint = false; e.preventDefault(); }
-        else if (this.look && t.identifier === this.look.id) { const s = 0.0055 * G.settings.sens; this.I.camYaw -= (t.clientX - this.look.x) * s; this.I.camPitch = clamp(this.I.camPitch - (t.clientY - this.look.y) * s * (G.settings.invert ? -1 : 1), -1.45, 1.3); this.look.x = t.clientX; this.look.y = t.clientY; e.preventDefault(); }
+        if (this.joy && t.identifier === this.joy.id) { let dx = t.clientX - this.joy.x, dy = t.clientY - this.joy.y; const l = Math.hypot(dx, dy), m = 55 * (G.settings.joyScale || 1); if (l > m) { dx = dx / l * m; dy = dy / l * m; } jk.style.transform = `translate(${dx}px,${dy}px)`; this.I.mx = dx / m; this.I.mz = -dy / m; this.joySprint = false; }
+        else if (this.look && t.identifier === this.look.id) { const s = 0.0055 * G.settings.sens; this.I.camYaw -= (t.clientX - this.look.x) * s; this.I.camPitch = clamp(this.I.camPitch - (t.clientY - this.look.y) * s * (G.settings.invert ? -1 : 1), -1.45, 1.3); this.look.x = t.clientX; this.look.y = t.clientY; }
         else if (this.btnTouch && this.btnTouch.get(t.identifier) === 'attack') { const s = 0.004 * G.settings.sens; const lp = this.atkLook || (this.atkLook = { x: t.clientX, y: t.clientY }); this.I.camYaw -= (t.clientX - lp.x) * s; this.I.camPitch = clamp(this.I.camPitch - (t.clientY - lp.y) * s, -1.45, 1.3); lp.x = t.clientX; lp.y = t.clientY; }
       }
     };
@@ -49,8 +59,10 @@ export class Input {
         if (this.btnTouch && this.btnTouch.has(t.identifier)) { const b = this.btnTouch.get(t.identifier); this.btnUp(b); this.btnTouch.delete(t.identifier); document.querySelectorAll(`[data-btn="${b}"]`).forEach(x => x.classList.remove('on')); if (b === 'attack') this.atkLook = null; }
       }
     };
-    document.getElementById('game').addEventListener('touchstart', ts, { passive: false });
-    addEventListener('touchmove', tm, { passive: false }); addEventListener('touchend', te); addEventListener('touchcancel', te);
+    // v7.1：画面（3D）とボタンの上で始まった指だけを受け持つ。メニューやインベントリの上の指はブラウザにそのまま任せるので、
+    // 一覧のスクロールがゲームの処理待ちで引っかからない（以前はゲーム全体で受けて、スクロールのたびに処理待ちが入っていた）
+    this.c.addEventListener('touchstart', ts, { passive: false }); zone.addEventListener('touchstart', ts, { passive: false });
+    addEventListener('touchmove', tm, { passive: true }); addEventListener('touchend', te); addEventListener('touchcancel', te);
   }
   btnDown(b, id) {
     (this.btnTouch || (this.btnTouch = new Map())).set(id, b); this.btnHeld.add(b);
@@ -76,6 +88,7 @@ export class Input {
     I.aim = this.aim;
     const ui = { inv: p.has('KeyI') || p.has('Tab') || p.has('btn:inv'), map: p.has('KeyM') || p.has('btn:map'), journal: p.has('KeyJ'), skills: p.has('KeyK'), party: p.has('KeyP') || p.has('btn:party'), menu: p.has('Escape') || p.has('btn:menu'), chat: p.has('Enter') || p.has('btn:chat'), cam: p.has('KeyV') || p.has('btn:cam'), drop: p.has('KeyG'), whistle: p.has('KeyX') || p.has('btn:whistle'), wFollow: p.has('KeyT'), wStay: p.has('KeyH'), wAttack: p.has('KeyU') };
     I.grabPressed = p.has('KeyF') || p.has('btn:grab');
+    I.specialPressed = p.has('KeyX') || p.has('btn:special'); // v8：騎乗中の特技
     p.clear(); const out = { ...I, ui }; I.hotPressed = null; return out;
   }
 }

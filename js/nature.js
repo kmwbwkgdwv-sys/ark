@@ -146,20 +146,28 @@ export function buildLandmark(type, seed = 1) {
   const stone = (b = 1) => [0.62 * b, 0.6 * b, 0.55 * b];
   const moss = (c) => [c[0] * 0.75, c[1] * 0.9, c[2] * 0.6];
   const col = (x, z, r, h) => cols.push({ x, z, r, h });
+  const decks = [], deck = (x, z, hx, hz, top) => decks.push({ x, z, hx, hz, top }); // v7.2：上に乗れる床（神殿の段など）
   switch (type) {
     case 'temple': {
-      for (let k = 0; k < 4; k++) g.box(20 - k * 3.2, 0.7, 16 - k * 3.2, stone(0.9 + k * 0.04), { y: 0.35 + k * 0.7 });
+      for (let k = 0; k < 4; k++) { g.box(20 - k * 3.2, 0.7, 16 - k * 3.2, stone(0.9 + k * 0.04), { y: 0.35 + k * 0.7 }); deck(0, 0, (20 - k * 3.2) / 2, (16 - k * 3.2) / 2, 0.7 * (k + 1)); }
       const top = 2.8;
       for (let i = 0; i < 6; i++) for (const s of [-1, 1]) { const x = (i - 2.5) * 2.4, z = s * 3.6, broken = R() < 0.35, h = broken ? 1.5 + R() * 2 : 6; for (let k = 0; k < (broken ? 2 : 4); k++) g.cyl(0.55, 0.5, h / (broken ? 2 : 4), k % 2 ? stone(0.95) : stone(1.02), { x, y: top + k * h / (broken ? 2 : 4), z }, 0, 10); g.box(1.4, 0.35, 1.4, stone(0.85), { x, y: top + 0.17, z }); if (!broken) g.box(1.3, 0.4, 1.3, stone(0.9), { x, y: top + h, z }); col(x, z, 0.6, top + h); }
       g.box(12.5, 0.6, 1.4, stone(1.0), { y: top + 6.3, z: 3.6 }); g.box(5, 0.6, 1.4, stone(0.95), { x: -3.5, y: top + 6.3, z: -3.6 });
       for (let k = 0; k < 8; k++) { const x = (R() - 0.5) * 22, z = (R() - 0.5) * 18; g.box(1 + R(), 0.6 + R() * 0.6, 1 + R(), stone(0.8 + R() * 0.2), { x, y: 0.3, z, ry: R() * 3, rz: (R() - 0.5) * 0.4 }); }
       g.cyl(0.55, 0.5, 5, stone(0.9), { x: 8, y: 0.6, z: 6.5, rz: H, ry: 0.4 }, 0, 10);
       for (let k = 0; k < 14; k++) g.ellipsoid(0.6 + R(), 0.15, 0.6 + R(), moss(stone(1)), { x: (R() - 0.5) * 16, y: 2.85, z: (R() - 0.5) * 9 }, 0, 6, 3, 0, null, 0.3);
-      g.box(3, 1.2, 2, stone(0.8), { y: top + 0.6 }); g.box(2.4, 0.15, 1.4, [0.35, 0.75, 0.9], { y: top + 1.25 }, 0, 0.5);
+      g.box(3, 1.2, 2, stone(0.8), { y: top + 0.6 }); g.box(2.4, 0.15, 1.4, [0.35, 0.75, 0.9], { y: top + 1.25 }, 0, 0.5); deck(0, 0, 1.5, 1.0, top + 1.2);
       break;
     }
+    case 'icelake': { // v8：凍った湖（雪山）：青白い氷の板・ひび・雪の吹きだまり・氷の破片。上を歩ける
+      const R0 = 15 + R() * 6, ice = [0.74, 0.88, 0.97], deep = [0.45, 0.66, 0.82];
+      g.cyl(R0, R0 * 1.02, 0.3, ice, { y: 0.05 }, 0, 40); g.cyl(R0 * 0.62, R0 * 0.62, 0.02, deep, { y: 0.215 }, 0, 32);
+      for (let k = 0; k < 22; k++) { const a = R() * 6.28, L = 2 + R() * 7, d = R() * R0 * 0.8; g.box(L, 0.012, 0.05, [0.35, 0.5, 0.62], { x: Math.cos(a) * d, y: 0.215, z: Math.sin(a) * d, ry: R() * 3 }); }
+      for (let k = 0; k < 30; k++) { const a = k / 30 * 6.28 + R() * 0.2, rr = R0 * (0.98 + R() * 0.1); g.ellipsoid(1.4 + R() * 2.4, 0.4 + R() * 0.5, 1.2 + R() * 1.8, [0.94, 0.96, 0.99], { x: Math.cos(a) * rr, y: 0.05, z: Math.sin(a) * rr, ry: -a }, 0, 8, 5, 0, null, 0.2); }
+      for (let k = 0; k < 7; k++) { const a = R() * 6.28, rr = R0 * (0.7 + R() * 0.3); g.cyl(0.5 + R() * 0.6, 0.05, 1.2 + R() * 2.2, [0.8, 0.93, 1.0], { x: Math.cos(a) * rr, y: 0.3, z: Math.sin(a) * rr, rx: (R() - 0.5) * 0.6, rz: (R() - 0.5) * 0.6 }, 0, 5); }
+      deck(0, 0, R0 * 0.7, R0 * 0.7, 0.35); break; }
     case 'arch': { for (const s of [-1, 1]) { g.box(1.6, 7, 1.6, stone(0.9), { x: s * 3, y: 3.5 }); col(s * 3, 0, 1.0, 7); } g.box(8, 1.4, 1.8, stone(0.95), { y: 7.5 }); g.box(2.2, 0.6, 2.2, stone(0.8), { y: 8.5 }); for (let k = 0; k < 5; k++) g.blade(0.4, 3 + R() * 2, 0x3e6a2a, { x: (R() - 0.5) * 7, y: 8, z: 0.95, rx: PI }, 0, 0.1); for (let k = 0; k < 4; k++) g.box(1.2, 0.8, 1.2, stone(0.8), { x: (R() - 0.5) * 9, y: 0.3, z: (R() - 0.5) * 4, ry: R() * 3 }); break; }
-    case 'circle': { const n = 9; for (let k = 0; k < n; k++) { const a = k / n * PI * 2, x = Math.cos(a) * 9, z = Math.sin(a) * 9, h = 3.5 + R() * 2.5, fallen = R() < 0.2; if (fallen) g.box(1.3, 0.9, h, stone(0.8), { x, y: 0.45, z, ry: a + R() }); else { g.box(1.4, h, 0.9, stone(0.85 + R() * 0.15), { x, y: h / 2 - 0.3, z, ry: -a + H, rz: (R() - 0.5) * 0.15 }); col(x, z, 0.8, h); } } g.cyl(1.6, 1.8, 0.8, stone(0.75), { y: 0 }, 0, 10); g.cyl(1.2, 1.2, 0.05, [0.4, 0.8, 1.0], { y: 0.82 }, 0, 10, 0.6); break; }
+    case 'circle': { const n = 9; for (let k = 0; k < n; k++) { const a = k / n * PI * 2, x = Math.cos(a) * 9, z = Math.sin(a) * 9, h = 3.5 + R() * 2.5, fallen = R() < 0.2; if (fallen) g.box(1.3, 0.9, h, stone(0.8), { x, y: 0.45, z, ry: a + R() }); else { g.box(1.4, h, 0.9, stone(0.85 + R() * 0.15), { x, y: h / 2 - 0.3, z, ry: -a + H, rz: (R() - 0.5) * 0.15 }); col(x, z, 0.8, h); } } g.cyl(1.6, 1.8, 0.8, stone(0.75), { y: 0 }, 0, 10); g.cyl(1.2, 1.2, 0.05, [0.4, 0.8, 1.0], { y: 0.82 }, 0, 10, 0.6); deck(0, 0, 1.3, 1.3, 0.8); break; }
     case 'ship': {
       const wood = 0x6a4a2e, dark = 0x4a3018; const L = 18;
       for (let k = 0; k < 9; k++) { const z = (k / 8 - 0.5) * L, w = 3.2 * Math.sin((k + 0.5) / 9 * PI) + 0.6; for (const s of [-1, 1]) g.tube(arc(5, t => [s * w * Math.sin(t * H + 0.2), 4 - t * 4.2 + (k === 4 ? 0 : 0), z]), arc(5, () => 0.15), dark, null, 0, 5); }
@@ -202,5 +210,5 @@ export function buildLandmark(type, seed = 1) {
       col(2, -0.8, 1.6, 2); break;
     }
   }
-  return { g, cols };
+  return { g, cols, decks };
 }

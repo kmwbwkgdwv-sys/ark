@@ -105,6 +105,8 @@ export const MP = {
   megalania: { shape: 'quad', hip: 0.55, bl: 1.5, bw: 0.5, bh: 0.38, nl: 0.45, na: 1.35, hl: 0.55, hw: 0.24, hh: 0.19, tl: 2.4, tr: 0.3, sprawl: true, lizard: true, iris: 0xe0c030 },
   daeodon: { shape: 'mammal', hip: 1.15, bl: 1.25, bw: 0.6, bh: 0.78, nl: 0.35, na: 1.25, hl: 0.75, hw: 0.32, hh: 0.36, tl: 0.3, tr: 0.06, lr: 0.17, boar: true, fur: true, ears: 0.12, iris: 0x302010 },
   thyla: { shape: 'mammal', hip: 0.9, bl: 0.95, bw: 0.42, bh: 0.48, nl: 0.3, na: 1.2, hl: 0.48, hw: 0.3, hh: 0.28, tl: 0.75, tr: 0.11, lr: 0.15, cat: true, ears: 0.09, iris: 0xd8c040 },
+  otter: { shape: 'mammal', hip: 0.16, bl: 0.42, bw: 0.15, bh: 0.15, nl: 0.12, na: 1.15, hl: 0.15, hw: 0.08, hh: 0.075, tl: 0.42, tr: 0.055, lr: 0.035, fur: true, sleek: true, ears: 0.014, iris: 0x100804 },
+  arthro: { shape: 'spider', bl: 1.5, bw: 0.32, bh: 0.2, ab: 0.4, ll: 0.55, centi: true },
   castor: { shape: 'mammal', hip: 0.7, bl: 1.0, bw: 0.62, bh: 0.62, nl: 0.2, na: 1.25, hl: 0.45, hw: 0.3, hh: 0.28, tl: 0.9, tr: 0.16, lr: 0.14, fur: true, beaver: true, ears: 0.05, iris: 0x201008 },
   equus: { shape: 'mammal', hip: 1.35, bl: 1.05, bw: 0.42, bh: 0.55, nl: 0.8, na: 0.55, hl: 0.62, hw: 0.2, hh: 0.24, tl: 0.5, tr: 0.09, lr: 0.1, deer: true, mane: true, ears: 0.1, iris: 0x201008 },
   ovis: { shape: 'mammal', hip: 0.62, bl: 0.55, bw: 0.36, bh: 0.4, nl: 0.25, na: 1.0, hl: 0.3, hw: 0.15, hh: 0.17, tl: 0.12, tr: 0.06, lr: 0.07, deer: true, wool: true, curl: true, ears: 0.07, iris: 0x302010 },
@@ -380,10 +382,19 @@ function buildSpider(g, p, c0, c1, c2) {
   const ll = p.ll; const bones = [{ p: -1, o: [0, 0.55, 0] }, { p: 0, o: [0, 0.1, -p.bl * 0.7] }, { p: 0, o: [0, -0.05, p.bl * 0.9] }];
   for (let k = 0; k < 8; k++) { const side = k < 4 ? 1 : -1, i = k % 4; bones.push({ p: 0, o: [side * p.bw * 0.7, 0.05, p.bl * (0.5 - i * 0.33)] }); }
   for (let k = 0; k < 8; k++) { const side = k < 4 ? 1 : -1; bones.push({ p: 3 + k, o: [side * ll * 0.55, ll * 0.35, 0] }); }
+  if (p.centi) { // v8：巨大ムカデ（アースロプレウラ）：平たい節が長く連なり、たくさんの短い脚
+    bones[0].o = [0, 0.32, 0]; g.pat = 1; const n = 13;
+    for (let k = 0; k < n; k++) { const t = k / (n - 1), z = p.bl * (0.95 - t * 2.2), w = p.bw * (1.05 - Math.abs(t - 0.35) * 0.5), bi = t < 0.55 ? 0 : 1, zz = bi ? z + p.bl * 0.7 : z;
+      g.ellipsoid(w, p.bh, p.bl * 0.11, k % 2 ? c0 : shade(c0, 1.12), { z: zz, y: 0.02 }, bi, 10, 6, 0, shade(c1, 0.9), 0.04, 0.25);
+      g.pat = 0; g.box(w * 1.9, 0.035, p.bl * 0.05, c2, { z: zz - p.bl * 0.06, y: p.bh * 0.55 }, bi, 0.5); g.pat = 1;
+      for (const sd of [-1, 1]) g.tube([[sd * w * 0.8, 0, zz], [sd * (w + 0.2), 0.05, zz + 0.03], [sd * (w + 0.32), -0.28, zz + 0.06]], [0.04, 0.03, 0.012], shade(c1, 0.8), null, bi, 4); }
+    for (const sd of [-1, 1]) g.tube(arc(5, t => [sd * (0.1 + t * 0.35), 0.05 + Math.sin(t * 3) * 0.08, p.bl * (0.98 + t * 0.55)]), arc(5, t => 0.03 - t * 0.022), shade(c0, 0.7), null, 2, 4); // 触角
+  } else {
   g.pat = 1; g.ellipsoid(p.bw, p.bh, p.bl, c0, {}, 0, 10, 7, 0, null, 0.08, 0.2);
   g.ellipsoid(p.ab, p.ab * 0.85, p.ab * 1.2, c1, { z: -p.ab * 0.9, y: 0.15 }, 1, 12, 8, 0, null, 0.06, 0.25);
   g.pat = 0; for (let k = 0; k < 5; k++) g.box(p.ab * 0.5 - k * 0.04, 0.03, 0.06, c2, { y: p.ab * 0.98 - k * 0.02, z: -p.ab * (0.5 + k * 0.22) }, 1, 0.5);
   for (let k = 0; k < 6; k++) g.ellipsoid(0.04, 0.04, 0.03, 0xff3020, { x: (k % 3 - 1) * 0.07, y: p.bh * 0.55 + Math.floor(k / 3) * 0.05, z: p.bl * 0.92 }, 0, 5, 3, 0.9);
+  }
   for (const s of [-1, 1]) g.tube([[s * 0.07, 0, 0], [s * 0.08, -0.12, 0.08], [s * 0.05, -0.22, 0.03]], [0.05, 0.035, 0.005], 0x101010, null, 2, 5);
   g.pat = 1; for (let k = 0; k < 8; k++) { const side = k < 4 ? 1 : -1; g.tube([[0, 0, 0], [side * ll * 0.3, ll * 0.25, 0], [side * ll * 0.55, ll * 0.35, 0]], [0.07, 0.06, 0.05], c0, null, 3 + k, 6); g.tube([[0, 0, 0], [side * ll * 0.08, -ll * 0.45, 0], [side * ll * 0.12, -ll * 0.92, 0]], [0.05, 0.035, 0.015], c0, null, 11 + k, 5); }
   if (p.queen) { g.pat = 0; for (let k = 0; k < 6; k++) g.cyl(0.12, 0.01, 0.5, c2, { x: (k - 2.5) * 0.12, y: p.bh * 0.8, z: p.bl * 0.3 - k * 0.05, rx: -0.6 }, 0, 5, 0.5); }

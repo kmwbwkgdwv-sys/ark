@@ -5,11 +5,8 @@
 //  ※ 未設定のままでもオフライン（この端末のみ保存）で遊べます。
 // ============================================================
 export const FIREBASE_CONFIG = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT.firebaseapp.com",
-  databaseURL: "https://YOUR_PROJECT-default-rtdb.firebaseio.com",
-  projectId: "YOUR_PROJECT",
-  storageBucket: "YOUR_PROJECT.appspot.com",
-  messagingSenderId: "000000000000",
-  appId: "1:000000000000:web:0000000000000000"
+  apiKey: "AIzaSyAFh8-V9wO-DSbfyyTM3-c-GgBvNuMRlb8",
+  authDomain: "arks-b9559.firebaseapp.com",
+  databaseURL: "https://arks-b9559-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "arks-b9559"
 };

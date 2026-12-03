@@ -7,7 +7,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0b1a1f">
 <title>PRIMAL ISLE 〜始原の島〜</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%A6%96%3C/text%3E%3C/svg%3E">
+<link rel="icon" type="image/png" sizes="64x64" href="assets/icon-64.png">
+<link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-title" content="PRIMAL ISLE">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -47,6 +51,7 @@
       <button data-btn="rotate" class="tb ro ctx">🔄</button>
       <button data-btn="cam" class="tb ca hidden">👁</button>
       <button data-btn="whistle" class="tb wh ctx">📣</button>
+      <button data-btn="special" class="tb spc ctx">特技</button>
       <button data-btn="grab" class="tb gr hidden">🦅</button>
     </div>
   </div>
@@ -57,16 +62,60 @@
 
 <div id="title">
   <div class="tbg"></div>
-  <div id="sTitle" class="tscreen">
-    <h1>PRIMAL ISLE<small>〜始原の島〜</small></h1>
-    <p class="lead">裸一貫で謎の島へ。恐竜を従え、拠点を築き、島の謎に迫れ。</p>
-    <div class="tbtns">
-      <button id="btnCont" class="hidden">▶ つづきから <small id="contCode"></small></button>
-      <button id="btnNew">🌱 はじめから</button>
-      <button id="btnRestore">🔑 引き継ぎコードで復元</button>
+  <div id="tTap" class="tTap hidden"><b>画面をタップしてはじめる</b><small>TAP TO START</small></div>
+  <div id="sTitle" class="tscreen tmain">
+    <div class="tlogo">
+      <svg class="logoSvg" viewBox="0 0 680 230" role="img" aria-label="PRIMAL ISLE 始原の島">
+        <defs>
+          <linearGradient id="lgStone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9dcd6"/><stop offset=".45" stop-color="#a6aaa3"/><stop offset=".55" stop-color="#7d817c"/><stop offset="1" stop-color="#4c504d"/></linearGradient>
+          <linearGradient id="lgMetal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a646c"/><stop offset=".5" stop-color="#262d33"/><stop offset="1" stop-color="#11161a"/></linearGradient>
+          <linearGradient id="lgEdge" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7ff6ff" stop-opacity="0"/><stop offset=".2" stop-color="#7ff6ff"/><stop offset=".8" stop-color="#7ff6ff"/><stop offset="1" stop-color="#7ff6ff" stop-opacity="0"/></linearGradient>
+          <filter id="fStone" x="-5%" y="-10%" width="110%" height="130%">
+            <feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="3" seed="4" result="n"/>
+            <feColorMatrix in="n" type="matrix" values="0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  0 0 0 .55 0" result="grain"/>
+            <feComposite in="grain" in2="SourceGraphic" operator="in" result="g2"/>
+            <feBlend in="SourceGraphic" in2="g2" mode="multiply" result="tex"/>
+            <feGaussianBlur in="SourceAlpha" stdDeviation="2.2" result="b"/>
+            <feSpecularLighting in="b" surfaceScale="5" specularConstant=".9" specularExponent="16" lighting-color="#f4fbff" result="sp"><feDistantLight azimuth="235" elevation="38"/></feSpecularLighting>
+            <feComposite in="sp" in2="SourceAlpha" operator="in" result="sp2"/>
+            <feComposite in="tex" in2="sp2" operator="arithmetic" k1="0" k2="1" k3=".55" k4="0" result="lit"/>
+            <feDropShadow dx="0" dy="5" stdDeviation="4" flood-color="#000" flood-opacity=".85"/>
+            <feMerge><feMergeNode/><feMergeNode in="lit"/></feMerge>
+          </filter>
+          <filter id="fGlow" x="-20%" y="-60%" width="140%" height="220%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+          <g id="rune1"><path d="M0 -7v14M0 -7l5 4M0 1l5 4" /></g><g id="rune2"><path d="M-4 -7l4 7-4 7M4 -7l-4 7 4 7"/></g><g id="rune3"><path d="M0 -7v14M-4 -2h8M-4 3l4 -5 4 5"/></g><g id="rune4"><path d="M-4 -7h8l-8 14h8"/></g><g id="rune5"><path d="M-4 7v-14l4 6 4-6v14"/></g>
+        </defs>
+        <!-- 背後の金属プレート（ベベル・リベット・刻まれた回路線） -->
+        <path d="M40 58 L70 28 H610 L640 58 V150 L610 180 H70 L40 150 Z" fill="url(#lgMetal)" stroke="#8b979f" stroke-width="2" opacity=".93"/>
+        <path d="M52 62 L76 38 H604 L628 62 V146 L604 170 H76 L52 146 Z" fill="none" stroke="#0d1216" stroke-width="3"/>
+        <g fill="#9aa6ad"><circle cx="84" cy="44" r="3"/><circle cx="596" cy="44" r="3"/><circle cx="84" cy="164" r="3"/><circle cx="596" cy="164" r="3"/><circle cx="50" cy="104" r="3"/><circle cx="630" cy="104" r="3"/></g>
+        <g stroke="#5fe0d0" stroke-width="1.4" fill="none" opacity=".55" filter="url(#fGlow)">
+          <path d="M60 104 H110 L120 94 H150"/><path d="M620 104 H570 L560 114 H530"/><path d="M90 160 H170 L178 152 H260"/><path d="M590 48 H510 L502 56 H420"/>
+        </g>
+        <!-- タイトル文字（石の質感・立体の光） -->
+        <text x="340" y="128" text-anchor="middle" font-family="'Cinzel','Trajan Pro','Optima','Palatino Linotype','Book Antiqua',Georgia,serif" font-weight="900" font-size="88" letter-spacing="8" fill="url(#lgStone)" filter="url(#fStone)">PRIMAL ISLE</text>
+        <!-- 発光ライン＋古代文字 -->
+        <g filter="url(#fGlow)">
+          <rect x="96" y="146" width="488" height="2.2" fill="url(#lgEdge)"/>
+          <g stroke="#9ffaff" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".95">
+            <use href="#rune1" x="151" y="163"/><use href="#rune4" x="193" y="163"/><use href="#rune2" x="235" y="163"/><use href="#rune5" x="277" y="163"/><use href="#rune3" x="319" y="163"/><use href="#rune1" x="361" y="163"/><use href="#rune4" x="403" y="163"/><use href="#rune2" x="445" y="163"/><use href="#rune5" x="487" y="163"/><use href="#rune3" x="529" y="163"/>
+          </g>
+        </g>
+        <rect x="262" y="186" width="156" height="28" fill="#0b1418" opacity=".85" rx="3"/>
+        <text x="340" y="207" text-anchor="middle" font-family="'Noto Serif JP','Hiragino Mincho ProN','Yu Mincho',serif" font-weight="700" font-size="20" letter-spacing="12" fill="#c9fbff" filter="url(#fGlow)">始原の島</text>
+      </svg>
     </div>
+    <nav class="tmenu" id="tMenu">
+      <button class="tmi" data-m="play"><span class="tmk">01</span><span class="tmt"><b>サバイバル開始 / 共有ワールドに参加</b><small id="contCode">島を選んで参加する</small></span></button>
+      <button class="tmi" data-m="new"><span class="tmk">02</span><span class="tmt"><b>新規ワールド作成</b><small>新しい引き継ぎコードで、最初から</small></span></button>
+      <button class="tmi" data-m="char"><span class="tmk">03</span><span class="tmt"><b>キャラクター・設定</b><small>見た目・画質・音量・引き継ぎコード</small></span></button>
+      <button class="tmi" data-m="quit"><span class="tmk">04</span><span class="tmt"><b>終了</b><small>ゲームを閉じる</small></span></button>
+    </nav>
     <div id="tStatus"></div>
+    <div class="compat" hidden><button id="btnCont" class="hidden"></button><button id="btnNew"></button><button id="btnRestore"></button></div>
   </div>
+  <aside id="tPanel" class="tpanel hidden"></aside>
+  <div id="tBye" class="tbye hidden"><b>おつかれさまでした</b><p>このタブ（アプリ）を閉じると終了します。</p><button id="btnByeBack">タイトルにもどる</button></div>
   <div id="sIssue" class="tscreen hidden">
     <h2>引き継ぎコード</h2>
     <p>あなたのデータを保存・同期するためのコードです。<br>別の端末で続きを遊ぶときに必要です。必ず控えてください。</p>

@@ -1,5 +1,6 @@
 // プレイヤー：サバイバルステータス・移動・採取・戦闘・クラフト・騎乗
 import { G } from './state.js';
+import { ABIL, crWeight, spdMul, riderSpecial, shoulderInsul } from './abilities.js';
 import { ITEMS, item, RECIPES, SLOTS, STARTER_ENGRAMS, ENGRAMS, PREREQ } from './data/items.js';
 import { SPECIES, calcStats } from './data/species.js';
 import { clamp, lerp, rnd, rndi, angDiff, pick } from './engine/math.js';
@@ -58,7 +59,7 @@ export class Player {
   get craftMul() { return 1 + 0.1 * this.sl.cr; } get maxTor() { return 200 + 12 * (this.lvl - 1) + this.fort * 2; }
   get weight() { let w = Inv.weight(this.inv); for (const s of SLOTS) if (this.eq[s]) w += item(this.eq[s].id).w; return w; }
   get armor() { let a = 0; for (const s of SLOTS) { const e = this.eq[s]; if (e && e.d > 0) a += item(e.id).arm; } return a; }
-  get insul() { let h = 0, c = 0; for (const s of SLOTS) { const e = this.eq[s]; if (e && e.d > 0) { h += item(e.id).hypo; c += item(e.id).hyper; } } return { hypo: h, hyper: c }; }
+  get insul() { let h = 0, c = 0; for (const s of SLOTS) { const e = this.eq[s]; if (e && e.d > 0) { h += item(e.id).hypo; c += item(e.id).hyper; } } const sh = shoulderInsul(); if (sh) { h += sh.hypo; c += sh.hyper; } return { hypo: h, hyper: c }; } // 肩のカワウソで保温（v8）
   held() { const u = this.hot[this.sel]; if (!u) return null; const s = this.inv.find(x => x.u === u); if (!s) { this.hot[this.sel] = null; return null; } return s; }
   heldItem() { const s = this.held(); return s ? item(s.id) : null; }
   equipColors() { const o = {}, m = {}; for (const s of SLOTS) if (this.eq[s] && this.eq[s].d > 0) { o[s] = item(this.eq[s].id).col; m[s] = this.eq[s].id.split('_')[0]; } if (Object.keys(m).length) o.m = m; return o; }
@@ -99,7 +100,8 @@ export class Player {
   }
   unequip(slot) { const e = this.eq[slot]; if (!e) return; this.eq[slot] = null; this.inv.push(e); G.game.refreshPlayerModel(); }
   // 状態異常（v7）：毒・やけど・感電
-  addFx(k) { if (k === 'poison') this.poisonT = Math.min(24, (this.poisonT || 0) + 7); else if (k === 'burn') this.burnT = Math.min(8, (this.burnT || 0) + 3); else if (k === 'shock') { this.st = Math.max(0, this.st - 22); this.shockT = 1.2; } }
+  addFx(k) { if (k === 'bleed') { this.bleedT = Math.min(16, (this.bleedT || 0) + 8); return; } if (k === 'acid') { for (const s of SLOTS) { const e = this.eq[s]; if (e && e.d > 0) { e.d = Math.max(0, e.d - 6); if (e.d <= 0) G.ui.notify(`${item(e.id).n} が酸で溶けて壊れた`); } } this.poisonT = Math.min(24, (this.poisonT || 0) + 3); return; }
+    if (k === 'poison') this.poisonT = Math.min(24, (this.poisonT || 0) + 7); else if (k === 'burn') this.burnT = Math.min(8, (this.burnT || 0) + 3); else if (k === 'shock') { this.st = Math.max(0, this.st - 22); this.shockT = 1.2; } }
   // 深淵の島の過酷な環境：酸性雨・胞子・（熱波は温度で）。良い防具ほど耐えられる
   abyssHazard(dt) {
     const W = G.world; if (this.zone || this.dead || !inAbyssW(this.pos.x, this.pos.z)) { this.sporeT = 0; this.acid = false; return; }
@@ -115,6 +117,7 @@ export class Player {
     if (it.wt) this.wa = clamp(this.wa + it.wt, 0, this.maxWa);
     if (it.hp) { if (it.hp > 0) this.hpRegenBuf += it.hp; else this.hurt(-it.hp, 0, null, true); }
     if (it.hpRegen) this.hpRegenBuf += it.hpRegen;
+    if (it.sta) this.st = clamp(this.st + it.sta, 0, this.maxSt);
     if (it.tor) this.tor = clamp(this.tor + it.tor * (1 - this.fort * 0.005), 0, this.maxTor * 1.2);
     if (it.stam) this.st = clamp(this.st + it.stam, 0, this.maxSt);
     Inv.removeStack(this.inv, st.u, 1); G.audio && G.audio.play('eat'); return true;
@@ -145,6 +148,7 @@ export class Player {
   // ---------- 被ダメージ ----------
   hurt(amt, tor = 0, src = null, raw = false) {
     if (this.dead) return;
+    if (this.courageT > G.t) amt *= 0.8; // 勇気の咆哮
     if (!raw) { const a = this.armor; amt *= 100 / (100 + a); for (const s of SLOTS) { const e = this.eq[s]; if (e && e.d > 0) { e.d = Math.max(0, e.d - amt / (item(e.id).dur * 20)); if (e.d <= 0) G.ui.notify(`${item(e.id).n} が壊れた`); } } }
     this.hp -= amt; this.tor = clamp(this.tor + tor * (1 - this.fort * 0.005), 0, this.maxTor * 1.2);
     this.hurtT = 0.4; G.ui.hurtFlash(); G.audio && G.audio.play('hurt');
@@ -191,7 +195,7 @@ export class Player {
   updateWalk(dt, I) {
     const W = G.world, p = this.pos, v = this.vel;
     const wcap = this.weight / this.maxWt; let mult = this.speedMul * (wcap > 1 ? 0 : wcap > 0.8 ? lerp(1, 0.55, (wcap - 0.8) / 0.2) : 1);
-    if (this.ko || this.bolaT > 0) mult = 0;
+    if (this.ko || this.bolaT > 0 || this.pinT > G.t) mult = 0;
     const ground0 = this.groundAt(p.x, p.z, p.y);
     const wdepth = this.zone ? 0 : SEA - W.terrainH(p.x, p.z);
     this.swim = !this.zone && wdepth > 1.4 && p.y < SEA - 1.0;
@@ -229,7 +233,7 @@ export class Player {
     if (this.onGround && !this.swim && this.moving > 0.8) { this.stepAcc = (this.stepAcc || 0) + this.moving * dt; if (this.stepAcc > (this.sprint ? 1.9 : this.crouch ? 0.9 : 1.45)) { this.stepAcc = 0; G.audio && G.audio.step && G.audio.step(this); } }
     this.zone = W.zoneAt(p.x, p.z);
   }
-  groundAt(x, z, y) { return Math.max(G.world.groundH(x, z), G.build.groundAt(x, z, y)); }
+  groundAt(x, z, y) { return Math.max(G.world.groundH(x, z), G.build.groundAt(x, z, y), this.zone ? -1e9 : G.world.deckAt(x, z, y)); }
   updateStats(dt) {
     const W = G.world, p = this.pos;
     // 気温
@@ -245,6 +249,9 @@ export class Player {
     this.ambient = T;
     const ins = this.insul, coldB = 8 - ins.hypo * 0.15 - this.fort * 0.5, hotB = 32 + ins.hyper * 0.15 + this.fort * 0.5;
     this.temp = T; this.cold = T < coldB ? coldB - T : 0; this.heat = T > hotB ? T - hotB : 0;
+    if (this.bleedT > 0) { this.bleedT -= dt; this.hurt(1.3 * dt, 0, '出血', true); if (Math.random() < dt * 3) G.fx && G.fx.blood && G.fx.blood({ x: this.pos.x, y: this.pos.y + 1, z: this.pos.z }, [0, -1, 0], 2, 0.4); }
+    { const depth = SEA - this.pos.y, m = this.mount && G.cr.get(this.mount), deepOk = m && ABIL[m.sp] && ABIL[m.sp].deep; // 深海の水圧（v8）：バシロサウルス・モササウルスなら平気
+      if (!this.zone && this.under && depth > 55 && !deepOk) { this.hurt((depth - 50) * 0.18 * dt, 0, '水圧', true); if (!this.prN || G.t - this.prN > 8) { this.prN = G.t; G.ui.notify('深海の水圧で体が締めつけられる！（深海はバシロサウルスかモササウルスで）'); } } }
     if (this.poisonT > 0) { this.poisonT -= dt; this.hurt(1.6 * dt, 0, '毒', true); } if (this.burnT > 0) { this.burnT -= dt; this.hurt(2.6 * dt, 0, 'やけど', true); } if (this.shockT > 0) this.shockT -= dt;
     this.abyssHT = (this.abyssHT || 0) + dt; if (this.abyssHT > 0.5) { this.abyssHazard(this.abyssHT); this.abyssHT = 0; }
     let fdr = 0.055 * (1 + this.cold * 0.08), war = 0.085 * (1 + this.heat * 0.12);
@@ -275,7 +282,7 @@ export class Player {
     if (this.reloadT > 0) { this.reloadT -= dt; if (this.reloadT <= 0) this.finishReload(); }
     if (it && it.cat === 'struct' && !this.mount) G.build.updateGhost(this, it); else G.build.hideGhost();
     if (I.rotatePressed && it && it.cat === 'struct') G.build.rotateGhost();
-    if (this.mount) { if (I.attack && this.cd <= 0) this.mountAttack(); return; }
+    if (this.mount) { if (I.specialPressed) { const c = G.cr.get(this.mount); if (c && !riderSpecial(c, this)) G.ui.notify('この恐竜には特技がない'); } if (I.attack && this.cd <= 0) this.mountAttack(); return; }
     const fire = it && it.auto ? I.attack : I.attackPressed || (I.attack && (!it || it.cat === 'tool'));
     if (!fire || this.cd > 0) return;
     if (!it || it.cat === 'tool') return this.melee(held, it);
@@ -309,7 +316,7 @@ export class Player {
       useDur(); return;
     }
     if (tgt.k === 'cr') {
-      const c = tgt.o; const dmg = (it ? it.dmg : 8) * this.meleeMul * rnd(0.9, 1.1), tor = (it ? it.tor || 0 : 6) * this.meleeMul;
+      const c = tgt.o; const dmg = (it ? it.dmg : 8) * this.meleeMul * rnd(0.9, 1.1) * (this.courageT > G.t ? 1.25 : 1), tor = (it ? it.tor || 0 : 6) * this.meleeMul;
       const dir = [ray.d[0], 0, ray.d[2]];
       if (c.dead) { G.cr.harvestCarcass(c, hv || 'hand', hm, this); G.fx.blood(tgt.p, dir, 12, 0.9); useDur(); return; }
       G.cr.hit(c.id, { dmg, tor, from: G.code, fx: this.pos.x, fz: this.pos.z }); if (dmg > 3) G.fx.blood(tgt.p, dir, 10 + Math.min(14, dmg / 3), it && (it.hv === 'axe' || it.mdl === 'sword' || it.mdl === 'spear') ? 1.3 : 1); else G.fx.burst(tgt.p, [0.7, 0.1, 0.1], 6); G.fx.dmgText(tgt.p, dmg); useDur(); G.audio && G.audio.play('hit'); return;
@@ -373,8 +380,8 @@ export class Player {
     if (this.mst <= 0.5 && !this.mexh) { this.mexh = true; G.ui.notify(sp.fly && c.flying ? `😮‍💨 ${c.name || sp.n} のスタミナが切れた！ 地上に降ります` : `😮‍💨 ${c.name || sp.n} のスタミナが切れた！ 休ませると回復します`); }
     if (this.mexh && this.mst >= st.st * 0.3) this.mexh = false;
     const dash = I.sprint && !this.mexh && this.mst > 1;
-    let spd = (dash ? sp.spd[1] : sp.spd[0] * (this.mexh ? 1 : 1.3)) * st.sp; if (c.baby) spd = 0;
-    const cw = Inv.weight(c.inv || []); if (cw > st.wt) { spd = 0; if (!this.mowN || G.t - this.mowN > 6) { this.mowN = G.t; G.ui.notify(`🏋️ ${c.name || sp.n} は重量オーバーで動けない（${Math.round(cw)}/${Math.round(st.wt)}）`); } }
+    let spd = (dash ? sp.spd[1] : sp.spd[0] * (this.mexh ? 1 : 1.3)) * st.sp * spdMul(c); if (c.baby) spd = 0;
+    const cw = crWeight(c); if (cw > st.wt) { spd = 0; if (!this.mowN || G.t - this.mowN > 6) { this.mowN = G.t; G.ui.notify(`🏋️ ${c.name || sp.n} は重量オーバーで動けない（${Math.round(cw)}/${Math.round(st.wt)}）`); } }
     const moving = Math.abs(I.mz) + Math.abs(I.mx) > 0.2, big = Math.sqrt(Math.max(1, sp.r * scale));
     if (dash && moving) { this.mst = Math.max(0, this.mst - (st.st / 26) * dt); this.mrest = 1.2; }
     else if (!(sp.fly && c.flying)) { this.mrest = (this.mrest || 0) - dt; if (this.mrest <= 0) this.mst = Math.min(st.st, this.mst + (st.st / 16) * dt); }
@@ -386,6 +393,7 @@ export class Player {
     const fx = Math.sin(c.ry), fz = Math.cos(c.ry); let move = want !== 0 ? want : (Math.abs(I.mx) > 0.15 ? 0.5 : 0);
     const heavy = Math.sqrt(Math.max(1, (sp.h || 2) * scale / 2.5)); // 大型ほど重くゆっくり加速
     c.vx = (c.vx || 0) + (fx * spd * move - (c.vx || 0)) * Math.min(1, dt * 4 / heavy); c.vz = (c.vz || 0) + (fz * spd * move - (c.vz || 0)) * Math.min(1, dt * 4 / heavy);
+    if (this.mountDash) { const md = this.mountDash; md.t -= dt; c.vx = fx * md.spd; c.vz = fz * md.spd; if (md.t <= 0) this.mountDash = null; } // 飛びかかり・突進
     c.x += c.vx * dt; c.z += c.vz * dt; c.spdNow = Math.hypot(c.vx, c.vz);
     const gnd = Math.max(W.groundH(c.x, c.z), G.build.groundAt(c.x, c.z, c.y));
     if (sp.fly) {
@@ -408,7 +416,7 @@ export class Player {
     const pos = { x: c.x, y: c.y, z: c.z }; W.collide(pos, (sp.r || 1) * scale * 0.7, (sp.r || 1) * scale); G.build.collide(pos, (sp.r || 1) * scale * 0.7, c.y + 0.4, c.y + (sp.h || 2) * scale, true); c.x = pos.x; c.z = pos.z;
     const seat = G.cr.seatPos(c); this.pos.x = seat.x; this.pos.y = seat.y; this.pos.z = seat.z; this.vel.x = c.vx; this.vel.z = c.vz; this.moving = 0;
     this.zone = W.zoneAt(c.x, c.z); this.swim = false; this.under = !this.zone && this.pos.y + 1.2 < SEA;
-    if (this.zone && this.zone.kind === 'cave' && (sp.r || 1) * scale > 1.0) { G.ui.notify('この恐竜は洞窟に入れない'); this.dismount(true); }
+    if (this.zone && this.zone.kind === 'cave' && (sp.r || 1) * scale > (ABIL[c.sp] && ABIL[c.sp].cave ? 1.6 : 1.0)) { G.ui.notify('この恐竜は洞窟に入れない'); this.dismount(true); }
   }
   mountAttack() {
     const c = G.cr.get(this.mount); if (!c) return; const sp = SPECIES[c.sp]; this.cd = sp.atk.cd * 0.9; this.atkT = 0.3;

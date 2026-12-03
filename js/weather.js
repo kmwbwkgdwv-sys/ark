@@ -13,6 +13,14 @@ export const WEATHER = {
   fog: { n: '霧', ic: '🌫️', cloud: 0.6, sun: 0.55, fog: 0.22, temp: -2, pr: 0, wind: 0.3 },
 };
 
+// バイオームの天気の目標値（dT：気温の上下）
+const REGW = {
+  squall: { cloud: 0.96, sun: 0.3, fog: 0.5, pr: 1.0, wind: 1.7, dT: -3 },
+  swampfog: { cloud: 0.7, sun: 0.5, fog: 0.16, pr: 0, wind: 0.25, dT: -1 },
+  blizzard: { cloud: 1.0, sun: 0.22, fog: 0.2, pr: 1.0, wind: 2.6, dT: -12 },
+  heat: { cloud: 0.55, sun: 1.0, fog: 0.42, pr: 0.9, wind: 0.8, dT: 8 },
+  gale: { cloud: 0.8, sun: 0.6, fog: 0.7, pr: 0.1, wind: 2.8, dT: -4 },
+};
 export class Weather {
   constructor() { this.type = 'clear'; this.cur = { ...WEATHER.clear }; this.timer = 200; this.flash = 0; this.thunder = []; this.windDir = 0.6; }
   hostTick(dt) {
@@ -30,20 +38,31 @@ export class Weather {
       const slot = G.game && G.game.now ? Math.floor(G.game.now() / 140000) : 0, hsh = Math.abs(Math.sin(slot * 12.9898) * 43758.5453) % 1, next = d < ABYSS.r + 60 ? ['acid', 'heat', 'fog', 'acid', 'calm', 'fog'][Math.floor(hsh * 6)] : null;
       if (next !== this.abyss) { if (next && next !== 'calm' && G.ui) G.ui.notify({ acid: '深淵の島に酸性雨が降り始めた！ 良い防具でないと体がとける', heat: '深淵の島を熱波が襲う！ 耐暑の防具が必要', fog: '視界を奪う濃霧が立ちこめた' }[next], 'warn'); this.abyss = next; }
       if (this.abyss === 'acid' && this.type === 'clear') this.cur.cloud = Math.max(this.cur.cloud, 0.85); }
+    // v8：バイオームごとの天気（同じ時刻なら全員同じ）：熱帯のスコール・沼地の濃霧・雪山の吹雪・火山の熱波と灰・山の強風
+    { const L = this.local(); let kind = null;
+      if (!L.zone && G.game && G.game.now) { const slot = Math.floor(G.game.now() / 180000), hh = (k) => Math.abs(Math.sin(slot * 12.9898 + k * 78.233) * 43758.5453) % 1;
+        if (L.b === B.BEACH || L.b === B.FOREST) kind = hh(1) < 0.3 ? 'squall' : null; else if (L.b === B.SWAMP) kind = hh(2) < 0.65 ? 'swampfog' : null;
+        else if (L.b === B.SNOW) kind = hh(3) < 0.5 ? 'blizzard' : null; else if (L.b === B.VOLCANO) kind = hh(4) < 0.45 ? 'heat' : null; else if (L.b === B.MOUNTAIN) kind = hh(5) < 0.3 ? 'gale' : null; }
+      if (this.abyssNear > 0.3) kind = null;
+      const R = this.reg || (this.reg = { kind: null, k: 0 });
+      if (kind !== R.kind) { if (kind && G.ui && G.started) G.ui.notify({ squall: 'スコールが降ってきた！', swampfog: '沼地に濃い霧が立ちこめた', blizzard: '吹雪だ！ 毛皮の防具がないと凍える', heat: '熱波と火山灰！ 水分をこまめにとろう', gale: '山の強風が吹き荒れる' }[kind], 'warn'); if (kind || R.k <= 0.02) R.kind = kind; }
+      R.k = clamp(R.k + ((kind && kind === R.kind ? 1 : 0) - R.k) * Math.min(1, dt * 0.25), 0, 1);
+      const RT = REGW[R.kind]; if (RT && R.k > 0) for (const key of Object.keys(RT)) if (key in c) c[key] = lerp(c[key], RT[key], R.k * Math.min(1, dt * 2)); }
     if (this.type === 'storm' && c.pr > 0.6 && Math.random() < dt * 0.12) { this.flash = 1; this.thunder.push(rnd(0.4, 2.5)); }
+    if (this.reg && this.reg.kind === 'squall' && this.reg.k > 0.7 && Math.random() < dt * 0.05) { this.flash = 0.8; this.thunder.push(rnd(0.6, 2.2)); }
     for (let i = this.thunder.length - 1; i >= 0; i--) { this.thunder[i] -= dt; if (this.thunder[i] <= 0) { this.thunder.splice(i, 1); G.audio && G.audio.play('thunder'); } }
   }
   local() { const p = G.player; if (!p) return { b: B.GRASS, zone: null }; return { b: G.world.biomeAt(p.pos.x, p.pos.z), zone: p.zone, y: p.pos.y }; }
   localPrecip() {
     const L = this.local(); if (L.zone) return { kind: null, i: 0 };
     if (this.abyss === 'acid') return { kind: 'rain', i: 0.95, acid: true };
-    let i = this.cur.pr; if (G.player && G.build.sheltered(G.player.pos.x, G.player.pos.y, G.player.pos.z)) i *= 0.15;
+    let i = this.cur.pr; const rg = this.reg; if (rg && rg.k > 0 && REGW[rg.kind]) i = Math.max(i, (REGW[rg.kind].pr || 0) * rg.k); if (G.player && G.build.sheltered(G.player.pos.x, G.player.pos.y, G.player.pos.z)) i *= 0.15;
     if (L.b === B.VOLCANO) return { kind: 'ash', i: Math.max(0.3, i) };
     if (L.b === B.SNOW || (L.y || 0) > 95) return { kind: 'snow', i };
     return { kind: 'rain', i };
   }
   windVec() { const w = this.cur.wind; return [Math.cos(this.windDir) * w * 2, Math.sin(this.windDir) * w * 2]; }
-  tempDelta() { const L = this.local(); if (L.zone) return 0; return this.cur.temp * (L.b === B.SNOW ? 1.3 : 1); }
+  tempDelta() { const L = this.local(); if (L.zone) return 0; const rg = this.reg, rt = rg && REGW[rg.kind] ? (REGW[rg.kind].dT || 0) * rg.k : 0; return this.cur.temp * (L.b === B.SNOW ? 1.3 : 1) + rt; }
   render(R) { const P = this.localPrecip(); if (P.kind) R.drawPrecip(P.kind, P.i * (G.game && G.game.lite ? 0.35 : 1), this.windVec()); }
 }
 

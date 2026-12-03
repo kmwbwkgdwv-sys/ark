@@ -16,6 +16,7 @@ import { Decor } from './decor.js';
 import { Weather, Life, WEATHER } from './weather.js';
 import { applyLayout } from './layoutEditor.js';
 import { iconTick } from './icons.js';
+import { applySpecial } from './abilities.js';
 import { furCoat } from './anatomy.js';
 import { buildHeldItem } from './itemModels.js';
 import * as Inv from './inventory.js';
@@ -269,8 +270,8 @@ export class Game {
   // ---------- ネットワーク補助 ----------
   playerPositions() {
     const p = G.player, out = [];
-    if (p) out.push({ code: G.code, hpf: p.hp / (p.maxHp || 100), x: p.pos.x, y: p.pos.y, z: p.pos.z, dead: p.dead, mt: p.mount, crouch: p.crouch, area: this.areaOf(p.pos.x, p.pos.z), inWater: p.swim || p.under || (p.mount && (G.cr.get(p.mount) || {}).swimming) });
-    for (const r of G.remote.values()) if (r.ty > -900) out.push({ code: r.code, x: r.tx ?? r.x, y: r.ty ?? r.y, z: r.tz ?? r.z, dead: r.dead, mt: r.mt, crouch: r.crouch, area: r.area, inWater: r.inWater });
+    if (p) out.push({ code: G.code, hpf: p.hp / (p.maxHp || 100), x: p.pos.x, y: p.pos.y, z: p.pos.z, ry: p.yaw, dead: p.dead, mt: p.mount, crouch: p.crouch, area: this.areaOf(p.pos.x, p.pos.z), inWater: p.swim || p.under || (p.mount && (G.cr.get(p.mount) || {}).swimming) });
+    for (const r of G.remote.values()) if (r.ty > -900) out.push({ code: r.code, x: r.tx ?? r.x, y: r.ty ?? r.y, z: r.tz ?? r.z, ry: r.ry, dead: r.dead, mt: r.mt, crouch: r.crouch, area: r.area, inWater: r.inWater });
     return out;
   }
   areaOf(x, z) { const zn = this.world.zoneAt(x, z); if (!zn) return 's'; return zn.kind === 'cave' ? 'c' + zn.id : 'a' + zn.id; }
@@ -296,7 +297,8 @@ export class Game {
   onMsg(v) {
     const p = G.player;
     switch (v.t) {
-      case 'dmg': p.hurt(v.a, v.tor || 0, v.n); if (v.fx) p.addFx(v.fx); if (v.blur) G.ui.blur(); break;
+      case 'dmg': p.hurt(v.a, v.tor || 0, v.n); if (v.fx) p.addFx(v.fx); if (v.blur) G.ui.blur(); if (v.pin) { p.pinT = G.t + v.pin; G.ui.notify('押さえ込まれて動けない！'); } break;
+      case 'buff': if (v.k === 'courage') { p.courageT = G.t + v.d; G.ui.notify('勇気の咆哮：攻撃力アップ・受けるダメージダウン'); } break;
       case 'xp': p.addXp(v.n, false); break;
       case 'give': for (const s of Inv.deserialize(v.items)) p.giveStack(s); if (v.m) G.ui.notify(v.m); break;
       case 'note': G.ui.notify(v.m, v.lv ? 'lv' : ''); break;
@@ -316,7 +318,7 @@ export class Game {
       case 'eggTheft': C.eggTheft(e, e.from); break;
       case 'hit': C.applyHit(e); break; case 'carcass': C.applyCarcass(e); break; case 'feed': C.applyFeed(e); break; case 'take': C.applyTake(e); break; case 'narc': C.applyNarc(e); break;
       case 'cmd': C.applyCmd(e); break; case 'mount': { const c = C.get(e.id); if (!c || (c.rider && c.rider !== e.from) || !C.hasSaddle(c)) this.sendTo(e.from, { t: 'mountFail' }); else C.applyMount(e); break; }
-      case 'dismount': C.applyDismount(e); break; case 'grab': C.applyGrab(e); break; case 'rideAtk': C.applyRideAtk(e); break; case 'dinoGive': C.applyDinoGive(e); break;
+      case 'dismount': C.applyDismount(e); break; case 'grab': C.applyGrab(e); break; case 'rideAtk': C.applyRideAtk(e); break; case 'special': applySpecial(e); break; case 'dinoGive': C.applyDinoGive(e); break;
       case 'summon': this.startBoss(e.boss, e.ob, e.from); break;
       case 'egg': this.hostPlaceEgg(e.e); break; case 'takeEgg': this.hostTakeEgg(e.id, e.from); break;
     }
@@ -502,6 +504,12 @@ export class Game {
       if (b === B.SWAMP) { fogCol = mix3(fogCol, [0.42, 0.48, 0.38], 0.35); fogNear *= 0.5; fogFar *= 0.8; }
       if (flash > 0) { expo += flash * 2.2; skyTop = skyTop.map(v => v + flash * 0.5); skyHor = skyHor.map(v => v + flash * 0.4); fogCol = fogCol.map(v => v + flash * 0.3); }
       { const an = W.abyssNear || 0; if (an > 0) { const dense = W.abyss === 'fog' ? 1 : 0.55; fogCol = mix3(fogCol, W.abyss === 'acid' ? [0.36, 0.4, 0.3] : [0.42, 0.42, 0.46], an * 0.7); fogNear *= 1 - an * 0.85 * dense; fogFar *= 1 - an * (W.abyss === 'fog' ? 0.86 : 0.6); wave *= 1 + an * 1.6; } } // 深淵の島：荒れた海と濃い霧
+      { const rg = W.reg; if (rg && rg.k > 0.01) { const k = rg.k; // v8：バイオームの天気（スコール・沼の濃霧・吹雪・熱波と灰・強風）の見た目
+        if (rg.kind === 'swampfog') { fogCol = mix3(fogCol, [0.5, 0.56, 0.48], k * 0.6); fogNear *= 1 - k * 0.9; fogFar *= 1 - k * 0.78; }
+        else if (rg.kind === 'blizzard') { fogCol = mix3(fogCol, [0.8, 0.84, 0.9], k * 0.8); skyHor = mix3(skyHor, [0.75, 0.8, 0.86], k * 0.6); fogNear *= 1 - k * 0.93; fogFar *= 1 - k * 0.84; }
+        else if (rg.kind === 'heat') { fogCol = mix3(fogCol, [0.58, 0.34, 0.2], k * 0.65); skyHor = mix3(skyHor, [0.66, 0.38, 0.22], k * 0.55); skyTop = mix3(skyTop, [0.38, 0.24, 0.18], k * 0.5); fogFar *= 1 - k * 0.55; }
+        else if (rg.kind === 'squall') { fogFar *= 1 - k * 0.45; fogCol = grey(fogCol, k * 0.4); }
+        else if (rg.kind === 'gale') { fogFar *= 1 - k * 0.25; } } }
       if (camY < SEA - 0.2) { fogCol = [0.04, 0.18, 0.26]; fogNear = 1; fogFar = 45; }
     }
     // ライト

@@ -185,7 +185,22 @@ export const SPECIES = {
   SPECIES.wyv_poison = W('ポイズン・ワイバーン', 'p', [0x3a5a2a, 0xa8c060, 0x2a1a30], { breath: 'poison', bd: 11 });
   SPECIES.eel = { n: 'デンキウナギ', shape: 'fish', temper: 'aggressive', diet: 'carn', sc: 1, r: 0.6, h: 0.35, hp: 140, st: 200, fd: 800, wt: 60, me: 7, spd: [4, 11], tor: 300, atk: { r: 1.7, cd: 1.2, shock: 45 },
     tame: { u: 6, ei: 2, td: 0.005, kib: 1 }, tameable: false, swim: true, egg: null, xp: 12, drop: { meat: [1, 2] }, biome: {}, pack: [4, 7], col: [0x2a3438, 0x8ab8c8, 0xf0e040] }; }
+// v8：肩に乗せるカワウソ（川辺・海岸）と、洞窟の巨大ムカデ（酸で防具を溶かす）
+SPECIES.otter = { n: 'カワウソ', shape: 'mammal', temper: 'skittish', diet: 'carn', sc: 1.0, r: 0.35, h: 0.42, hp: 70, st: 150, fd: 900, wt: 40, me: 5, spd: [2.0, 7.5], tor: 60, amph: true,
+  atk: { r: 0.8, cd: 1.0 }, tame: { u: 6, ei: 2, td: 0.005, kib: 1 }, egg: null, xp: 8, drop: { meat: [1, 2], pelt: [1, 2] },
+  biome: { river: 1.8, beach: 0.5, swamp: 0.5 }, pack: [1, 2], lvCap: 80, col: [0x5a3f2a, 0xb89a78, 0x2a1a10], cave: true };
+SPECIES.arthro = { n: 'アースロプレウラ', shape: 'spider', temper: 'aggressive', diet: 'carn', sc: 1.0, r: 1.2, h: 0.9, hp: 450, st: 250, fd: 1500, wt: 220, me: 24, spd: [2.4, 7.5], tor: 350,
+  atk: { r: 2.2, cd: 1.1, acid: true }, tame: { u: 14, ei: 3, td: 0.004, kib: 2 }, ride: true, egg: null, xp: 22, drop: { meat: [3, 6], chitin: [8, 14] },
+  biome: { cave: 2.2, swamp: 0.25 }, pack: [1, 2], col: [0x3a2418, 0x6a3a20, 0xd8a040], cave: true };
 for (const [k, s] of Object.entries(SPECIES)) { s.id = k; if (s.tameable == null) s.tameable = !s.boss; }
+// v8：生息エリアの調整（仕様の分布に合わせる）と、採取の得意分野
+{ const B = (sp, o) => { if (SPECIES[sp]) Object.assign(SPECIES[sp].biome || (SPECIES[sp].biome = {}), o); };
+  B('rex', { grass: 0.12, mountain: 0.9 }); B('spino', { river: 1.6 }); B('raptor', { beach: 0.6 }); B('ankylo', { snow: 0.8 }); B('doed', { grass: 0.6 });
+  B('theri', { redwood: 1.2 }); B('argent', { redwood: 0.6 }); B('bary', { river: 2.4 });
+  if (SPECIES.allo) SPECIES.allo.pack = [3, 4]; // 3頭以上の群れ
+  if (SPECIES.trike) SPECIES.trike.gather = { berry: 4.5, thatch: 3 };
+  if (SPECIES.theri) SPECIES.theri.gather = { wood: 4.5, thatch: 3.5, fiber: 4, berry: 1.5, rare: 1 };
+  if (SPECIES.scorp) SPECIES.scorp.atk.tor = SPECIES.scorp.atk.tor || 35; if (SPECIES.spider) SPECIES.spider.atk.tor = SPECIES.spider.atk.tor || 22; }
 
 
 // 皮膚の模様 [種類(1縞 2斑点 3背中 4まだら), 細かさ, 強さ, 色(dark/accent/light)]

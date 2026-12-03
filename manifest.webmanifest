@@ -1,0 +1,16 @@
+{
+  "name": "PRIMAL ISLE 〜始原の島〜",
+  "short_name": "PRIMAL ISLE",
+  "description": "恐竜を従え、拠点を築き、島の謎に迫るサバイバルゲーム",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#05090c",
+  "theme_color": "#0b1a1f",
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

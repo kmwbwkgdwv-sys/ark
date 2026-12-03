@@ -36,6 +36,7 @@ berry('azul', 'アズールベリー', '🔵');
 berry('narco', 'ナルコベリー', '🍇', { tor: 7.5 });
 berry('stim', 'スティムベリー', '🍏', { tor: -7.5, wt: -3 });
 def('rawmeat', { n: '生肉', ic: '🥩', w: 0.1, st: 40, cat: 'food', fd: 10, hp: -3, sp: 600, to: 'spoiled', meat: 1, cookTo: 'cookmeat' });
+def('rareflower', { n: 'レアフラワー', ic: '🌺', w: 0.1, st: 100, cat: 'food', fd: 2, sta: 40, sp: 2400, to: 'spoiled' }); // v8：テリジノなどが採る珍しい花。食べるとスタミナ回復
 def('cookmeat', { n: '焼いた肉', ic: '🍖', w: 0.1, st: 30, cat: 'food', fd: 25, hp: 12, sp: 1500, to: 'spoiled' });
 def('prime', { n: '極上の生肉', ic: '🥓', w: 0.1, st: 20, cat: 'food', fd: 15, hp: -3, sp: 400, to: 'spoiled', meat: 2, cookTo: 'cookprime' });
 def('cookprime', { n: '焼いた極上肉', ic: '🍗', w: 0.1, st: 20, cat: 'food', fd: 50, hp: 25, sp: 1000, to: 'spoiled' });
