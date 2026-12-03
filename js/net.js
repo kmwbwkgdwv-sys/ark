@@ -159,7 +159,7 @@ export class Net {
   }
   async joinRoom(rc, code, name) {
     const meta = await this.db.get('rooms/' + rc + '/meta');
-    if (!meta || meta.closed) return { ok: false, msg: 'ルームが見つかりません' };
+    if (!meta || meta.closed) return { ok: false, msg: this.online ? 'ルームが見つかりません（コードの打ち間違いか、相手がルームを閉じた）' : 'オフラインのため、友達の島には入れません（Firebase の設定と「匿名」ログインを確認）' };
     if (meta.hb && this.now() - meta.hb > 60000) return { ok: false, msg: 'このルームのホストがいません（ホストがいるときに参加できます）' };
     const res = await this.db.transaction('rooms/' + rc + '/mem', (m) => { m = m || {}; if (!m[code] && Object.keys(m).length >= 4) return undefined; m[code] = { n: name, t: this.now() }; return m; });
     if (!res.committed) return { ok: false, msg: 'パーティーが満員です（最大4人）' };

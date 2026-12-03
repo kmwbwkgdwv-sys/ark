@@ -24,7 +24,7 @@ async function boot() {
   try { T.scene = new TitleScene($('#cv')); T.scene.onRoar = () => T.music && T.music.roarNow(0.7); frame(); } catch (e) { console.warn('title 3D', e); $('#title').classList.add('no3d'); }
   $('#tStatus').textContent = '接続中…';
   const online = await G.net.init(FIREBASE_CONFIG);
-  $('#tStatus').innerHTML = (online ? 'オンライン（Firebaseと同期）' : `オフライン（この端末のみに保存）${G.net.lastErr ? `<br><small>${G.net.lastErr}</small>` : ''}`) + '　<span class="dim">v8</span>';
+  $('#tStatus').innerHTML = (online ? 'オンライン（Firebaseと同期）' : `オフライン（この端末のみに保存）${G.net.lastErr ? `<br><small>${G.net.lastErr}</small>` : ''}`) + '　<span class="dim">v8.1</span>';
   const saved = localStorage.getItem(CODE_KEY); T.code = saved;
   if (saved) { $('#btnCont').classList.remove('hidden'); $('#contCode').textContent = '引き継ぎコード ' + fmtCode(saved); preloadChar(saved); } else $('#contCode').textContent = 'はじめての人は「新規ワールド作成」から';
   $('#btnNew').onclick = () => newGame();
@@ -72,8 +72,13 @@ function menu(m) {
 }
 const WIC = { clear: 'w_clear', cloudy: 'w_cloudy', rain: 'w_rain', storm: 'w_storm', fog: 'w_fog' };
 async function worldPanel() {
-  const p = panel(`<div class="tph">ワールドを選ぶ <small>SELECT WORLD</small><button class="x">閉じる</button></div><div class="tpb" id="twList"><div class="twr"><b>読み込み中…</b></div></div>
+  const p = panel(`<div class="tph">ワールドを選ぶ <small>SELECT WORLD</small><button class="x">閉じる</button></div>
+    <div class="tpb"><div class="tset troom"><h4>友達の島に入る（ルームコード）</h4>
+      <div class="row"><input id="tRoomIn" maxlength="7" placeholder="6文字のコード" autocomplete="off" autocapitalize="characters"><button id="btnRoomJoin">参加</button></div>
+      <div class="row"><small class="dim" id="tRoomMsg">${G.net.online ? '友達がゲーム内のメニュー「パーティー」で作ったコードを入れてください' : '<b style="color:#ffb070">オフラインです。</b>友達の島に入るには、全員がオンライン（Firebase）で遊んでいる必要があります' + (G.net.lastErr ? `<br>（${esc(G.net.lastErr)}）` : '')}</small></div></div>
+      <div id="twList" style="display:flex;flex-direction:column;gap:8px"><div class="twr"><b>読み込み中…</b></div></div></div>
     <div class="tpf"><div class="who" id="twWho"></div><button class="btnJoin" id="btnJoin" disabled>参加（JOIN）</button></div>`);
+  $('#btnRoomJoin').onclick = () => { uiSelect(); joinByRoom(); }; $('#tRoomIn').onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') joinByRoom(); };
   if (!T.ch && T.code) await preloadChar(T.code);
   $('#twWho').innerHTML = T.name ? `<b>${esc(T.name)}</b>${T.ch ? `　Lv ${T.ch.lvl || 1}` : ''}<br><small>選んだ島の神殿にあなたが立ちます</small>` : '';
   const code = T.code, acc = T.acc; const list = [{ wid: null, n: '自分の島', owner: true }];
@@ -92,7 +97,24 @@ function selectWorld(i) {
   const r = T.worlds && T.worlds[i]; if (!r) return; T.sel = r.wid;
   document.querySelectorAll('#twList .twr').forEach(b => b.classList.toggle('on', +b.dataset.i === i));
   if (T.scene) { if (T.ch) T.scene.setCharacter(T.ch); T.scene.setFocus(true); }
-  const j = $('#btnJoin'); j.disabled = false; j.textContent = r.live ? '合流（JOIN）' : '参加（JOIN）'; j.onclick = () => { uiSelect(); continueGame(T.code, r.wid); };
+  const j = $('#btnJoin'); j.disabled = false; j.textContent = r.live ? '合流（JOIN）' : '参加（JOIN）';
+  const who = $('#twWho'); let hb = who && who.querySelector('.hostOpt'); if (who && !hb) { hb = document.createElement('label'); hb.className = 'hostOpt'; hb.innerHTML = '<input type="checkbox" id="tHost"> 仲間を呼ぶ（ルームを開いてコードを出す）'; who.appendChild(hb); }
+  if (hb) hb.style.display = r.owner && G.net.online ? '' : 'none';
+  j.onclick = () => { uiSelect(); AFTER.host = !!(r.owner && $('#tHost') && $('#tHost').checked); continueGame(T.code, r.wid); };
+}
+// ルームコードで友達の島へ：先にコードを確かめてから、自分のキャラで起動してそのまま参加
+const AFTER = { room: null, host: false };
+async function joinByRoom() {
+  const msg = $('#tRoomMsg'), rc = cleanCode($('#tRoomIn').value);
+  if (!T.code) { msg.innerHTML = '<b style="color:#ffb070">先に「新規ワールド作成」でキャラクターを作ってください。</b>そのあとゲーム内のメニュー「パーティー」からも参加できます'; return; }
+  if (rc.length !== 6) { msg.textContent = '6文字のルームコードを入れてください'; return; }
+  if (!G.net.online) { msg.innerHTML = '<b style="color:#ffb070">オフラインのため参加できません。</b>Firebase の設定（js/config.js）と、Authentication の「匿名」ログインが有効か確認してください'; return; }
+  msg.textContent = '確認中…';
+  let m = null; try { m = await G.net.db.get('rooms/' + rc + '/meta'); } catch (e) { msg.textContent = '確認できませんでした：' + e.message; return; }
+  if (!m || m.closed) { msg.innerHTML = '<b style="color:#ffb070">ルームが見つかりません。</b>コードの打ち間違いか、相手がまだルームを作っていない・閉じた可能性があります'; return; }
+  if (m.hb && G.net.now() - m.hb > 60000) { msg.innerHTML = '<b style="color:#ffb070">相手がいま遊んでいません。</b>相手がゲームを開いている時に参加できます'; return; }
+  if (m.wid === T.code) { msg.textContent = 'これは自分の島のルームです。「自分の島」から参加してください'; return; }
+  msg.textContent = `${m.hostName || '友達'} の島に参加します…`; AFTER.room = rc; continueGame(T.code, null);
 }
 function settingsPanel() {
   const st = G.settings, q = st.lite ? 'lite' : String(st.quality ?? 1);
@@ -198,6 +220,8 @@ function start(code, name, ch, look, wid = null) {
       if (G.input.touch) document.body.classList.add('touchdev');
       await game.start(p);
       if (wid) { const r = await game.joinServer(wid).catch(e => ({ ok: false, msg: String(e) })); if (r && !r.ok) G.ui.notify(r.msg); }
+      if (AFTER.room) { const rc = AFTER.room; AFTER.room = null; const r = await game.joinParty(rc).catch(e => ({ ok: false, msg: String(e.message || e) })); if (r && !r.ok) { G.ui.notify(r.msg, 'warn'); G.ui.openPanel('party'); } } // タイトルでルームコードを入れた
+      else if (AFTER.host && G.net.online && !G.net.room) { AFTER.host = false; try { await game.createParty(); G.ui.openPanel('party'); } catch (e) { G.ui.notify('ルームを作れませんでした：' + e.message, 'warn'); } } // 仲間を呼ぶ
       G.ui.notify(`ようこそ、${name}。引き継ぎコードはメニュー（⚙️）でいつでも確認できます`, 'lv');
       if (!ch) setTimeout(() => G.ui.notify('まずは素手で木を叩いて「わら」と「木材」を集めよう（I でエングラム）'), 2500);
       else if (!ch.look) setTimeout(() => G.ui.notify('👤 ⚙️メニューの「見た目を変更」でキャラクターの見た目を選べます'), 4000);
