@@ -23,6 +23,8 @@ def('gunpowder', { n: '火薬', ic: '💥', w: 0.1, cat: 'res' });
 def('paste', { n: 'セメントペースト', ic: '🧪', w: 0.01, cat: 'res' });
 def('polymer', { n: 'ポリマー', ic: '🟣', w: 0.25, cat: 'res' });
 def('elec', { n: '電子部品', ic: '🔌', w: 0.1, cat: 'res' });
+def('abyssite', { n: '深淵鉱石', ic: '', w: 1, cat: 'res', desc: '深淵の島でしか採れない、紫に光る黒い鉱石。アセンダント装備の素材' });
+def('salt', { n: '保存塩', ic: '', w: 0.05, st: 100, cat: 'res', desc: '海岸の岩から採れる塩。保存箱に入れると、ワイバーンミルクが長持ちする' });
 def('gas', { n: 'ガソリン', ic: '⛽', w: 0.1, cat: 'res', fuel: 300, gasFuel: true });
 
 // ---- 食料 ---- fd:食料 wt:水分 hp:回復 tor:気絶値 sp:腐敗秒/個 to:腐敗後
@@ -48,6 +50,11 @@ def('medbrew', { n: '医療用ブリュー', ic: '🧉', w: 0.5, st: 100, cat: '
 def('narcotic', { n: '麻酔薬', ic: '💊', w: 0.1, st: 100, cat: 'food', tor: 40, narc: true });
 def('stimulant', { n: '興奮剤', ic: '💉', w: 0.1, st: 100, cat: 'food', tor: -40, wt: -10, stam: 30 });
 def('fegg', { n: '受精卵', ic: '🥚', w: 2, st: 1, cat: 'egg' });
+// ワイバーン：巣から奪う受精卵と、赤ちゃん専用のミルク
+def('wegg_f', { n: 'ファイア・ワイバーンの卵', ic: '', w: 3, st: 1, cat: 'egg', fert: 1, desc: '80〜90℃の高温で温めないと孵らない。焚き火10〜15個かエアコンで囲む' });
+def('wegg_l', { n: 'ライトニング・ワイバーンの卵', ic: '', w: 3, st: 1, cat: 'egg', fert: 1, desc: '80〜90℃の高温で温めないと孵らない。焚き火10〜15個かエアコンで囲む' });
+def('wegg_p', { n: 'ポイズン・ワイバーンの卵', ic: '', w: 3, st: 1, cat: 'egg', fert: 1, desc: '80〜90℃の高温で温めないと孵らない。焚き火10〜15個かエアコンで囲む' });
+def('wyv_milk', { n: 'ワイバーンミルク', ic: '', w: 0.1, st: 20, cat: 'food', fd: 4, wt: 3, sp: 1500, noFridge: 1, desc: '赤ちゃんワイバーンが食べられる唯一の食料。すぐ腐る（冷蔵庫は効かない）。保存箱に保存塩と一緒に入れると長持ち' });
 
 // ---- 道具・武器 ----
 const tool = (id, o) => def(id, { st: 1, cat: 'tool', w: 1, dur: 40, ...o });
@@ -59,6 +66,8 @@ tool('sickle', { n: '金属の鎌', ic: '🌙', dmg: 22, hv: 'sickle', hvm: 2, d
 tool('torch', { n: '松明', ic: '🔥', dmg: 4, hv: null, dur: 600, spd: 0.6, mdl: 'torch', light: true, w: 0.5 });
 tool('spear', { n: '槍', ic: '🔱', dmg: 16, dur: 40, spd: 0.65, range: 3.4, mdl: 'spear', w: 1.5 });
 tool('club', { n: '棍棒', ic: '🏏', dmg: 5, tor: 18, dur: 40, spd: 0.6, mdl: 'club', w: 1.5 });
+tool('sword_a', { n: 'アセンダントの剣', ic: '', dmg: 84, dur: 520, spd: 0.46, range: 3.2, mdl: 'sword', w: 3, desc: '深淵の遺跡の設計図でしか作れない最高ランクの剣' });
+tool('pick_a', { n: 'アセンダントのツルハシ', ic: '', dmg: 40, hv: 'pick', hvm: 3.6, dur: 900, spd: 0.5, mdl: 'pickm', w: 3, desc: '深淵の遺跡の設計図でしか作れない最高ランクのツルハシ' });
 tool('sword', { n: '金属の剣', ic: '🗡️', dmg: 42, dur: 120, spd: 0.5, range: 3, mdl: 'sword', w: 3 });
 tool('waterskin', { n: '水袋', ic: '💧', dur: 100, cat: 'water', cap: 100, mdl: 'skin', w: 0.5 });
 // 遠距離武器 rng: 弾速, ammo: 使用弾
@@ -87,9 +96,10 @@ const ARMOR = {
   chitin: { n: 'キチン', arm: 13, hypo: 0, hyper: 6, dur: 70, col: 0x3d4a3a, w: 3 },
   flak: { n: 'フラック', arm: 22, hypo: 0, hyper: 0, dur: 120, col: 0x7b8790, w: 4 },
 };
+ARMOR.asc = { n: 'アセンダント', arm: 34, hypo: 24, hyper: 24, dur: 300, col: 0x2e333a, w: 4, acid: 0.85 };
 const PIECE = { head: ['の帽子', '🧢'], chest: ['のシャツ', '👕'], hands: ['の手袋', '🧤'], legs: ['のズボン', '👖'], feet: ['のブーツ', '🥾'] };
 for (const [mat, a] of Object.entries(ARMOR)) for (const s of SLOTS) {
-  const nm = mat === 'chitin' || mat === 'flak' ? { head: 'の兜', chest: 'の胸当て', hands: 'の籠手', legs: 'の脚甲', feet: 'のブーツ' }[s] : PIECE[s][0];
+  const nm = mat === 'chitin' || mat === 'flak' || mat === 'asc' ? { head: 'の兜', chest: 'の胸当て', hands: 'の籠手', legs: 'の脚甲', feet: 'のブーツ' }[s] : PIECE[s][0];
   def(`${mat}_${s}`, { n: a.n + nm, ic: PIECE[s][1], st: 1, cat: 'armor', slot: s, arm: a.arm, hypo: a.hypo, hyper: a.hyper, dur: a.dur, col: a.col, w: a.w, mat });
 }
 
@@ -117,6 +127,7 @@ obj('st_forge', 'forge', '精錬炉', '🏭');
 obj('st_smithy', 'smithy', '鍛冶台', '⚒️');
 obj('st_fab', 'fab', 'ファブリケーター', '🖨️');
 obj('st_bin', 'bin', '保存箱', '🧊');
+obj('st_ac', 'ac', 'エアコン', '', { desc: 'まわりの温度を上げる（約+20℃）。ワイバーンの卵の孵化に。何台も並べられる' });
 export const TROPHY_SP = { raptor: 'ラプトル', carno: 'カルノタウルス', rex: 'ティラノサウルス', allo: 'アロサウルス', spino: 'スピノサウルス', giga: 'ギガノトサウルス', saber: 'サーベルタイガー', direwolf: 'ダイアウルフ', sarco: 'サルコスクス', mega: 'メガロドン', mosa: 'モササウルス', thyla: 'ティラコレオ', bary: 'バリオニクス', yuty: 'ユウティラヌス', dunkle: 'ダンクルオステウス' };
 for (const [sp, n] of Object.entries(TROPHY_SP)) obj('st_trophy_' + sp, 'trophy_' + sp, `アルファ・${n}のトロフィー`, '🏆', { w: 5, trophy: sp });
 
@@ -127,6 +138,10 @@ spc('art_pack', '群れのアーティファクト', '🐺', { art: 1 });
 spc('art_wis', '叡智のアーティファクト', '🔮', { art: 1 });
 spc('art_rock', '巨岩のアーティファクト', '🗿', { art: 1 });
 spc('art_fire', '炎のアーティファクト', '☄️', { art: 1 });
+spc('art_abyss', '深淵のアーティファクト', '', { art: 1, desc: '深淵の島の洞窟の最奥にある鍵。炎竜への挑戦に必要' });
+spc('bp_asc', 'アセンダント防具の設計図', '', { bp: ['asc_head', 'asc_chest', 'asc_hands', 'asc_legs', 'asc_feet'], desc: '使うとアセンダント防具（最高ランク）を作れるようになる' });
+spc('bp_sword_a', 'アセンダントの剣の設計図', '', { bp: ['sword_a'], desc: '使うとアセンダントの剣を作れるようになる' });
+spc('bp_pick_a', 'アセンダントのツルハシの設計図', '', { bp: ['pick_a'], desc: '使うとアセンダントのツルハシを作れるようになる' });
 spc('trib_claw', 'ラプトルの爪', '🪝');
 spc('trib_sarco', 'サルコスクスの鱗皮', '🐊');
 spc('trib_saber', 'サーベルタイガーの牙', '🐯');
@@ -165,6 +180,11 @@ for (const p of Object.keys(PARTS)) R(`st_wood_${p}`, p === 'gate' || p === 'gat
 R('arrow_t', 1, { arrow_s: 1, narcotic: 1 }, null, 12, 6, 0.5, 2);
 R('saddle_parasaur', 1, { hide: 70, fiber: 30 }, null, 12, 8, 4, 10);
 R('st_bin', 1, { stone: 30, wood: 30, thatch: 20, fiber: 15 }, null, 12, 5, 3, 5);
+R('st_ac', 1, { ingot: 80, elec: 15, polymer: 10, paste: 20 }, 'fab', 52, 18, 6, 20);
+// アセンダント（深淵の遺跡の設計図で覚える。スキルボードには出ない）
+for (const s of ['head', 'chest', 'hands', 'legs', 'feet']) R(`asc_${s}`, 1, { abyssite: s === 'chest' ? 30 : s === 'legs' ? 25 : 12, ingot: s === 'chest' ? 60 : 30, polymer: 15, crystal: 20 }, 'fab', 60, 0, 6, 30);
+R('sword_a', 1, { abyssite: 25, ingot: 40, hide: 20, crystal: 10 }, 'fab', 60, 0, 6, 30);
+R('pick_a', 1, { abyssite: 20, ingot: 30, wood: 10, crystal: 10 }, 'fab', 60, 0, 6, 30);
 R('st_bed', 1, { wood: 15, thatch: 80, hide: 30, fiber: 40 }, null, 14, 6, 4, 6);
 R('st_cookpot', 1, { stone: 75, thatch: 15, wood: 10, flint: 5 }, null, 14, 8, 4, 8);
 R('st_forge', 1, { stone: 125, flint: 5, hide: 65, wood: 20 }, null, 15, 10, 5, 10);
@@ -254,5 +274,19 @@ export const STATIONS = { campfire: '焚き火', mortar: 'すり鉢', cookpot: '
 export const ENGRAMS = [];
 { const seen = new Set(); for (const r of RECIPES) { if (seen.has(r.out)) continue; seen.add(r.out); if (r.ep > 0 || r.lv === 1 && !r.st) ENGRAMS.push(r); } }
 export const STARTER_ENGRAMS = ['pick_s', 'torch'];
+// エングラムの前提条件（上位の設計図を覚えるには下位が必要）。存在しない／前提の方が必要レベルが高いものは自動で外す
+export const PREREQ = {};
+{ const add = (o, ...pre) => { PREREQ[o] = (PREREQ[o] || []).concat(pre); };
+  add('axe_s', 'pick_s'); add('pick_m', 'pick_s'); add('axe_m', 'axe_s'); add('sickle', 'pick_m'); add('sword', 'pick_m'); add('club', 'spear');
+  add('bow', 'spear'); add('arrow_s', 'bow'); add('arrow_t', 'arrow_s', 'narcotic'); add('xbow', 'bow'); add('bola', 'sling'); add('pistol', 'gunpowder'); add('bullet_s', 'pistol'); add('rifle', 'pistol'); add('bullet_r', 'rifle'); add('dart_t', 'rifle', 'narcotic'); add('ar', 'rifle'); add('bullet_a', 'ar');
+  for (const sl of ['head', 'chest', 'hands', 'legs', 'feet']) { add(`hide_${sl}`, `cloth_${sl}`); add(`fur_${sl}`, `hide_${sl}`); add(`chitin_${sl}`, `hide_${sl}`); add(`flak_${sl}`, `chitin_${sl}`); }
+  const prev = { wood: 'thatch', stone: 'wood', metal: 'stone' };
+  for (const m of ['thatch', 'wood', 'stone', 'metal']) { const b = `st_${m}_`; add(b + 'wall', b + 'found'); add(b + 'doorframe', b + 'wall'); add(b + 'door', b + 'doorframe'); add(b + 'ceil', b + 'wall'); add(b + 'ramp', b + 'found'); add(b + 'pillar', b + 'found'); add(b + 'window', b + 'wall'); add(b + 'gateway', b + 'wall'); add(b + 'gate', b + 'gateway');
+    if (prev[m]) add(b + 'found', `st_${prev[m]}_found`); }
+  add('st_torch', 'torch'); add('st_mortar', 'st_campfire'); add('narcotic', 'st_mortar'); add('spark', 'st_mortar'); add('stimulant', 'st_mortar'); add('paste', 'st_mortar'); add('gunpowder', 'spark');
+  add('st_forge', 'st_campfire'); add('st_smithy', 'st_forge'); add('st_cookpot', 'st_campfire'); add('kib_b', 'st_cookpot'); add('kib_q', 'kib_b'); add('kib_p', 'kib_q'); add('medbrew', 'st_cookpot');
+  add('st_fab', 'st_smithy'); add('polymer', 'st_fab'); add('elec', 'st_fab'); add('st_box_l', 'st_box_s'); add('st_bin', 'st_box_s');
+  const E = new Map(ENGRAMS.map(r => [r.out, r]));
+  for (const k of Object.keys(PREREQ)) { const r = E.get(k); PREREQ[k] = r ? [...new Set(PREREQ[k])].filter(q => E.has(q) && E.get(q).lv <= r.lv && q !== k) : []; if (!PREREQ[k].length) delete PREREQ[k]; } }
 
 export function item(id) { return ITEMS[id] || { id, n: id, ic: '❔', w: 0, st: 1, cat: 'misc' }; }

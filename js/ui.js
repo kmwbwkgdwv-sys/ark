@@ -2,7 +2,7 @@
 import { G } from './state.js';
 import { openLookEditor } from './charEditor.js';
 const WEATHER_IC = { cloudy: '☁️', rain: '🌧️', storm: '⛈️', fog: '🌫️' };
-import { ITEMS, item, RECIPES, ENGRAMS, SLOTS, SLOT_N, STATIONS } from './data/items.js';
+import { ITEMS, item, RECIPES, ENGRAMS, PREREQ, SLOTS, SLOT_N, STATIONS } from './data/items.js';
 import { SPECIES, calcStats, STAT_KEYS, STAT_N, tameFoodValue, canEat, MAX_TAME_LV, tameXpNeed } from './data/species.js';
 import { NOTES } from './data/notes.js';
 import { xpNeed, PSTAT, MAX_LV } from './player.js';
@@ -35,16 +35,25 @@ const fmtT = (s) => s >= 3600 ? `${Math.floor(s / 3600)}時間${Math.floor(s % 3
 const itemMat = (id) => !id ? 'cloth' : /metal|ingot|pick_m|axe_m|sword|pistol|rifle|^ar$|bullet|flak|sickle|xbow|gas|elec|polymer|crest|trib|art_/.test(id) ? 'metal' : /stone|flint|obsidian|crystal|keratin|chitin|charcoal|spark|gunpowder|paste|pick_s|axe_s|egg/.test(id) ? 'stone' : /wood|thatch|torch|spear|club|bow|arrow|st_box|st_bed|saddle/.test(id) ? 'wood' : 'cloth';
 export class UI {
   constructor() {
-    setTimeout(() => { const w = document.querySelector('[data-btn="whistle"]'); if (w) w.innerHTML = pict('whistle'); }, 0);
+    setTimeout(() => { // メニューとタッチボタンも絵文字をやめてピクトグラムに
+      const set = (sel, k) => { const el = document.querySelector(sel); if (!el) return; const badge = el.querySelector('span'); el.innerHTML = pict(k); if (badge) el.append(badge); };
+      set('[data-btn="whistle"]', 'whistle'); set('[data-ui="inv"]', 'inv'); set('[data-ui="skills"]', 'm_sk'); set('[data-ui="map"]', 'm_map'); set('[data-ui="journal"]', 'm_note'); set('[data-ui="party"]', 'm_party'); set('[data-ui="menu"]', 'm_menu'); set('[data-ui="cam"]', 'b_cam');
+      set('[data-btn="attack"]', 'b_atk'); set('[data-btn="use"]', 'stay'); set('[data-btn="jump"]', 'b_jump'); set('[data-btn="sprint"]', 'b_sprint'); set('[data-btn="crouch"]', 'b_crouch'); set('[data-btn="reload"]', 'b_reload'); set('[data-btn="rotate"]', 'b_rotate'); set('[data-btn="cam"]', 'b_cam'); set('[data-btn="grab"]', 'b_grab');
+    }, 0);
     G.ui = this; this.open = null; this.sel = null; this.tab = 'inv'; this.hudT = 0; this.floats = []; this.noteQ = []; this.chat = []; this.craftFilter = '';
     this.panel = $('#panel'); this.modal = $('#modal');
-    this.panel.addEventListener('input', (e) => { if (e.target.id !== 'invSearch') return; this.q = e.target.value; const pos = e.target.selectionStart; this.render(); const i = $('#invSearch'); if (i) { i.focus(); i.setSelectionRange(pos, pos); } });
+    this.panel.addEventListener('input', (e) => { if (e.target.id === 'engSearch') { this.engQ = e.target.value; const pos = e.target.selectionStart; this.render(); const i = $('#engSearch'); if (i) { i.focus(); i.setSelectionRange(pos, pos); } return; } if (e.target.id !== 'invSearch') return; this.q = e.target.value; const pos = e.target.selectionStart; this.render(); const i = $('#invSearch'); if (i) { i.focus(); i.setSelectionRange(pos, pos); } });
     // カーソルを合わせると詳細ウィンドウ
     this.panel.addEventListener('mouseover', (e) => { const c = e.target.closest('.cell[data-u], .eqc.on'); if (!c) return this.hideTip(); this.showTip(c, e); });
     this.panel.addEventListener('mouseleave', () => this.hideTip());
-    this.panel.addEventListener('click', (e) => this.onClick(e)); this.modal.addEventListener('click', (e) => this.onClick(e));
+    this.panel.addEventListener('click', (e) => this.onClick(e));
+    this.panel.addEventListener('pointerover', (e) => { if (e.pointerType !== 'mouse') return; const t = e.target.closest('.egT'); const info = this.panel.querySelector('.egInfo'); if (!info) return; const id = t ? t.dataset.o : null; if (id === (this.engHover || null)) return; this.engHover = id; info.innerHTML = this.engInfo(id || this.engSel); this.engLinks(); });
+    this.panel.addEventListener('dblclick', (e) => { const t = e.target.closest('.egT'); if (!t) return; const r = ENGRAMS.find(x => x.out === t.dataset.o); if (r && this.engState(r) === 'c' && G.player.learn(r.out)) { this.engFx = r.out; this.engSel = r.out; this.render(); } }); this.modal.addEventListener('click', (e) => this.onClick(e));
     $('#hotbar').addEventListener('click', (e) => { const s = e.target.closest('[data-hot]'); if (s) { G.player.sel = +s.dataset.hot; this.renderHotbar(true); } });
-    document.querySelectorAll('[data-ui]').forEach(b => b.addEventListener('click', (e) => { e.stopPropagation(); this.handleKeys({ [b.dataset.ui]: true }); }));
+    document.querySelectorAll('[data-ui]').forEach(b => b.addEventListener('click', (e) => { e.stopPropagation(); if (b.dataset.ui === 'cam') { G.input && G.input.press.add('btn:cam'); return; } this.handleKeys({ [b.dataset.ui]: true }); }));
+    // スマホ：どの画面からでも必ず戻れる「閉じる」ボタンと、端末の戻る操作
+    { const mc = document.getElementById('mClose'); if (mc) mc.addEventListener('click', (e) => { e.stopPropagation(); this.closeAll(); }); }
+    addEventListener('popstate', () => { if (this._ignorePop) { this._ignorePop = false; return; } if (this.open || !this.modal.classList.contains('hidden')) this.closeAll(true); });
     const mm = $('#minimap'); if (mm) { mm.addEventListener('click', (e) => { e.stopPropagation(); if (!(this.open && this.open.kind === 'map')) this.openPanel('map'); }); mm.addEventListener('touchstart', (e) => { e.stopPropagation(); }, { passive: true }); }
     this.buildHotbar();
   }
@@ -79,14 +88,20 @@ export class UI {
     if (k.chat && !this.open) { this.openPanel('party'); setTimeout(() => { const i = $('#chatIn'); i && i.focus(); }, 50); }
   }
   openPanel(kind, data = {}) {
-    this._wasOpen = !!this.open; this.open = { kind, ...data }; this.sel = null; if (kind === 'inv' && !data.keepTab) this.tab = data.tab || 'inv';
+    this._wasOpen = !!this.open; this.open = { kind, ...data }; document.body.classList.add('panelOpen'); if (!this._hist) { try { history.pushState({ p: 1 }, ''); this._hist = true; } catch { } } this.sel = null; if (kind === 'inv' && !data.keepTab) this.tab = data.tab || 'inv';
     this.panel.classList.remove('hidden'); G.input.uiBlock = true; if (document.pointerLockElement) document.exitPointerLock();
     this.render(); G.audio && G.audio.play(this._wasOpen ? 'tab' : 'uiOpen');
   }
-  close() { this.hideTip(); if (this.open) G.audio && G.audio.play('uiClose'); this.open = null; this.panel.classList.add('hidden'); this.panel.innerHTML = ''; this.modal.classList.add('hidden'); G.input.uiBlock = false; this.sel = null; }
+  closeAll(fromBack = false) { this._fromBack = fromBack; if (!this.modal.classList.contains('hidden') && !this.open) { this.modal.classList.add('hidden'); this.modal.innerHTML = ''; document.body.classList.remove('panelOpen'); } else this.close(); this._fromBack = false; }
+  close() { this.hideTip(); if (this.open) G.audio && G.audio.play('uiClose'); document.body.classList.remove('panelOpen'); if (this._hist && !this._fromBack) { this._hist = false; this._ignorePop = true; try { history.back(); } catch { } } this._hist = false; this.open = null; this.panel.classList.add('hidden'); this.panel.innerHTML = ''; this.modal.classList.add('hidden'); G.input.uiBlock = false; this.sel = null; }
   // 選んでいるアイテムの素材に合わせた音
   itemSnd(v = 1) { if (!G.audio) return; const st = this.selStack ? this.selStack() : null; G.audio.play('item', v, 1, { mat: itemMat(st && st.id) }); }
-  openTaming(c) { this.openPanel('inv', { cont: { k: 'tame', id: c.id }, tab: 'cont' }); }
+  openTaming(c) {
+    const S = SPECIES[c.sp]; if (S && S.wyvern) { // ワイバーンは直接テイムできない：メスならミルクを搾れる
+      this.modalHtml(`<h3>${esc(G.cr.label(c))}</h3><p>ワイバーンは気絶させてもテイムできません。<br>巣から受精卵を奪い、80〜90℃で孵して育てましょう。</p>${c.sex === 'F' ? `<p>${c.milked ? 'このメスからはもう搾りました。' : 'メスなので、ワイバーンミルクを搾れます（2〜4個）。'}</p>` : '<p>オスなのでミルクは搾れません。</p>'}<div class="mrow" style="justify-content:center">${c.sex === 'F' && !c.milked ? `<button data-m="milk" data-id="${c.id}" class="primary">ミルクを搾る</button>` : ''}<button data-m="close">閉じる</button></div>`);
+      this.modal.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { if (b.dataset.m === 'milk') G.net.ev({ t: 'milk', id: b.dataset.id, from: G.code }, (e) => G.cr.milkWyvern(e.id, e.from)); this.modal.classList.add('hidden'); this.modal.innerHTML = ''; G.input.uiBlock = false; });
+      return; }
+    this.openPanel('inv', { cont: { k: 'tame', id: c.id }, tab: 'cont' }); }
   openCreature(c) { this.openPanel('creature', { id: c.id }); }
   openStruct(id) { const s = G.build.st.get(id); if (!s) return; if (CONTAINER[s.t]) this.openPanel('inv', { cont: { k: 'st', id }, tab: 'cont' }); else this.openPanel('struct', { id }); }
   openDrop(id) { this.openPanel('inv', { cont: { k: 'drop', id }, tab: 'cont' }); }
@@ -115,6 +130,7 @@ export class UI {
     L.push(o('passive', '受動', 'aggr', 'passive', c.aggr === 'passive'), o('neutral', '中立', 'aggr', 'neutral', c.aggr === 'neutral'), o('aggressive', '攻撃的', 'aggr', 'aggressive', c.aggr === 'aggressive'));
     L.push(o('inv', '持ち物', 'inv'), o('stats', `能力値${(c.pend || 0) > 0 ? ' +' + c.pend : ''}`, 'stat', null, false, (c.pend || 0) > 0 ? 'hot' : ''), o('name', '名前', 'name'));
     if (!c.baby) L.push(o('mate', `交配${c.mate ? 'ON' : 'OFF'}`, 'mate', String(!c.mate), c.mate));
+    if (c.owner === G.code) L.push(o('m_party', `トライブ共有${c.shared ? 'ON' : 'OFF'}`, 'shared', String(!c.shared), !!c.shared)); // ONにすると、自分がいなくても仲間が遊んでいる間は出てくる（拠点の防衛・誰でも乗れる）
     if (c.baby) L.push(o('cuddle', 'なでる', 'cuddle'));
     const st = calcStats(c), hp = G.isHost ? c.hp / st.hp : (c.hpPct ?? c.hp / st.hp);
     const h = this.wheelHtml(esc(c.name || s.n), `${s.n} Lv${c.lv}<br>❤️${Math.round(hp * 100)}%　🍖${Math.round(c.fd / st.fd * 100)}%`, L);
@@ -158,9 +174,10 @@ export class UI {
       case 'whistle': this.modal.classList.add('hidden'); if (!this.open) G.input.uiBlock = false; G.game.whistle(d.c, true); return;
       case 'tameNameOk': { const v = ($('#tameNameIn') || {}).value || ''; const id = this.nameTameId; if (id && v.trim()) G.net.ev({ t: 'cmd', id, cmd: 'name', val: v.trim().slice(0, 16), from: G.code }, (e) => G.cr.applyCmd(e)); this.modal.classList.add('hidden'); if (!this.open) G.input.uiBlock = false; if (v.trim()) this.notify(`🦖 「${v.trim().slice(0, 16)}」と名付けた`); return; }
       case 'tab': this.tab = d.t; this.sel = null; break;
+      case 'goPanel': this.openPanel(d.k); return;
       case 'engF': this.engF = d.f; break;
       case 'engOnly': this.engOnly = !this.engOnly; break;
-      case 'use': { const s = this.selStack(); if (!s) break; const it = item(s.id); if (it.cat === 'armor') p.equip(s.u); else if (it.cat === 'food') p.consume(s); else if (it.cat === 'water') { if (s.d > 0.05) { s.d = Math.max(0, s.d - 0.25); p.wa = Math.min(p.maxWa, p.wa + 25); } } break; }
+      case 'use': { const s = this.selStack(); if (!s) break; const it = item(s.id); if (it.bp) { for (const o of it.bp) p.eng.add(o); Inv.removeStack(p.inv, s.u, 1); this.notify(`設計図を使った：${it.bp.map(o => item(o).n).join('・')}をファブリケーターで作れるようになった`, 'lv'); G.audio && G.audio.play('unlock'); } else if (it.cat === 'armor') p.equip(s.u); else if (it.cat === 'food') p.consume(s); else if (it.cat === 'water') { if (s.d > 0.05) { s.d = Math.max(0, s.d - 0.25); p.wa = Math.min(p.maxWa, p.wa + 25); } } break; }
       case 'hot': { const s = this.selStack(); if (s && this.sel.src === 'p') p.setHot(+d.i, s.u); this.renderHotbar(true); break; }
       case 'drop': { const s = this.selStack(); if (s && this.sel.src === 'p') { p.drop(s.u, d.all ? null : 1); if (!p.inv.find(x => x.u === s.u)) this.sel = null; } break; }
       case 'unequip': p.unequip(d.s); break;
@@ -169,8 +186,8 @@ export class UI {
       case 'takeAll': this.takeAll(); break;
       case 'sort': Inv.sortInv(p.inv); break;
       case 'craft': { const r = RECIPES[+d.r]; const n = d.n === 'max' ? 999 : +d.n; if (cont && cont.k === 'st') { const s = G.build.st.get(cont.id); if (!s) break; if (['cookpot', 'fab'].includes(s.t) && !s.on) { this.notify('火を点けて（電源を入れて）ください'); break; } const made = p.craft(r, n, s.inv, cont.id); if (made) G.game.netStructUpdate(cont.id, { inv: Inv.serialize(s.inv) }); } else p.craft(r, n); break; }
-      case 'learn': p.learn(d.o); break;
-      case 'engSel': this.engSel = d.o; break;
+      case 'learn': if (p.learn(d.o)) { this.engFx = d.o; this.engSel = d.o; } break;
+      case 'engSel': if (this.engSel === d.o && this._engTap && performance.now() - this._engTap < 380 && this.engState(ENGRAMS.find(r => r.out === d.o) || {}) === 'c') { if (p.learn(d.o)) this.engFx = d.o; } this.engSel = d.o; this.engHover = null; this._engTap = performance.now(); break;
       case 'stat': p.levelStat(d.k); break;
       case 'toggleOn': { const s = G.build.st.get(cont ? cont.id : o.id); if (!s) break; if (!s.on && !G.build.hasFuel(s)) { this.notify('燃料がありません（' + (s.t === 'fab' ? 'ガソリン' : '木材・わら・スパークパウダー') + '）'); break; } G.game.netStructUpdate(cont ? cont.id : o.id, { on: !s.on }); break; }
       case 'demolish': if (confirm('取り壊しますか？（素材の半分が戻ります）')) { G.build.demolish(cont ? cont.id : o.id); this.close(); return; } break;
@@ -248,6 +265,7 @@ export class UI {
     const ns = this.panel.querySelector('.scrollKeep'); if (ns) ns.scrollTop = top; const ns2 = this.panel.querySelector('.scrollKeep2'); if (ns2) ns2.scrollTop = top2;
     if (keepChat != null) { const i = $('#chatIn'); if (i) { i.value = keepChat; i.focus(); } }
     if (o.kind === 'map') this.drawMap();
+    if (this.panel.querySelector('.egGrid')) { this.engHover = null; const pk = this.panel.querySelector('.egT.sel') || this.panel.querySelector('.egT[data-pick]'); if (pk && pk.dataset.pick) pk.classList.add('sel'); requestAnimationFrame(() => this.engLinks()); }
     if (o.kind === 'party') { const i = $('#chatIn'); if (i) i.onkeydown = (e) => { if (e.key === 'Enter') this.sendChat(); }; const cl = $('#chatLog'); if (cl) cl.scrollTop = 1e9; }
   }
   cell(s, src) {
@@ -275,7 +293,8 @@ export class UI {
   // 中央：3Dキャラクターと装備スロット・主なステータス
   rCharCol() {
     const p = G.player, key = JSON.stringify([p.equipColors(), p.look]);
-    let url = portraitURL(key, () => buildPlayer(p.equipColors(), p.look), humanBones());
+    const gg = G.game; let url = portraitURL(key, () => { if (gg && gg.pGeoKey !== key && gg.pDirty > 0) gg.refreshPlayerModel(true); const g0 = gg && gg.pGeo && gg.pGeoKey === key ? gg.pGeo : null; if (!g0) return buildPlayer(p.equipColors(), p.look); // ゲーム内の体の形を写して使う（作り直さない）
+      const q = Object.create(Object.getPrototypeOf(g0)); Object.assign(q, g0); q.p = g0.p.slice(); return q; }, humanBones());
     const slot = (s) => { const e = p.eq[s]; return `<div class="eqc${e ? ' on' : ''}" ${e ? `data-a="unequip" data-s="${s}" title="${esc(item(e.id).n)}（タップで外す）"` : `title="${SLOT_N[s]}"`}>${e ? `${iconHTML(e.id)}<i class="dur" style="width:${Math.round(e.d * 100)}%"></i>` : `<span class="dim">${SLOT_N[s]}</span>`}</div>`; };
     const ins = p.insul;
     return `<div class="pchar"><div class="eqcol">${['head', 'chest', 'hands'].map(slot).join('')}</div><div class="pimg">${url ? `<img src="${url}" alt="">` : '<div class="dim">…</div>'}</div><div class="eqcol">${['legs', 'feet', 'shield'].filter(s => SLOTS.includes(s)).map(slot).join('')}</div></div>
@@ -287,7 +306,7 @@ export class UI {
     const s = this.selStack(); if (!s) return `<div class="abar hint">アイテムをタップで選択${this.open.cont ? '／もう一度タップで移動' : ''}</div>`;
     const it = item(s.id), src = this.sel.src, cont = this.open.cont; let h = `<div class="abar"><div class="iname">${iconHTML(s.id)} ${esc(it.n)}${s.q > 1 ? ' ×' + s.q : ''} <small>${it.w ? (it.w * s.q).toFixed(1) + 'kg' : ''}${it.arm ? ` 防御${it.arm}` : ''}${it.hypo ? ` 耐寒${it.hypo}` : ''}${it.hyper ? ` 耐暑${it.hyper}` : ''}${it.dmg && it.cat === 'tool' ? ` 攻撃${it.dmg}` : ''}${it.fd ? ` 食料+${it.fd}` : ''}${s.s != null && it.sp ? ` 腐敗まで${fmtT(s.s)}` : ''}</small></div>`;
     if (src === 'p') {
-      if (['food', 'armor', 'water'].includes(it.cat)) h += `<button data-a="use">${it.cat === 'armor' ? '装備' : it.cat === 'water' ? '飲む' : '食べる'}</button>`;
+      if (['food', 'armor', 'water'].includes(it.cat) || it.bp) h += `<button data-a="use">${it.bp ? '設計図を使う' : it.cat === 'armor' ? '装備' : it.cat === 'water' ? '飲む' : '食べる'}</button>`;
       if (cont) { if (cont.k === 'tame') h += `<button data-a="feed">1個入れる</button><button data-a="feed" data-all="1">全部入れる</button>`; else h += `<button data-a="move" data-all="1">移す</button>${s.q > 1 ? '<button data-a="move">1個移す</button>' : ''}`; }
       h += `<span class="hotsel">ホットバー:${[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((n, i) => `<button data-a="hot" data-i="${i}" class="mini">${n}</button>`).join('')}</span>`;
       h += `<button data-a="drop" class="mini">1個捨てる</button><button data-a="drop" data-all="1" class="mini">全部捨てる</button>`;
@@ -311,38 +330,59 @@ export class UI {
     if (!list.length) h += `<div class="empty">作れるものがありません。${stType ? '' : 'エングラムを習得しよう'}</div>`;
     for (const { r, i } of list) {
       const can = Inv.hasAll(src, r.req); const it = item(r.out);
-      h += `<div class="recipe${can ? '' : ' no'}"><div class="rn">${iconHTML(r.out)} ${esc(it.n)}${r.q > 1 ? ' ×' + r.q : ''}</div><div class="req">${Object.entries(r.req).map(([k, q]) => `<span class="${Inv.count(src, k) >= q ? 'ok' : 'bad'}">${item(k).ic}${esc(item(k).n)} ${Inv.count(src, k)}/${q}</span>`).join(' ')}</div><div class="rb"><button data-a="craft" data-r="${i}" data-n="1" ${can ? '' : 'disabled'}>作る</button><button data-a="craft" data-r="${i}" data-n="5" ${can ? '' : 'disabled'} class="mini">×5</button><button data-a="craft" data-r="${i}" data-n="max" ${can ? '' : 'disabled'} class="mini">最大</button></div></div>`;
+      h += `<div class="recipe${can ? '' : ' no'}"><div class="rn">${iconHTML(r.out)} ${esc(it.n)}${r.q > 1 ? ' ×' + r.q : ''}</div><div class="req">${Object.entries(r.req).map(([k, q]) => `<span class="${Inv.count(src, k) >= q ? 'ok' : 'bad'}">${iconHTML(k)}${esc(item(k).n)} ${Inv.count(src, k)}/${q}</span>`).join(' ')}</div><div class="rb"><button data-a="craft" data-r="${i}" data-n="1" ${can ? '' : 'disabled'}>作る</button><button data-a="craft" data-r="${i}" data-n="5" ${can ? '' : 'disabled'} class="mini">×5</button><button data-a="craft" data-r="${i}" data-n="max" ${can ? '' : 'disabled'} class="mini">最大</button></div></div>`;
     }
     return h;
   }
+  // ---- スキルボード（エングラム）：上部にレベル・EP・検索・分類、中央にレベル別のグリッド、右に詳細と「習得」 ----
+  engCat(r) { const it = item(r.out), id = r.out; if (it.cat === 'saddle') return 'saddle'; if (it.cat === 'armor') return 'armor'; if (['spear', 'club', 'sword'].includes(id) || ['melee', 'ranged', 'throw', 'ammo'].includes(it.cat)) return 'weapon'; if (it.cat === 'tool' || it.cat === 'water') return 'tool'; if (it.cat === 'food') return 'cook'; if (it.cat === 'struct') return /^st_(thatch|wood|stone|metal)_/.test(id) ? 'build' : 'station'; return 'misc'; }
+  engState(r) { const p = G.player; if (p.eng.has(r.out)) return 'k'; if (p.lvl < r.lv) return 'l'; if ((PREREQ[r.out] || []).some(q => !p.eng.has(q))) return 'q'; return p.ep >= r.ep ? 'c' : 'p'; }
   rEng() {
-    const p = G.player, f = this.engF || 'all', only = !!this.engOnly;
-    const catOf = (r) => { const it = item(r.out); if (it.cat === 'saddle') return 'saddle'; if (it.cat === 'armor') return 'armor'; if (it.cat === 'tool') return 'tool'; if (['melee', 'ranged', 'throw', 'ammo'].includes(it.cat)) return 'weapon'; if (it.cat === 'struct') return /^st_(thatch|wood|stone|metal)_/.test(r.out) ? 'build' : 'station'; return 'misc'; };
-    const CATS = [['all', 'すべて'], ['tool', '🪓 道具'], ['weapon', '🗡️ 武器'], ['armor', '🛡️ 防具'], ['build', '🧱 建築'], ['station', '🔥 設備'], ['saddle', '🪑 鞍'], ['misc', '🧪 その他']];
+    const p = G.player, f = this.engF || 'all', only = !!this.engOnly, q = (this.engQ || '').trim().toLowerCase();
+    const CATS = [['all', 'すべて', 'c_all'], ['tool', '道具', 'c_tool'], ['weapon', '武器', 'c_weapon'], ['armor', '防具', 'c_armor'], ['build', '建築', 'c_build'], ['station', '設備', 'c_station'], ['saddle', 'サドル', 'c_saddle'], ['cook', '料理・薬', 'c_cook'], ['misc', '素材', 'c_misc']];
     const all = [...ENGRAMS].sort((a, b) => a.lv - b.lv || a.ep - b.ep);
-    const canN = all.filter(r => !p.eng.has(r.out) && p.lvl >= r.lv && p.ep >= r.ep).length;
-    let h = `<div class="ctitle">🔷 スキルボード <span class="epts">ポイント <b>${p.ep}</b></span>${canN ? `<span class="ok">　今すぐ習得できる：${canN}</span>` : ''}</div>`;
-    h += `<div class="engf">${CATS.map(([k, n]) => `<button data-a="engF" data-f="${k}" class="chip${f === k ? ' on' : ''}">${n}</button>`).join('')}<button data-a="engOnly" class="chip${only ? ' on' : ''}">✅ 習得できるものだけ</button></div>`;
-    // ARK風：アイコンのタイル一覧（左）＋選んだエングラムの詳細と「習得」ボタン（右）
-    let lastB = -1, g = ''; const vis = [];
+    const canN = all.filter(r => this.engState(r) === 'c').length;
+    let h = `<div class="egHead"><div class="egNum"><small>LEVEL</small><b>${p.lvl}</b></div><div class="egNum ep"><small>ENGRAM POINTS</small><b>${p.ep}</b><i>EP</i></div>${canN ? `<div class="egCanN">習得可能 <b>${canN}</b></div>` : ''}
+      <div class="egTools"><label class="egSearch">${pict('c_search')}<input id="engSearch" placeholder="設計図を検索" value="${esc(this.engQ || '')}" autocomplete="off"></label>
+      <div class="egCats">${CATS.map(([k, n, ic]) => `<button data-a="engF" data-f="${k}" class="${f === k ? 'on' : ''}" title="${n}">${pict(ic)}<span>${n}</span></button>`).join('')}<button data-a="engOnly" class="only${only ? ' on' : ''}" title="習得できるものだけ表示">${pict('c_can')}<span>習得可能</span></button></div></div></div>`;
+    let rows = '', curLv = -1, tiles = ''; const vis = [];
+    const flush = () => { if (tiles) rows += `<div class="egRow"><div class="egRl"><small>Lv.</small>${curLv}</div><div class="egTiles">${tiles}</div></div>`; tiles = ''; };
     for (const r of all) {
-      if (f !== 'all' && catOf(r) !== f) continue; const known = p.eng.has(r.out), lock = p.lvl < r.lv, can = !known && !lock && p.ep >= r.ep;
-      if (only && !can) continue; vis.push(r);
-      const bkt = Math.floor((r.lv - 1) / 10); if (bkt !== lastB) { lastB = bkt; g += `<div class="engLv">レベル ${bkt * 10 + 1}〜${bkt * 10 + 10}</div>`; }
-      g += `<div class="etile${known ? ' known' : lock ? ' lock' : can ? ' can' : ' poor'}${this.engSel === r.out ? ' sel' : ''}" data-a="engSel" data-o="${r.out}" title="${esc(item(r.out).n)}"><div class="eic">${iconHTML(r.out)}</div><div class="en">${esc(item(r.out).n)}</div><div class="es">${known ? '✓' : lock ? `🔒${r.lv}` : `${r.ep}`}</div></div>`;
+      if (f !== 'all' && this.engCat(r) !== f) continue; if (q && !item(r.out).n.toLowerCase().includes(q)) continue; const st = this.engState(r); if (only && st !== 'c') continue; vis.push(r);
+      if (r.lv !== curLv) { flush(); curLv = r.lv; }
+      const badge = st === 'k' ? '' : st === 'l' ? `<div class="egLock">${pict('c_lock')}<span>Lv.${r.lv}で解放</span></div>` : st === 'q' ? `<em class="egEp bad">${pict('c_link')}</em>` : `<em class="egEp${st === 'p' ? ' bad' : ''}">${r.ep} EP</em>`;
+      tiles += `<div class="egT s${st}${this.engSel === r.out ? ' sel' : ''}${this.engFx === r.out ? ' fx' : ''}" data-a="engSel" data-o="${r.out}" title="${esc(item(r.out).n)}"><div class="egI">${iconHTML(r.out)}</div><div class="egN">${esc(item(r.out).n)}</div>${badge}</div>`;
     }
-    const sel = ENGRAMS.find(r => r.out === this.engSel) || vis.find(r => !p.eng.has(r.out) && p.lvl >= r.lv && p.ep >= r.ep) || vis[0];
-    let info = '<div class="empty">エングラムを選んでください</div>';
-    if (sel) {
-      const it = item(sel.out), known = p.eng.has(sel.out), lock = p.lvl < sel.lv, can = !known && !lock && p.ep >= sel.ep;
-      info = `<div class="eiBig">${iconHTML(sel.out)}</div><div class="eiName">${esc(it.n)}</div>${it.desc ? `<div class="eiDesc">${esc(it.desc)}</div>` : ''}`;
-      info += `<div class="eiRow"><span>必要レベル</span><b class="${lock ? 'bad' : 'ok'}">${sel.lv}</b></div><div class="eiRow"><span>必要ポイント</span><b class="${known || p.ep >= sel.ep ? 'ok' : 'bad'}">${sel.ep}</b></div>${sel.st ? `<div class="eiRow"><span>作る場所</span><b>${STATIONS[sel.st]}</b></div>` : `<div class="eiRow"><span>作る場所</span><b>インベントリ</b></div>`}`;
-      info += `<div class="eiReq">${Object.entries(sel.req).map(([k, q]) => `<span>${iconHTML(k)}<em>${esc(item(k).n)}</em><b>×${q}</b></span>`).join('')}</div>`;
-      info += known ? `<div class="eiDone">✓ 習得済み</div>` : `<button data-a="learn" data-o="${sel.out}" class="eiLearn" ${can ? '' : 'disabled'}>${lock ? `🔒 レベル${sel.lv}で解放` : p.ep < sel.ep ? 'ポイントが足りません' : `習得する（${sel.ep}pt）`}</button>`;
-    }
-    h += `<div class="engWrap"><div class="engGrid">${g || '<div class="empty">該当なし</div>'}</div><div class="engInfo">${info}</div></div>`;
+    flush();
+    if (!this.engSel || !vis.some(r => r.out === this.engSel)) { const d = vis.find(r => this.engState(r) === 'c') || vis.find(r => this.engState(r) !== 'k') || vis[0]; this.engSel = d ? d.out : null; rows = rows.replace(`data-o="${this.engSel}"`, `data-o="${this.engSel}" data-pick="1"`); }
+    h += `<div class="egBody"><div class="egGrid scrollKeep2"><svg class="egLinks"></svg>${rows || '<div class="empty">該当する設計図がありません</div>'}</div><div class="egInfo">${this.engInfo(this.engSel)}</div></div>`;
+    this.engFx = null; return h;
+  }
+  engInfo(out) {
+    const p = G.player, r = ENGRAMS.find(x => x.out === out); if (!r) return '<div class="empty">設計図を選んでください</div>';
+    const it = item(r.out), st = this.engState(r), pre = PREREQ[r.out] || [], cat = { tool: '道具', weapon: '武器', armor: '防具', build: '建築', station: '設備', saddle: 'サドル', cook: '料理・薬', misc: '素材' }[this.engCat(r)];
+    let h = `<div class="eiHead"><div class="eiBig">${iconHTML(r.out)}</div><div><div class="eiCat">${cat}</div><div class="eiName">${esc(it.n)}</div><div class="eiSt s${st}">${{ k: '習得済み', c: '習得できます', p: 'ポイント不足', l: `レベル${r.lv}で解放`, q: '前提の設計図が必要' }[st]}</div></div></div>`;
+    h += `<div class="eiSec"><div class="eiRow"><span>必要レベル</span><b class="${p.lvl >= r.lv ? 'ok' : 'bad'}">Lv.${r.lv}</b></div><div class="eiRow"><span>消費ポイント</span><b class="${st === 'k' || p.ep >= r.ep ? 'ok' : 'bad'}">${r.ep} EP</b></div><div class="eiRow"><span>作る場所</span><b>${r.st ? STATIONS[r.st] : 'インベントリ'}</b></div></div>`;
+    if (it.desc) h += `<div class="eiSec"><div class="eiLbl">説明</div><div class="eiDesc">${esc(it.desc)}</div></div>`;
+    if (pre.length) h += `<div class="eiSec"><div class="eiLbl">前提条件</div>${pre.map(q => `<div class="eiPre${p.eng.has(q) ? ' ok' : ''}" data-a="engSel" data-o="${q}">${iconHTML(q)}<em>${esc(item(q).n)}</em><b>${p.eng.has(q) ? '習得済み' : '未習得'}</b></div>`).join('')}</div>`;
+    h += `<div class="eiSec"><div class="eiLbl">必要な素材</div><div class="eiReq">${Object.entries(r.req).map(([k, n]) => `<span>${iconHTML(k)}<em>${esc(item(k).n)}</em><b>×${n}</b></span>`).join('')}</div></div>`;
+    h += st === 'k' ? `<div class="eiDone">${pict('c_can')} 習得済み — クラフトできます</div>` : `<button data-a="learn" data-o="${r.out}" class="eiLearn s${st}" ${st === 'c' ? '' : 'disabled'}><b>${st === 'c' ? '習得する' : st === 'l' ? `レベル${r.lv}で解放` : st === 'q' ? '前提の設計図が未習得' : 'ポイントが足りません'}</b><small>${st === 'c' ? `UNLOCK — ${r.ep} EP` : 'LOCKED'}</small></button>`;
     return h;
   }
+  // 選んだ設計図と、その前提・次に解放されるものを細いシアンの線でつなぐ
+  engLinks() {
+    const grid = this.panel.querySelector('.egGrid'), svg = grid && grid.querySelector('.egLinks'); if (!svg) return;
+    const out = this.engHover || this.engSel; const tiles = grid.querySelectorAll('.egT'); tiles.forEach(t => t.classList.remove('pre', 'nxt'));
+    if (!out) { svg.innerHTML = ''; return; }
+    const pre = PREREQ[out] || [], nxt = Object.keys(PREREQ).filter(k => PREREQ[k].includes(out)), gr = grid.getBoundingClientRect();
+    const pos = (id) => { const el = grid.querySelector(`.egT[data-o="${id}"]`); if (!el) return null; const b = el.getBoundingClientRect(); return { el, x: b.left - gr.left + grid.scrollLeft + b.width / 2, t: b.top - gr.top + grid.scrollTop, b: b.bottom - gr.top + grid.scrollTop }; };
+    const me = pos(out); svg.setAttribute('width', grid.scrollWidth); svg.setAttribute('height', grid.scrollHeight); if (!me) { svg.innerHTML = ''; return; }
+    let d = '', dn = '';
+    for (const q of pre) { const a = pos(q); if (!a) continue; a.el.classList.add('pre'); const y0 = a.b, y1 = me.t, m = (y0 + y1) / 2; d += `M${a.x} ${y0}C${a.x} ${m} ${me.x} ${m} ${me.x} ${y1}`; }
+    for (const q of nxt) { const a = pos(q); if (!a) continue; a.el.classList.add('nxt'); const y0 = me.b, y1 = a.t, m = (y0 + y1) / 2; dn += `M${me.x} ${y0}C${me.x} ${m} ${a.x} ${m} ${a.x} ${y1}`; }
+    svg.innerHTML = (d ? `<path class="lp" d="${d}"/>` : '') + (dn ? `<path class="ln" d="${dn}"/>` : '');
+  }
+
   // ARK風の行：アイコン・名前・現在値/最大値・バー・＋ボタン
   arkRow(ic, n, sub, val, frac, col, btn) { return `<div class="ast"><span class="sic">${ic}</span><div class="am"><div class="at"><span>${n}${sub ? ` <small>${sub}</small>` : ''}</span><b>${val}</b></div><i class="abar"><i style="width:${frac == null ? 0 : Math.max(0, Math.min(100, frac * 100)).toFixed(1)}%;background:${col}"></i></i></div>${btn || ''}</div>`; }
   rStats() {
@@ -367,7 +407,7 @@ export class UI {
       h += `<div class="ctitle">💤 ${s.n} Lv${cr.lv} ${cr.sex === 'M' ? '♂' : '♀'}</div>`;
       if (tm) h += `<div class="bar2"><label>テイム</label><div class="b"><i style="width:${pct(tm.pr, 1)};background:#e9c44a"></i></div><span>${Math.floor(tm.pr * 100)}%</span></div><div class="bar2"><label>気絶値</label><div class="b"><i style="width:${pct(tm.tor, tm.tm)};background:#a676ff"></i></div><span>${Math.round(tm.tor)}</span></div><div class="sumline">テイム効率 ${Math.round(tm.ef * 100)}%（攻撃すると下がる）　完了ボーナス +${Math.floor(cr.lv * 0.5 * tm.ef)}Lv</div>`;
       const foods = {}; for (const it of p.inv) { const v = tameFoodValue(cr.sp, it.id, ITEMS); if (v > 0) foods[it.id] = (foods[it.id] || 0) + it.q; }
-      h += `<div class="ctitle">好物を入れる <small>${s.diet === 'herb' ? '草食：キブル＞メジョベリー＞他のベリー' : '肉食：キブル＞極上の生肉＞生肉'}</small></div><div class="foods">${Object.entries(foods).sort((a, b) => tameFoodValue(cr.sp, b[0], ITEMS) - tameFoodValue(cr.sp, a[0], ITEMS)).map(([id, q]) => `<div>${item(id).ic} ${item(id).n} ×${q} <button data-a="feedId" data-id="${id}" class="mini">1個</button><button data-a="feedId" data-id="${id}" data-all="1" class="mini">全部</button></div>`).join('') || '<span class="dim">対応する食料を持っていない</span>'}</div>`;
+      h += `<div class="ctitle">好物を入れる <small>${s.diet === 'herb' ? '草食：キブル＞メジョベリー＞他のベリー' : '肉食：キブル＞極上の生肉＞生肉'}</small></div><div class="foods">${Object.entries(foods).sort((a, b) => tameFoodValue(cr.sp, b[0], ITEMS) - tameFoodValue(cr.sp, a[0], ITEMS)).map(([id, q]) => `<div>${iconHTML(id)} ${item(id).n} ×${q} <button data-a="feedId" data-id="${id}" class="mini">1個</button><button data-a="feedId" data-id="${id}" data-all="1" class="mini">全部</button></div>`).join('') || '<span class="dim">対応する食料を持っていない</span>'}</div>`;
       h += `<div class="ctitle">麻酔（気絶値を回復）</div><div class="foods"><div>🍇 ナルコベリー ×${Inv.count(p.inv, 'narco')} <button data-a="narc" data-id="narco" class="mini">与える</button></div><div>💊 麻酔薬 ×${Inv.count(p.inv, 'narcotic')} <button data-a="narc" data-id="narcotic" class="mini">与える</button></div></div>`;
     } else if (c.k === 'dino') { const cr = G.cr.get(c.id); if (!cr) return '<div class="empty">—</div>'; const st = calcStats(cr); const w = Inv.weight(this.contInv() || []); h += `<div class="ctitle">${esc(cr.name)} のインベントリ <span>⚖️ ${w.toFixed(1)}/${Math.round(st.wt)}</span></div><div class="sumline">鞍（${item('saddle_' + cr.sp).n}）や食料を入れてください</div>`; }
     else if (c.k === 'st') {
@@ -489,7 +529,7 @@ export class UI {
     if (!net.online) h += `<div class="sumline bad">オフラインモードです。Firebaseを設定すると別の端末と遊べます（同じブラウザの別タブ同士ならオフラインでも試せます）。</div>`;
     if (!net.room) h += `<button data-a="createParty" class="big">🏝️ 自分の島にパーティーを作る</button><div class="ctitle">友達の島に参加</div><div class="row"><input id="roomIn" maxlength="6" placeholder="ルームコード（6文字）" autocomplete="off"><button data-a="joinParty">参加</button></div><div class="tips">・参加中は相手の島で遊びます（自分のレベル・持ち物はそのまま）<br>・恐竜や建築物は島の持ち主（ホスト）の島に保存されます<br>・ほかの人の島にはホストのルームからだけ入れます<br>・ホストの通信が切れても、残った人が自動でホストを引き継いで遊び続けられます</div>`;
       const sv = G.game.servers; if (sv === undefined) { G.game.loadServers().then(() => this.refreshParty()); }
-      else if (sv.length) { h += `<div class="ctitle">🏝️ 参加したことのある島</div>`; for (const v of sv) h += `<div class="row srvrow"><span>${esc(v.n || '？')} の島</span><button data-a="joinServer" data-v="${v.wid}" class="mini">参加</button></div>`; }
+      else if (sv.length) { h += `<div class="ctitle">共有ワールド（メンバーの島・最大4人）</div><div class="sumline">誰もいない島はスリープ中（時間も止まっています）。メンバーなら、あなたが起動して遊べます。持ち主がいない間、その人の恐竜は出てきません（トライブ共有にした恐竜を除く）</div>`; for (const v of sv) h += `<div class="row srvrow"><span>${esc(v.n || '？')} の島 <small class="dim">${v.live ? `プレイ中 ${v.live}人` : v.member ? 'スリープ中' : ''}</small></span><button data-a="joinServer" data-v="${v.wid}" class="mini">${v.live ? '合流' : v.member ? '起動して遊ぶ' : '参加'}</button></div>`; }
     else { h += `<div class="ctitle">ルームコード</div><div class="code big">${net.room} <button data-a="copy" data-v="${net.room}" class="mini">コピー</button></div><div class="sumline">${(() => { const m = G.game.roomMeta || {}; const own = G.worldId === G.code; return (own ? 'あなたの島です' : `${esc(m.hostName || '')} の島に参加中`) + '／' + (net.isHost ? 'あなたが世界を動かしています（ホスト）' : `ホスト：${esc(m.simName || m.hostName || '')}`); })()}</div><div class="ctitle">メンバー</div><div class="members">${this.memberList()}</div>${G.worldId === G.code ? `<button data-a="dissolveParty" class="danger">解散する（全員が自分の島へ戻る）</button><div class="tips">ゲームを閉じたり通信が切れたりしても、仲間は遊び続けられます（次に起動すると自動で合流）</div>` : `<button data-a="leaveParty" class="danger">退出する</button>`}`; }
     const LG = G.game.logList || []; h += `<div class="ctitle">📜 部族ログ</div><div id="tribeLog">${LG.length ? LG.slice(-60).reverse().map(e => `<div class="lg ${e.k}"><span class="dim">${G.game.constructor.logTime(e)}</span> ${esc(e.m)}</div>`).join('') : '<div class="dim">まだ記録はありません</div>'}</div>`;
     h += `</div><div class="col right"><div class="ctitle">チャット</div><div id="chatLog">${this.chat.map(m => `<div><b>${esc(m.n)}</b>: ${esc(m.m)}</div>`).join('')}</div><div class="row"><input id="chatIn" maxlength="80" placeholder="メッセージ" ${net.room ? '' : 'disabled'}><button data-a="sendChat" ${net.room ? '' : 'disabled'}>送信</button></div></div></div>`;
@@ -502,6 +542,7 @@ export class UI {
   rMenu() {
     const S = G.settings, net = G.net; const opt = (k, vals) => vals.map(([v, n]) => `<button data-a="set" data-k="${k}" data-v="${v}" class="mini ${String(S[k]) === String(v) ? 'on' : ''}">${n}</button>`).join('');
     let h = `<div class="phead"><b>⚙️ メニュー</b><button data-a="close" class="x">✕</button></div><div class="pbody two"><div class="col">`;
+    h += `<div class="ctitle">ノート・パーティー</div><div class="mrow"><button data-a="goPanel" data-k="journal">${pict('m_note')} エクスプローラーノート</button><button data-a="goPanel" data-k="party">${pict('m_party')} パーティー・チャット</button></div>`;
     h += `<div class="ctitle">キャラクター</div><button data-a="look">👤 見た目を変更</button>`;
     h += `<div class="ctitle">操作</div><button data-a="layout">🎮 ボタン配置・サイズを調整</button>`;
     h += `<div class="ctitle">引き継ぎコード</div><div class="code big">${fmtCode(G.code)} <button data-a="copy" data-v="${fmtCode(G.code)}" class="mini">コピー</button></div><div class="sumline">別の端末で「引き継ぎコードで復元」に入力すると続きから遊べます。他人に教えないでください。</div>`;
@@ -569,6 +610,7 @@ export class UI {
     if (p.fd < p.maxFd * 0.08) E.push(['hunger', 'danger', '飢え']); else if (p.fd < p.maxFd * 0.2) E.push(['hunger', 'warn', '空腹']);
     if (p.wa < p.maxWa * 0.08) E.push(['thirst', 'danger', '脱水']); else if (p.wa < p.maxWa * 0.2) E.push(['thirst', 'warn', 'のどの渇き']);
     if (p.exh) E.push(['exh', 'warn', 'スタミナ切れ']); if (p.weight > p.maxWt) E.push(['weight', 'danger', '重量オーバー']);
+    if (p.poisonT > 0) E.push(['bleed', 'danger', '毒']); if (p.burnT > 0) E.push(['heat', 'danger', 'やけど']); if (p.acid) E.push(['thirst', 'danger', '酸性雨']); if (p.sporeT > 1) E.push(['torpor', 'warn', '有毒な胞子（兜で防げる）']);
     if (p.tor > p.maxTor * 0.3) E.push(['torpor', p.tor > p.maxTor * 0.7 ? 'danger' : 'warn', '意識もうろう']);
     if (p.bolaT > 0) { p.bolaMax = Math.max(p.bolaMax || 0, p.bolaT); E.push(['net', 'warn', '拘束', p.bolaT / p.bolaMax]); } else p.bolaMax = 0;
     const key = E.map(e => e[0] + e[1]).join('|'), eb = $('#effects');
@@ -592,7 +634,12 @@ export class UI {
     $('#netst').textContent = G.net.room ? `👥 ${G.net.room}（${G.remote.size + 1}人）` : G.net.online ? '🟢' : '🟠オフライン';
     this.renderHotbar();
     // 騎乗中
-    { const gb = $('[data-btn="grab"]'); if (gb) { const m = p.mount && G.cr.get(p.mount); const can = !!(m && G.cr.canCarry(m)); gb.classList.toggle('hidden', !can); if (can) gb.textContent = m.carry ? '✋' : '🦅'; } }
+    { // 状況に応じて出すボタン（弾の装填・建築の回転・口笛）。普段は5つだけ
+      const it = p.heldItem && p.heldItem(), show = (sel, on) => { const el = $(sel); if (el) el.classList.toggle('show', !!on); };
+      show('[data-btn="reload"]', it && (it.cat === 'ranged' || it.ammo)); show('[data-btn="rotate"]', it && it.cat === 'struct');
+      if (!this._tameT || G.t - this._tameT > 2) { this._tameT = G.t; let n = 0; for (const c of G.cr.list.values()) if (c.tamed && c.owner === G.code && !c.dead) { n = 1; break; } this._hasTame = n; } show('[data-btn="whistle"]', this._hasTame);
+      const I = G.input; if (I) { const sb = $('[data-btn="sprint"]'), cb = $('[data-btn="crouch"]'); if (sb) sb.classList.toggle('on', !!I.sprintToggle); if (cb) cb.classList.toggle('on', !!I.crouchToggle); } }
+    { const gb = $('[data-btn="grab"]'); if (gb) { const m = p.mount && G.cr.get(p.mount); const can = !!(m && G.cr.canCarry(m)); gb.classList.toggle('hidden', !can); if (can) { const k = m.carry ? 'b_drop' : 'b_grab'; if (gb.dataset.k !== k) { gb.dataset.k = k; gb.innerHTML = pict(k); } } } }
     const mb = $('#mountbar'); if (p.mount) { const c = G.cr.get(p.mount); if (c) { const st = calcStats(c); mb.style.display = ''; const hpv = G.isHost ? c.hp : (c.hpPct ?? 1) * st.hp; mb.innerHTML = `<b>${esc(c.name)}</b> Lv${c.lv}<div class="mb"><i style="width:${pct(hpv, st.hp)};background:#e55"></i></div><div class="mb${p.mexh ? ' exh' : ''}"><i style="width:${pct(p.mst ?? st.st, st.st)};background:#5c5"></i></div><small>${SPECIES[c.sp].fly ? 'ジャンプ:上昇 しゃがみ:下降' : ''}${G.cr.canCarry(c) ? ' F/🦅:つかむ・放す' : ''} E/✋:降りる</small>`; } } else mb.style.display = 'none';
     // ターゲット
     const t = G.game.target, tg = $('#target'), pr = $('#prompt');

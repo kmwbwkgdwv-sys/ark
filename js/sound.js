@@ -124,6 +124,9 @@ export class Audio {
       case 'item': this.item(t, o.mat || 'cloth', v); break;
       case 'craft': [1318.5, 1975.5, 2637].forEach((f, i) => this.osc('sine', f, t + i * 0.07, 0.5, 0.07, { bus: this.ui, wet: 0, a: 0.01 })); this.osc('triangle', 659, t, 0.4, 0.05, { bus: this.ui, wet: 0, a: 0.02 }); break;
       case 'level': [523.3, 659.3, 784, 1046.5, 1318.5].forEach((f, i) => { this.osc('sine', f, t + i * 0.09, 0.9, 0.08, { bus: this.ui, wet: 0, a: 0.02 }); this.osc('triangle', f / 2, t + i * 0.09, 0.9, 0.03, { bus: this.ui, wet: 0, a: 0.05 }); }); break;
+      case 'unlock': // 設計図の習得：控えめな電子チャイム＋光がはじけるきらめき
+        [1046.5, 1568, 2093, 3136].forEach((f, i) => this.osc('sine', f, t + i * 0.05, 0.7 - i * 0.1, 0.06, { bus: this.ui, wet: 0, a: 0.006 }));
+        this.nz(PK, t, 0.45, 0.05, 'bandpass', 2500, 0.8, { bus: this.ui, wet: 0, a: 0.02 }, 9000); this.osc('sine', 220, t, 0.35, 0.08, { bus: this.ui, wet: 0, a: 0.02 }, 440); break;
       case 'tame': [392, 493.9, 587.3, 784].forEach((f, i) => this.osc('sine', f, t + i * 0.12, 1.2, 0.08, { bus: this.ui, wet: 0, a: 0.04 })); break;
       case 'heart': this.osc('sine', 62, t, 0.16, 0.6 * v, { bus: this.master, wet: 0, a: 0.01 }, 40); this.osc('sine', 55, t + 0.2, 0.2, 0.42 * v, { bus: this.master, wet: 0, a: 0.01 }, 36); break;
       case 'pant': this.nz(PK, t, 0.32, 0.12 * v, 'bandpass', 900, 1.1, { bus: this.master, wet: 0, a: 0.12 }, 1500); this.nz(PK, t + 0.38, 0.4, 0.16 * v, 'bandpass', 1300, 1, { bus: this.master, wet: 0, a: 0.03 }, 600); break;

@@ -37,7 +37,7 @@ export class Input {
     };
     const tm = (e) => {
       for (const t of e.changedTouches) {
-        if (this.joy && t.identifier === this.joy.id) { let dx = t.clientX - this.joy.x, dy = t.clientY - this.joy.y; const l = Math.hypot(dx, dy), m = 55 * (G.settings.joyScale || 1); if (l > m) { dx = dx / l * m; dy = dy / l * m; } jk.style.transform = `translate(${dx}px,${dy}px)`; this.I.mx = dx / m; this.I.mz = -dy / m; this.joySprint = l > m * 0.94 && -dy / m > 0.8; e.preventDefault(); }
+        if (this.joy && t.identifier === this.joy.id) { let dx = t.clientX - this.joy.x, dy = t.clientY - this.joy.y; const l = Math.hypot(dx, dy), m = 55 * (G.settings.joyScale || 1); if (l > m) { dx = dx / l * m; dy = dy / l * m; } jk.style.transform = `translate(${dx}px,${dy}px)`; this.I.mx = dx / m; this.I.mz = -dy / m; this.joySprint = false; e.preventDefault(); }
         else if (this.look && t.identifier === this.look.id) { const s = 0.0055 * G.settings.sens; this.I.camYaw -= (t.clientX - this.look.x) * s; this.I.camPitch = clamp(this.I.camPitch - (t.clientY - this.look.y) * s * (G.settings.invert ? -1 : 1), -1.45, 1.3); this.look.x = t.clientX; this.look.y = t.clientY; e.preventDefault(); }
         else if (this.btnTouch && this.btnTouch.get(t.identifier) === 'attack') { const s = 0.004 * G.settings.sens; const lp = this.atkLook || (this.atkLook = { x: t.clientX, y: t.clientY }); this.I.camYaw -= (t.clientX - lp.x) * s; this.I.camPitch = clamp(this.I.camPitch - (t.clientY - lp.y) * s, -1.45, 1.3); lp.x = t.clientX; lp.y = t.clientY; }
       }
@@ -67,7 +67,8 @@ export class Input {
     if (!this.touch || !this.joy) { if (!this.touch || k.size) { I.mx = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0); I.mz = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0); } }
     if (this.uiBlock) { I.mx = I.mz = 0; }
     I.jump = k.has('Space') || this.btnHeld.has('jump'); I.jumpPressed = p.has('Space');
-    I.sprint = k.has('ShiftLeft') || k.has('ShiftRight') || this.sprintToggle || !!this.joySprint;
+    if (this.sprintToggle && G.player && G.player.exh) this.sprintToggle = false; // スタミナ切れで自動的に解除
+    I.sprint = k.has('ShiftLeft') || k.has('ShiftRight') || this.sprintToggle; // スマホはダッシュボタンで切り替えた時だけ本気ダッシュ
     if (p.has('KeyC') || p.has('ControlLeft')) this.crouchToggle = !this.crouchToggle; I.crouch = this.crouchToggle;
     I.attackPressed = p.has('attack'); if (this.uiBlock) { I.attack = false; I.attackPressed = false; }
     I.interactPressed = p.has('KeyE') || p.has('btn:use'); I.reloadPressed = p.has('KeyR') || p.has('btn:reload'); I.rotatePressed = p.has('KeyQ') || p.has('btn:rotate') || (p.has('KeyR') && G.player && G.player.heldItem() && G.player.heldItem().cat === 'struct');

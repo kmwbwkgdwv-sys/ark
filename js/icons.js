@@ -8,6 +8,14 @@ import { G } from './state.js';
 
 const S = 96; let R = null, cv = null, c2 = null, ok = true;
 const cache = new Map(), queue = [], queued = new Set();
+// 作ったアイコンは端末に保存（IndexedDB）。次回からは一瞬で表示。モデルを変えたら ICON_VER を上げる
+const ICON_VER = 'v7a'; let db = null;
+try {
+  const rq = indexedDB.open('primal-icons', 1);
+  rq.onupgradeneeded = () => rq.result.createObjectStore('i');
+  rq.onsuccess = () => { db = rq.result; try { const st = db.transaction('i').objectStore('i'), cur = st.openCursor(); cur.onsuccess = () => { const c = cur.result; if (!c) return; const [ver, id] = String(c.key).split('|'); if (ver === ICON_VER && !cache.has(id)) { cache.set(id, c.value); const qi = queue.indexOf(id); if (qi >= 0) queue.splice(qi, 1); for (const el of document.querySelectorAll(`i.ii[data-ic="${id}"]`)) el.innerHTML = `<img src="${c.value}" alt="" draggable="false">`; } c.continue(); }; } catch { } };
+} catch { }
+const save = (id, u) => { if (!db || !u) return; try { db.transaction('i', 'readwrite').objectStore('i').put(u, ICON_VER + '|' + id); } catch { } };
 const IDENT = m4();
 
 function init() {
@@ -56,15 +64,18 @@ export function iconURL(id) {
   if (!queued.has(id) && ITEMS[id]) { queued.add(id); queue.unshift(id); } // 画面に出ているものから先に作る
   return null;
 }
+// 絵文字は使わない。作成待ちの間は、うっすら光る読み込み枠を出す
 export function iconHTML(id, fallback) {
-  const u = iconURL(id); return `<i class="ii" data-ic="${id}">${u ? `<img src="${u}" alt="" draggable="false">` : (fallback ?? (ITEMS[id] ? ITEMS[id].ic : ''))}</i>`;
+  const u = iconURL(id); return `<i class="ii" data-ic="${id}">${u ? `<img src="${u}" alt="" draggable="false">` : (fallback ?? '<span class="iload"></span>')}</i>`;
 }
 // 少しずつ作る（1回に1〜2個）
-export function iconTick(n = 1) {
-  if (!queue.length || !n) return; if (!R && (!G.started || G.t < 2)) return; if (!init()) return;
-  for (let k = 0; k < n && queue.length; k++) {
+// v7.1：個数ではなく「時間」で区切る（スマホで1個に数十msかかっても、プレイ中の画面が固まらないように）
+export function iconTick(budget = 8) {
+  if (!queue.length || !budget) return; if (!R && (!G.started || G.t < 2)) return; if (!init()) return;
+  const t0 = performance.now();
+  for (let k = 0; queue.length && (k === 0 || performance.now() - t0 < budget); k++) {
     const id = queue.shift(); let u = null; try { u = render(id); } catch (e) { console.warn('icon', id, e); }
-    cache.set(id, u); if (!u) continue;
+    cache.set(id, u); if (!u) continue; save(id, u);
     for (const el of document.querySelectorAll(`i.ii[data-ic="${id}"]`)) el.innerHTML = `<img src="${u}" alt="" draggable="false">`;
   }
 }
@@ -72,26 +83,28 @@ export function iconTick(n = 1) {
 export function warmIcons(ids) { for (const id of ids) iconURL(id); }
 
 // ---- インベントリ中央の3Dキャラクター（装備が変わるたびに撮影し直す） ----
-const PW = 240, PH = 360; let PR = null, pcv = null, pc2 = null; const pcache = new Map();
+const PW = 240, PH = 360; let pc2 = null; const pcache = new Map();
 export function portraitURL(key, buildGeo, bones) {
   if (pcache.has(key)) return pcache.get(key);
   try {
-    if (!PR) { pcv = document.createElement('canvas'); pcv.width = PW; pcv.height = PH; PR = new Renderer(pcv, { pixelRatio: 1, aa: true, shadow: 0, minimal: true }); PR.resize = function () { pcv.width = PW; pcv.height = PH; this.gl.viewport(0, 0, PW, PH); this.aspect = PW / PH; }; pc2 = document.createElement('canvas'); pc2.width = PW; pc2.height = PH; }
+    // v7.1：アイコン用と同じ WebGL を使い回す（スマホは WebGL を何個も作るとメモリ不足で固まる・落ちるため）
+    if (!init()) return null; const PR = R; if (!pc2) { pc2 = document.createElement('canvas'); pc2.width = PW; pc2.height = PH; }
+    const sizeP = () => { cv.width = PW; cv.height = PH; PR.gl.viewport(0, 0, PW, PH); PR.aspect = PW / PH; };
     const g = withDetail(1.5, buildGeo);
     // 骨ごとの位置（立ち姿）を足して、そのまま描ける形にする
     const O = []; bones.forEach(b => { const q = b.p < 0 ? [0, 0, 0] : O[b.p]; O.push([q[0] + b.o[0], q[1] + b.o[1], q[2] + b.o[2]]); });
     for (let v = 0; v < g.vcount; v++) { const bi = Math.floor(g.b[v] * 0.5 + 0.01), o = O[bi] || [0, 0, 0]; g.p[v * 3] += o[0]; g.p[v * 3 + 1] += o[1]; g.p[v * 3 + 2] += o[2]; }
-    const mesh = PR.mesh(g); PR.resize();
+    const mesh = PR.mesh(g); sizeP();
     const yaw = 0.42, d = 3.3, cy = 0.98; PR.setCamera(Math.sin(yaw) * d, cy + 0.12, Math.cos(yaw) * d, 0, cy, 0, 0.62, 0.1, 20);
     const sd = [0.45, 0.8, 0.55], sl = Math.hypot(...sd), sun = sd.map(v => v / sl);
     PR.begin({ sunDir: sun, sunVis: sun, sunCol: [1.7, 1.6, 1.45], sunDiscCol: [0, 0, 0], sky: [0.5, 0.56, 0.62], gnd: [0.22, 0.2, 0.18], fogCol: [0, 0, 0], fogNear: 1e5, fogFar: 2e5, skyTop: [0, 0, 0], skyHor: [0, 0, 0], expo: 1.25, lights: [{ x: -2, y: 1.6, z: -1.5, r: 6, c: [0.35, 0.7, 0.85] }] });
     const gl = PR.gl, A = new Uint8Array(PW * PH * 4), B = new Uint8Array(PW * PH * 4);
     gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); PR.draw(mesh, IDENT, { spec: 0.2 }); gl.readPixels(0, 0, PW, PH, gl.RGBA, gl.UNSIGNED_BYTE, A);
     gl.clearColor(1, 1, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); PR.draw(mesh, IDENT, { spec: 0.2 }); gl.readPixels(0, 0, PW, PH, gl.RGBA, gl.UNSIGNED_BYTE, B);
-    PR.disposeMesh(mesh);
+    PR.disposeMesh(mesh); R.resize();
     const ctx = pc2.getContext('2d'), img = ctx.createImageData(PW, PH);
     for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) { const si = ((PH - 1 - y) * PW + x) * 4, di = (y * PW + x) * 4; const a = Math.max(0, Math.min(255, 255 - ((B[si] - A[si]) + (B[si + 1] - A[si + 1]) + (B[si + 2] - A[si + 2])) / 3)), k = a > 0 ? 255 / a : 0;
       img.data[di] = Math.min(255, A[si] * k); img.data[di + 1] = Math.min(255, A[si + 1] * k); img.data[di + 2] = Math.min(255, A[si + 2] * k); img.data[di + 3] = a; }
     ctx.putImageData(img, 0, 0); const u = pc2.toDataURL('image/png'); pcache.clear(); pcache.set(key, u); return u;
-  } catch (e) { console.warn('portrait', e); pcache.set(key, null); return null; }
+  } catch (e) { console.warn('portrait', e); try { R && R.resize(); } catch { } pcache.set(key, null); return null; }
 }

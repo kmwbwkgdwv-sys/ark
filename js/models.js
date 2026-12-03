@@ -144,11 +144,13 @@ export function buildStructure(t) {
     case 'smithy': g.box(2.2, 0.9, 1.0, 0x6a4a2e, { y: 0.45 }).box(0.7, 0.3, 0.35, 0x4a4e52, { x: 0.5, y: 1.05 }).box(0.25, 0.1, 0.5, 0x4a4e52, { x: 0.5, y: 1.25 }).box(0.06, 0.06, 0.5, 0x6a4a2e, { x: -0.5, y: 0.95, rx: 0.2 }); break;
     case 'fab': g.box(1.8, 1.6, 1.2, 0x5a6268, { y: 0.8 }).box(0.9, 0.5, 0.05, 0x40e0ff, { y: 1.1, z: 0.61 }, 0, 0.9).box(1.6, 0.1, 1.0, 0x30363a, { y: 1.65 }); break;
     case 'bin': g.box(1.0, 0.7, 0.8, 0x7a8a8a, { y: 0.35 }).box(1.04, 0.08, 0.84, 0x4a5a5a, { y: 0.72 }); break;
+    case 'ac': { g.mat = M(MAT.METAL, 0.35); g.box(1.0, 1.1, 0.7, 0xb8bcc0, { y: 0.55 }); g.box(1.04, 0.06, 0.74, 0x6a6e72, { y: 1.12 }); for (let k = 0; k < 7; k++) g.box(0.8, 0.03, 0.02, 0x3a3e42, { y: 0.3 + k * 0.1, z: 0.36 }); g.cyl(0.28, 0.28, 0.03, 0x2a2e32, { y: 0.75, z: 0.36, rx: Math.PI / 2 }, 0, 16); g.mat = 0; g.box(0.08, 0.04, 0.01, 0x40ff80, { x: 0.38, y: 1.0, z: 0.36 }, 0, 1); break; }
   }
   return g;
 }
 
 // ==================== その他 ====================
+const mixHexM = (a, b, t) => { const c = (sh) => Math.round(((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t); return (c(16) << 16) | (c(8) << 8) | c(0); };
 export function buildMisc(type, color = 0xffffff, variant = 0) {
   const g = new Geo();
   switch (type) {
@@ -165,43 +167,26 @@ export function buildMisc(type, color = 0xffffff, variant = 0) {
         g.ellipsoid(R(2.6, 3.4), R(2.4, 3.2), R(2.8, 3.6), rockB, { x: sx * R(5.8, 6.6), y: R(0.4, 1.0), z: R(0.6, 1.6), ry: R(0, 3) }, 0, 10, 8, 0, rockB, 0.28, 0.25);
         g.ellipsoid(R(2.2, 3.0), R(4.0, 5.0), R(2.4, 3.0), rockA, { x: sx * R(10.5, 12), y: 1.5, z: R(-1, 0.5), rz: sx * 0.2 }, 0, 10, 8, 0, rockB, 0.25, 0.25);
       }
-      // 断崖：入口を囲む半円形の岩壁。水平な地層の段・角ばった岩の張り出し・ひび。上は奥の斜面へ岩の肩となって消える
-      g.mat = M(MAT.STONE, 0.5);
-      { const Rr = 15, nP = 34, nH = 22, PT = [], top = [], noiseV = (a, b) => { const v = Math.sin(a * 12.9898 + b * 78.233 + variant * 3.1) * 43758.5453; return v - Math.floor(v); };
-        const sm = (a, b) => { const fa = Math.floor(a), fb = Math.floor(b), ta = a - fa, tb = b - fb, ua = ta * ta * (3 - 2 * ta), ub = tb * tb * (3 - 2 * tb); return (noiseV(fa, fb) * (1 - ua) + noiseV(fa + 1, fb) * ua) * (1 - ub) + (noiseV(fa, fb + 1) * (1 - ua) + noiseV(fa + 1, fb + 1) * ua) * ub; };
-        for (let i = 0; i <= nP; i++) { const ph = -1.2 + 2.4 * i / nP; top.push((15.5 + sm(ph * 3, 7) * 4) * Math.sqrt(Math.max(0, 1 - (ph / 1.26) ** 4)) + 0.5); }
-        for (let j = 0; j <= nH; j++) for (let i = 0; i <= nP; i++) {
-          const ph = -1.2 + 2.4 * i / nP, t = j / nH, H = top[i], y = -2 + (H + 2) * t;
-          const layer = Math.floor((y + 2) / 1.15), lv = noiseV(layer, Math.floor(ph * 5)); // 地層ごとに張り出し量が変わる段差
-          const d = (lv - 0.5) * 0.9 + (sm(ph * 9, y * 0.8) - 0.5) * 1.1 + (sm(ph * 26, y * 2.6) - 0.5) * 0.35 - Math.max(0, t - 0.82) * 4; // 上端は奥へ丸まる
-          const rr = Rr - d; PT.push([Math.sin(ph) * rr, y, -Rr * Math.cos(ph) + Rr - 1.4 + Math.cos(ph) * d * 0 - (Rr - rr) * Math.cos(ph) * 0 + 0, layer, d]);
-        }
-        const id = (j, i) => j * (nP + 1) + i, s0 = g.vcount, toneA = [0x7b7366, 0x6c655a, 0x847a6b, 0x625c54];
-        for (let j = 0; j <= nH; j++) for (let i = 0; i <= nP; i++) {
-          const P = PT[id(j, i)], ph = -1.2 + 2.4 * i / nP, rr = Rr - P[4], x = Math.sin(ph) * rr, z = -Rr * Math.cos(ph) + Rr - 1.4 + (Rr - rr) * Math.cos(ph) * 0;
-          P[0] = Math.sin(ph) * rr; P[2] = Rr - 1.4 - Math.cos(ph) * rr;
-        }
-        for (let j = 0; j <= nH; j++) for (let i = 0; i <= nP; i++) {
-          const P = PT[id(j, i)], a = PT[id(Math.min(nH, j + 1), i)], b = PT[id(Math.max(0, j - 1), i)], l = PT[id(j, Math.min(nP, i + 1))], rgt = PT[id(j, Math.max(0, i - 1))];
-          const ux = a[0] - b[0], uy = a[1] - b[1], uz = a[2] - b[2], vx = l[0] - rgt[0], vy = l[1] - rgt[1], vz = l[2] - rgt[2];
-          let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const ln = Math.hypot(nx, ny, nz) || 1; nx /= ln; ny /= ln; nz /= ln;
-          const ph = -1.2 + 2.4 * i / nP; if (-nx * Math.sin(ph) + nz * Math.cos(ph) < 0) { nx = -nx; ny = -ny; nz = -nz; } // 内側（入口側）向き
-          const c = hexToRgb(toneA[P[3] & 3]), k = (0.82 + 0.3 * sm(i * 0.7, j * 0.9)) * (P[4] < -0.5 ? 0.7 : 1); // くぼみは暗く
-          g._push(P[0], P[1], P[2], nx, ny, nz, [c[0] * k, c[1] * k, c[2] * k, g.mat], 0, null);
-        }
-        for (let j = 0; j < nH; j++) for (let i = 0; i < nP; i++) {
-          const ph = -1.2 + 2.4 * (i + 0.5) / nP, x = Math.sin(ph) * Rr, y = -2 + (top[i] + 2) * (j + 0.5) / nH;
-          if ((x / 4.6) ** 2 + ((y - 2.4) / 4.4) ** 2 < 1) continue; // 入口の穴
-          const A = s0 + id(j, i), B = s0 + id(j, i + 1), C = s0 + id(j + 1, i), D = s0 + id(j + 1, i + 1); g.i.push(A, C, B, B, C, D);
-        }
-        // 上端から奥の斜面へ続く岩の肩
-        const s1 = g.vcount; for (let k = 0; k <= 3; k++) for (let i = 0; i <= nP; i++) { const ph = -1.2 + 2.4 * i / nP, P = PT[id(nH, i)], back = k * 4.5, y = top[i] - k * k * 1.2 - 0.3, rr = Rr - P[4] + back;
-          const c = hexToRgb(toneA[(i + k) & 3]); g._push(Math.sin(ph) * rr, y, Rr - 1.4 - Math.cos(ph) * rr, 0, 1, 0, [c[0] * 0.9, c[1] * 0.92, c[2] * 0.85, g.mat], 0, null); }
-        for (let k = 0; k < 3; k++) for (let i = 0; i < nP; i++) { const A = s1 + k * (nP + 1) + i, B = A + 1, C = A + nP + 1, D = C + 1; g.i.push(A, C, B, B, C, D); }
-        // 角ばった岩の張り出し（地層の段に沿って）
-        for (let k = 0; k < 16; k++) { const ph = R(-1.05, 1.05), y = R(0.5, 13), x = Math.sin(ph) * (Rr - 0.6), z = Rr - 1.4 - Math.cos(ph) * (Rr - 0.6);
-          if ((x / 5.2) ** 2 + ((y - 2.4) / 5) ** 2 < 1) continue; g.box(R(1.4, 3.6), R(0.5, 1.2), R(1.0, 2.0), toneA[k & 3], { x, y, z, ry: -ph + R(-0.2, 0.2), rz: R(-0.08, 0.08) }); }
-      }
+      // v7：断崖の岩肌：地層ごとに積み重なった角ばった岩盤（崖の岩と同じ質感）。入口の穴をよけて積み、上の段ほど奥へ下がって山の斜面に溶け込む
+      g.mat = M(MAT.STONE, 0.35);
+      { const tones = [[0x928a7c, 0x7e776b], [0x9a8e7c, 0x877c6c], [0x87837c, 0x76726b]], [ta, tb] = tones[variant % 3], dark = 0x5a544a;
+        const holeW = (y) => { const t = (y - 2.6) / 4.3; return t > -1 && t < 1 ? 4.9 * Math.sqrt(1 - t * t) : 0; };
+        let y = -2.2, layer = 0, H = R(16, 21);
+        while (y < H) { const h = R(0.55, 1.35), yc = y + h / 2, back = Math.max(0, (y - 7) / (H - 7)) * 7.5, hw = holeW(yc) + (holeW(yc) > 0 ? 0.35 : 0);
+          let x = -15 + R(0, 1.5);
+          while (x < 15) { const w = R(2.2, 5.2), x0 = x, x1 = Math.min(15, x + w); x = x1 + R(0, 0.25);
+            let a = x0, b = x1; if (hw > 0) { if (a > -hw && b < hw) continue; if (a < -hw && b > -hw && b < hw) b = -hw; else if (a > -hw && a < hw && b > hw) a = hw; else if (a < -hw && b > hw) { // 穴をまたぐ段は左右に分ける
+                const xm = (a - hw) / 2; g.box(-hw - a, h, R(3, 4.2), layer % 2 ? ta : tb, { x: (a - hw) / 2, y: yc, z: -1.4 - back + Math.pow(Math.abs(xm) / 15, 2) * 6 + R(-0.3, 0.3), ry: R(-0.04, 0.04), rz: R(-0.03, 0.03) }); a = hw; } }
+            const xc = (a + b) / 2, z = -1.4 - back + Math.pow(Math.abs(xc) / 15, 2) * 6 + R(-0.35, 0.35) + (r() < 0.15 ? R(0.3, 0.9) : 0);
+            g.box(b - a, h, R(3, 4.2), r() < 0.12 ? mixHexM(ta, dark, 0.35) : layer % 2 ? ta : tb, { x: xc, y: yc, z, ry: R(-0.05, 0.05), rz: R(-0.035, 0.035), rx: R(-0.03, 0.03) });
+            if (r() < 0.22) g.box(R(0.5, 1.2), h * R(0.5, 0.9), R(0.5, 1.0), mixHexM(ta, dark, 0.3), { x: R(a, b), y: yc - h * 0.3, z: z + 1.8, ry: R(0, 1), rz: R(-0.3, 0.3) }); // 崩れかけた岩
+          }
+          y += h * R(1.0, 1.03); layer++; } // v7.1：上下の段を重ねない（重なった面がチラついて二重に見えるのを防ぐ）
+        // 入口のアーチ：角ばった大岩を穴のふちに沿って並べる
+        for (let k = 0; k <= 10; k++) { const a = Math.PI * k / 10, s = R(0.9, 1.6), x = Math.cos(a) * 5.0, yy = 2.6 + Math.sin(a) * 4.4 - (k === 0 || k === 10 ? 2.6 : 0); g.box(s * R(1.2, 1.8), s * R(0.9, 1.3), s * R(1.4, 2.0), k % 2 ? ta : mixHexM(tb, dark, 0.2), { x, y: yy, z: R(0.2, 0.9), ry: R(-0.4, 0.4), rz: a - Math.PI / 2 + R(-0.25, 0.25), rx: R(-0.2, 0.2) }); }
+        // 上の縁：草と土がかぶさる（山の斜面へつながる）
+        g.mat = M(MAT.STONE, 0.2); for (let k = 0; k < 9; k++) g.ellipsoid(R(2.5, 4.5), R(0.5, 0.9), R(2.5, 3.5), r() < 0.6 ? moss : 0x5a6a3a, { x: R(-13, 13), y: H + R(-0.4, 0.3), z: -1.4 - 7.5 + R(-1, 2), ry: R(0, 3) }, 0, 10, 5, 0, 0x3c4824, 0.2, 0.3);
+        g.mat = M(MAT.STONE, 0.55); }
       // 崖の足元のガレ場：崩れ落ちた角ばった岩と土砂の盛り上がり
       for (const sd of [-1, 1]) { g.mat = M(MAT.STONE, 0.75); g.ellipsoid(R(5, 7), R(1.0, 1.6), R(3.5, 5), 0x6a5e4c, { x: sd * R(8.5, 11), y: -0.3, z: R(1.5, 3.5) }, 0, 12, 6, 0, 0x564c40, 0.25, 0.2); g.mat = M(MAT.STONE, 0.5);
         for (let k = 0; k < 14; k++) { const sz = R(0.2, 1.2) * R(0.5, 1); g.box(sz * R(1, 1.7), sz * R(0.5, 1), sz * R(0.8, 1.4), r() < 0.5 ? 0x6c655a : 0x7b7366, { x: sd * R(5.5, 13), y: sz * 0.25 + R(0, 0.6), z: R(0.5, 6.5), ry: R(0, 6), rx: R(-0.5, 0.5), rz: R(-0.5, 0.5) }); } }
@@ -210,8 +195,30 @@ export function buildMisc(type, color = 0xffffff, variant = 0) {
       g.mat = M(MAT.STONE, 0.15);
       for (let i = 0; i < 7; i++) { const x = R(-3.2, 3.2), h = R(0.7, 1.9); g.cyl(R(0.2, 0.34), 0.03, h, 0x5c564e, { x, y: 6.4 - x * x * 0.11, z: R(-0.6, 0.6), rx: Math.PI, rz: R(-0.12, 0.12) }, 0, 6); }
       g.mat = 0;
-      g.ellipsoid(4.2, 5.6, 3.4, 0x040404, { y: 0.5, z: -2.7 }, 0, 16, 10); // 奥の暗闇
-      g.box(8.4, 0.5, 7.5, 0x0d0c0a, { y: -0.05, z: -3.4 });
+      // v7：入口の奥へ続く岩のトンネル。外の光が届く手前は岩肌と床が見え、奥へ行くほど暗くなる（ただの黒い穴にしない）
+      { g.mat = M(MAT.STONE, 0.4); const nR = 12, nA = 16, s0 = g.vcount, P = [];
+        for (let j = 0; j <= nR; j++) { const t = j / nR, w = 4.9 - t * 1.8, h = 6.6 - t * 3.0, zc = -1.6 - t * 16, fy = -t * 2.6, lt = 0.03 + 1.25 * Math.pow(1 - t, 1.5);
+          for (let i = 0; i <= nA; i++) { const a = Math.PI * i / nA, nn = (Math.sin(i * 2.7 + j * 1.9 + variant) * 0.5 + Math.sin(i * 7.3 - j * 3.1) * 0.3) * 0.22; const x = Math.cos(a) * w * (1 + nn), y = fy + 0.15 + Math.sin(a) * h * (1 + nn * 0.8);
+            const layer = Math.floor((y + 3) / 0.9) & 3, c = hexToRgb([0x6c655a, 0x5e584f, 0x766d60, 0x57524a][layer]), k = lt * (0.8 + 0.35 * Math.sin(i * 1.7 + j * 2.3));
+            P.push([x, y, zc + Math.sin(i * 3.3 + j) * 0.25, c[0] * k, c[1] * k, c[2] * k]); } }
+        for (let j = 0; j <= nR; j++) for (let i = 0; i <= nA; i++) { const q = P[j * (nA + 1) + i], a = Math.PI * i / nA; g._push(q[0], q[1], q[2], -Math.cos(a), -Math.sin(a), 0.08, [q[3], q[4], q[5], g.mat], 0, null); }
+        for (let j = 0; j < nR; j++) for (let i = 0; i < nA; i++) { const A = s0 + j * (nA + 1) + i, B = A + 1, C = A + nA + 1, D = C + 1; g.i.push(A, B, C, B, D, C); }
+        // 床：土と小石、奥へ下っていく
+        const f0 = g.vcount; for (let j = 0; j <= nR; j++) { const t = j / nR, w = (4.9 - t * 1.8) * 1.05, zc = -1.6 - t * 16, fy = -t * 2.6, lt = 0.03 + 1.3 * Math.pow(1 - t, 1.5); for (let i = 0; i <= 6; i++) { const x = -w + 2 * w * i / 6, bump = Math.sin(i * 2.1 + j * 1.3) * 0.12; g._push(x, fy + 0.12 + bump, zc, 0, 1, 0, [0.36 * lt, 0.31 * lt, 0.25 * lt, g.mat], 0, null); } }
+        for (let j = 0; j < nR; j++) for (let i = 0; i < 6; i++) { const A = f0 + j * 7 + i, B = A + 1, C = A + 7, D = C + 1; g.i.push(A, C, B, B, C, D); }
+        g.ellipsoid(3.4, 4.0, 0.6, 0x020202, { y: -0.8, z: -17.8 }, 0, 12, 8); // いちばん奥の闇
+        g.mat = M(MAT.STONE, 0.6); for (let k = 0; k < 10; k++) { const t = R(0.05, 0.8), x = R(-2.8, 2.8) * (1 - t * 0.3), s = R(0.15, 0.55), lt = 0.1 + 0.8 * Math.pow(1 - t, 1.7); g.box(s * R(1, 1.6), s * R(0.5, 0.9), s, [0.42 * lt, 0.39 * lt, 0.35 * lt], { x, y: -t * 2.6 + 0.2 + s * 0.3, z: -1.0 - t * 16, ry: R(0, 6), rx: R(-0.4, 0.4) }); } }
+      // ツタ：アーチの上から垂れ下がる
+      g.fol = 1; for (let k = 0; k < 14; k++) { const x = R(-4.6, 4.6), y0 = 6.6 - x * x * 0.1 + R(-0.2, 0.4), L = R(1.2, 4.2), z0 = R(0.2, 1.0), pts = [], rad = [];
+        for (let q = 0; q <= 5; q++) { const t = q / 5; pts.push([x + Math.sin(t * 3 + k) * 0.18, y0 - L * t, z0 + t * 0.25]); rad.push(0.025 * (1 - t * 0.6)); }
+        g.mat = M(MAT.BARK, 0.5); g.tube(pts, rad, 0x3a4a22, null, 0, 4); g.mat = 0;
+        for (let q = 1; q <= 5; q++) { const p0 = pts[q]; g.blade(R(0.12, 0.2), R(0.16, 0.26), r() < 0.5 ? 0x3f6a28 : 0x4c7a30, { x: p0[0] + R(-0.08, 0.08), y: p0[1], z: p0[2] + 0.05, rz: R(-1.2, 1.2), ry: R(-0.6, 0.6) }, 0, 0.3); } }
+      // シダと苔：岩の根元に密集させて草地となじませる
+      for (let c = 0; c < 9; c++) { const sd = c % 2 ? 1 : -1, cx = sd * R(4.8, 11), cz = R(0.8, 5.5), n = 6 + Math.floor(r() * 5);
+        for (let q = 0; q < n; q++) { const a = q / n * Math.PI * 2 + R(-0.2, 0.2); g.blade(R(0.22, 0.32), R(0.7, 1.2), r() < 0.5 ? 0x3e6a2a : 0x557d34, { x: cx + Math.cos(a) * 0.12, y: 0.05, z: cz + Math.sin(a) * 0.12, ry: -a + Math.PI / 2, rx: R(0.7, 1.1) }, 0, 0.45); } }
+      g.fol = 0; g.mat = M(MAT.STONE, 0.3);
+      for (let k = 0; k < 12; k++) { const sd = r() < 0.5 ? -1 : 1, s = R(0.6, 1.6); g.ellipsoid(s * 1.4, s * 0.18, s, r() < 0.6 ? 0x4c5a30 : 0x5a6838, { x: sd * R(3.5, 12), y: R(0, 0.25), z: R(-0.5, 5.5), ry: R(0, 6) }, 0, 10, 4, 0, 0x3c4824, 0.2, 0.4); }
+      g.mat = 0;
       for (const sx of [-1, 1]) for (let k = 0; k < 3; k++) g.ellipsoid(0.12 + k * 0.04, 0.42 + k * 0.12, 0.12 + k * 0.04, color, { x: sx * (3.5 + k * 0.35), y: 0.5 + k * 0.1, z: 1.0 + k * 0.3, rz: sx * (0.25 + k * 0.2) }, 0, 6, 4, 0.9);
       break; }
     case 'nest': { // 野生の巣：小枝と草を編んだ輪に卵
@@ -235,13 +242,13 @@ export function buildMisc(type, color = 0xffffff, variant = 0) {
     case 'ring': g.cyl(1, 1, 0.08, color, {}, 0, 24, 1, false); break;
     case 'stalag': g.cyl(0.6, 0.02, 2.5, 0x5a554e, {}, 0, 6); break;
     case 'cavecrystal': { // 六角柱の結晶の群れ：根元は岩に埋まって暗く、先端ほど明るく光る（白飛びしない程度の発光）
-      const c0 = hexToRgb(color), body = c0.map(v => v * 0.5 + 0.04), tip = c0.map(v => Math.min(1, v * 0.85 + 0.12)), rock = [0.15, 0.15, 0.17];
+      const c0 = hexToRgb(color), body = c0.map(v => v * 0.62 + 0.12), tip = c0.map(v => Math.min(1, v * 0.7 + 0.28)), rock = [0.15, 0.15, 0.17];
       g.ellipsoid(0.62, 0.2, 0.55, rock, { y: 0.03 }, 0, 9, 4); g.ellipsoid(0.3, 0.16, 0.34, rock, { x: 0.45, y: 0.02, z: -0.2 }, 0, 7, 3);
       for (let k = 0; k < 9; k++) { const ang = k * 2.39996, tl = k === 0 ? 0.05 : 0.25 + (k % 3) * 0.2, len = k === 0 ? 1.9 : 0.45 + ((k * 37) % 11) / 11 * 1.2, r = 0.06 + len * 0.055,
           px = k ? Math.sin(ang) * (0.12 + (k % 4) * 0.08) : 0, pz = k ? Math.cos(ang) * (0.12 + (k % 4) * 0.08) : 0, rx = Math.cos(ang) * tl, rz = -Math.sin(ang) * tl;
         const ux = -Math.sin(rz), uy = Math.cos(rx) * Math.cos(rz), uz = Math.sin(rx) * Math.cos(rz), L = len * 0.78;
-        g.cyl(r, r * 0.9, L, body, { x: px, y: -0.05, z: pz, rx, rz }, 0, 6, 0.3);
-        g.cyl(r * 0.9, 0.006, len * 0.22 + r, tip, { x: px + ux * L, y: -0.05 + uy * L, z: pz + uz * L, rx, rz }, 0, 6, 0.55, false); }
+        g.mat = M(MAT.CRYSTAL, 0.7); g.cyl(r, r * 0.9, L, body, { x: px, y: -0.05, z: pz, rx, rz }, 0, 6, 0);
+        g.mat = M(MAT.CRYSTAL, 0.95); g.cyl(r * 0.9, 0.006, len * 0.22 + r, tip, { x: px + ux * L, y: -0.05 + uy * L, z: pz + uz * L, rx, rz }, 0, 6, 0, false); g.mat = 0; }
       break; }
     case 'lava': g.cyl(1, 1, 0.1, 0xff5010, {}, 0, 16, 1); break;
     case 'pillarArena': g.cyl(2.5, 3, 30, color, {}, 0, 8); break;

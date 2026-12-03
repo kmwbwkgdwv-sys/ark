@@ -51,7 +51,7 @@ function bundle(g, col, mat, len = 0.3, n = 14, w = 0.006) { g.mat = M(mat, 0.4)
 function crystalCluster(g, col, n = 5, s = 1) { for (let k = 0; k < n; k++) { const a = k * 2.2, t = k ? 0.4 : 0; g.cyl(0.02 * s, 0.003, (0.11 - k * 0.012) * s, col, { x: Math.cos(a) * 0.02 * s * (k ? 1 : 0), y: 0, z: Math.sin(a) * 0.02 * s * (k ? 1 : 0), rx: Math.sin(a) * t, rz: Math.cos(a) * t }, 0, 6, 0.35); } }
 // 防具
 function armorPiece(g, slot, mt) {
-  const C = { cloth: [0xb8a888, MAT.CLOTH], hide: [0x7a5232, MAT.LEATHER], fur: [0xd8d0c4, MAT.LEATHER], chitin: [0x3a3a30, MAT.BONE], flak: [0x7a7e80, MAT.METAL] }[mt];
+  const C = { asc: [0x2e333a, MAT.METAL], cloth: [0xb8a888, MAT.CLOTH], hide: [0x7a5232, MAT.LEATHER], fur: [0xd8d0c4, MAT.LEATHER], chitin: [0x3a3a30, MAT.BONE], flak: [0x7a7e80, MAT.METAL] }[mt];
   const [col, mat] = C; g.mat = M(mat, 0.6); const fur = mt === 'fur';
   switch (slot) {
     case 'head':
@@ -119,7 +119,10 @@ function tool(g, mdl) {
 }
 
 function special(g, id) {
-  const ART = { art_fang: 0x60d0ff, art_pack: 0xff7040, art_wis: 0xc080ff, art_rock: 0xa0e070, art_fire: 0xff4020 };
+  const ART = { art_fang: 0x60d0ff, art_pack: 0xff7040, art_wis: 0xc080ff, art_rock: 0xa0e070, art_fire: 0xff4020, art_abyss: 0xb060ff };
+  if (id.startsWith('bp_')) { // 設計図：古びた羊皮紙の巻物を、金属の留め具でとめたもの
+    g.mat = M(MAT.LEATHER, 0.55); g.tube([[-0.13, 0, 0], [0.13, 0, 0]], [0.034, 0.034], 0xc8b48a, null, 0, 12); g.ellipsoid(0.012, 0.036, 0.036, 0xa89068, { x: 0.135 }, 0, 8, 6); g.ellipsoid(0.012, 0.036, 0.036, 0xa89068, { x: -0.135 }, 0, 8, 6);
+    g.box(0.2, 0.004, 0.09, 0xd6c49a, { y: -0.03, z: 0.05, rx: 0.25 }); g.mat = M(MAT.METAL, 0.4); g.tube(arc(13, t => [0.03, Math.cos(t * PI * 2) * 0.037, Math.sin(t * PI * 2) * 0.037]), arc(13, () => 0.006), 0x6a3aa0, null, 0, 4); g.mat = 0; g.ellipsoid(0.014, 0.014, 0.006, 0xb060ff, { x: 0.03, z: 0.04 }, 0, 6, 4, 0.8); return; }
   if (ART[id]) { const c = ART[id]; g.mat = M(MAT.STONE, 0.3); g.cyl(0.07, 0.09, 0.04, 0x4a4e58, {}, 0, 8); g.mat = 0; crystalCluster(g, c, 6, 1.3); g.ellipsoid(0.03, 0.03, 0.03, c, { y: 0.06 }, 0, 6, 4, 1); return; }
   if (id === 'heart_dragon') { g.ellipsoid(0.09, 0.1, 0.08, 0xa01818, { y: 0.1 }, 0, 12, 9, 0.5, 0x600808, 0.08, 0.6); g.tube([[0.02, 0.17, 0], [0.04, 0.24, 0.02]], [0.025, 0.018], 0x801010, null, 0, 6); g.tube([[-0.03, 0.17, 0], [-0.05, 0.23, -0.02]], [0.02, 0.015], 0x801010, null, 0, 6); return; }
   if (id.startsWith('crest_')) { g.mat = M(MAT.METAL, 0.2); g.cyl(0.1, 0.1, 0.02, id === 'crest_queen' ? 0xc9a03a : 0x8a8c90, { rx: H }, 0, 16); g.ellipsoid(0.05, 0.05, 0.02, id === 'crest_queen' ? 0x40ff60 : 0xff4040, { z: 0.012 }, 0, 8, 4, 0.8); g.mat = 0; return; }
@@ -160,6 +163,9 @@ export function buildItemModel(id) {
     // 食べ物
     case 'mejo': berries(g, 0x3a3a9a); break; case 'tinto': berries(g, 0xc02030); break; case 'amar': berries(g, 0xe0b020); break; case 'azul': berries(g, 0x2a70d0); break; case 'narco': berries(g, 0x1a1a22); break; case 'stim': berries(g, 0xe8e8e0); break;
     case 'rawmeat': meat(g, 0xb02828); break; case 'cookmeat': meat(g, 0x7a4020, 0, true); break; case 'prime': meat(g, 0xc8384a, 0xf8e8e8); break; case 'cookprime': meat(g, 0x8a4a28, 0, true); break; case 'spoiled': meat(g, 0x5a6a3a, 0x8a8a6a); break;
+    case 'wegg_f': egg(g, 0x8a3a20, 1.35, 0xe0a040); break; case 'wegg_l': egg(g, 0x3a5a8a, 1.35, 0xd8e8ff); break; case 'wegg_p': egg(g, 0x4a6a2a, 1.35, 0xa060c0); break;
+    case 'wyv_milk': bottle(g, 0xe8e4d8, 0x8a6a48); break; case 'salt': pouch(g, 0xd8d0c0); g.ellipsoid(0.03, 0.012, 0.03, 0xf4f2ec, { y: 0.17 }, 0, 6, 3); break;
+    case 'abyssite': knapped(g, 0.07, 0.05, 0.06, 0x1e1a24, { y: 0.04 }, 0.4); g.mat = M(MAT.CRYSTAL, 0.85); crystalCluster(g, 0xa060f0, 5, 1.0); g.mat = 0; break;
     case 'egg_s': egg(g, 0xe8e0c8, 0.6); break; case 'egg_m': egg(g, 0xd8e0c0, 0.85); break; case 'egg_l': egg(g, 0xe0d0b0, 1.1); break; case 'fegg': egg(g, 0xc8d8a0, 1.2, 0x4a6a30); break;
     case 'kib_b': kibble(g, 0xb89060); break; case 'kib_q': kibble(g, 0x7a9a50); break; case 'kib_p': kibble(g, 0x9a5aa0); break;
     case 'medbrew': bottle(g, 0xa01828); break; case 'narcotic': bottle(g, 0x2a2030); break; case 'stimulant': bottle(g, 0x80c060); break;

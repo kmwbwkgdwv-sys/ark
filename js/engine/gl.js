@@ -35,8 +35,8 @@ void main(){
   float bi = floor(aBone*0.5+0.01); vMask = aBone - bi*2.0;
   mat4 B = uBones[int(bi)]; vL = (B*vec4(aPos,1.0)).xyz; M = M * B; vP = aPos + vec3(bi*7.13, bi*3.71, bi*5.29);
   vec3 pos = aPos;
-  if(vMask > 0.52 && vMask < 0.7 && uFlut > 0.0){ // 羽毛・毛先の揺れ（歩き・呼吸・風）
-    float fl = (vMask - 0.5)/0.15, ph = uTime*(2.2 + uFlut*30.0) + aPos.x*41.0 + aPos.y*23.0 + aPos.z*37.0;
+  if(vMask > 0.28 && vMask < 0.46 && uFlut > 0.0){ // 羽毛・毛先の揺れ（歩き・呼吸・風）
+    float fl = (vMask - 0.3)/0.12, ph = uTime*(2.2 + uFlut*30.0) + aPos.x*41.0 + aPos.y*23.0 + aPos.z*37.0;
     pos += (vec3(sin(ph), sin(ph*1.31 + 1.7)*0.5 + sin(uTime*1.25)*0.6, cos(ph*0.87)) * fl * uFlut);
   }
 #else
@@ -95,7 +95,7 @@ float n3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); // 本�
              mix(mix(h3(i+vec3(0.0,0.0,1.0)), h3(i+vec3(1.0,0.0,1.0)), f.x), mix(h3(i+vec3(0.0,1.0,1.0)), h3(i+vec3(1.0,1.0,1.0)), f.x), f.y), f.z); }
 float vn3(vec3 p){ return n3(p); } // 曲面でも縞（モアレ）にならないよう本物の3Dノイズを使う
 vec3 bumpN(vec3 n, float h, float k){ vec3 dpx = dFdx(vW), dpy = dFdy(vW); float hx = dFdx(h), hy = dFdy(h); vec3 r1 = cross(dpy, n), r2 = cross(n, dpx); float det = dot(dpx, r1); if(abs(det) < 1e-10) return n; return normalize(n - (hx*r1 + hy*r2)/det*k); }
-float gSSS = 0.0; // 肌の皮下散乱（material で 1 にする）
+float gEm = 0.0; float gSSS = 0.0; // 肌の皮下散乱（material で 1 にする）
 void material(float mat, float wear, inout vec3 base, inout vec3 n, inout float spec){
   vec3 p = vP; vec3 an = abs(normalize(vN)); float fw = length(fwidth(p)); float aa = 1.0 - smoothstep(0.02, 0.09, fw); float h = 0.0;
   if(mat < 4.5){ // 木（2=Z方向の木目 3=Y 4=X）
@@ -140,6 +140,25 @@ void material(float mat, float wear, inout vec3 base, inout vec3 n, inout float 
     float slub = vnoise(vec2(dot(p, vec3(40.0, 3.0, 7.0)), dot(p, vec3(5.0, 60.0, 9.0)))); base *= (0.9 + 0.16*wv) * (0.92 + 0.14*slub); base *= 1.0 - wear*0.3*smoothstep(0.5,0.9,vn3(p*6.0)); spec = 0.03; n = bumpN(n, wv*fw2 + slub*0.3, 0.0008);
   } else if(mat < 12.5){ // わら（束）
     float st = vnoise(vec2((p.x+p.z)*80.0, p.y*3.0)); base *= 0.7 + 0.55*mix(0.5, st, aa); base = mix(base, base*vec3(0.75,0.85,0.6), vn3(p*3.0)*0.4); spec = 0.05; n = bumpN(n, st*aa, 0.004);
+  } else if(mat > 16.5){ // 溶岩：ひび割れて冷え固まった黒い溶岩の隙間で、流れる赤橙のマグマが強く光る
+    vec3 q = p*0.9; float t = uTime*0.12;
+    float c1 = n3(q + vec3(t, 0.0, t*0.7)), c2 = n3(q*2.3 - vec3(t*1.3, 0.0, -t));
+    float cell = abs(n3(q*0.55 + 3.0) - 0.5) + abs(n3(q*1.4 + 7.0) - 0.5)*0.5;
+    float crack = 1.0 - smoothstep(0.03, 0.1 + wear*0.06, cell);
+    float molten = clamp(crack + smoothstep(0.66, 0.84, c1)*0.5*wear, 0.0, 1.0);
+    vec3 crust = vec3(0.075,0.065,0.06)*(0.65 + 0.6*c2) + vec3(0.25,0.05,0.0)*smoothstep(0.25, 0.0, cell)*0.6;
+    vec3 hot = mix(vec3(1.0,0.26,0.03), vec3(1.0,0.72,0.22), smoothstep(0.35, 0.85, c1*c2*1.7));
+    base = mix(crust, hot, molten);
+    gEm = molten*(0.8 + 0.2*sin(uTime*1.7 + c1*9.0));
+    spec = 0.06 + (1.0 - molten)*0.3; n = bumpN(n, cell*1.6 - molten*0.9, 0.05);
+  } else if(mat > 15.5){ // 鉱物の結晶：縁は周りを映し、中心は内側からほのかに光る。内部の亀裂が視線に合わせてずれて見える（屈折の代わり）
+    vec3 vv = normalize(uCam - vW); float ndv = max(dot(n, vv), 0.0), fr = pow(1.0 - ndv, 3.0);
+    vec3 ip = p*3.2 - vv*0.45*(1.0 + n3(p*2.0));
+    float fl = 1.0 - smoothstep(0.0, 0.045, abs(n3(ip) - 0.5)), fl2 = 1.0 - smoothstep(0.0, 0.03, abs(n3(ip*2.2 + 4.0) - 0.5));
+    float depth = 0.3 + 0.7*ndv;
+    base = mix(base*0.3, base*1.12, depth) + vec3(0.8,0.94,1.0)*(fl*0.5 + fl2*0.28)*depth + vec3(0.7,0.85,1.0)*fr*0.35;
+    gEm = (0.12 + 0.42*depth*depth + fl*0.25)*(0.55 + 0.45*wear);
+    spec = 1.8 + fr*2.4; n = normalize(n + (vec3(n3(p*6.0), n3(p*6.0 + 2.0), n3(p*6.0 + 5.0)) - 0.5)*0.06);
   } else if(mat > 14.5){ // 濡れた洞窟の岩：ゴツゴツ・ひび・地層・したたる水の筋。暗く沈んだ色に鋭いハイライト
     vec3 q = p*1.3; float r1 = n3(q)*0.5 + n3(q*2.9+3.1)*0.3 + n3(q*7.7+7.7)*0.2*aa;
     float crk = (1.0 - smoothstep(0.0, 0.022, abs(n3(q*0.45+1.7)-0.5)))*smoothstep(0.45, 0.7, n3(q*0.3+9.0)); float band = 0.5 + 0.5*sin(p.y*2.4 + n3(q*0.35)*4.0);
@@ -173,9 +192,12 @@ void main(){
   if(!gl_FrontFacing && fol < 0.5) n = -n;
   vec3 base = vC.rgb*uTint.rgb; float emis = vC.a < 1.5 ? max(vC.a, 0.0) : 0.0; float spec = uSpec; float caustic = 0.0;
 #ifndef TERRAIN
-  if(vC.a > 1.5 && uMatOn > 0.5){ float mat = floor(vC.a + 0.001); material(mat, (vC.a - mat)*1.1, base, n, spec); }
+  gEm = 0.0; if(vC.a > 1.5 && uMatOn > 0.5){ float mat = floor(vC.a + 0.001); material(mat, (vC.a - mat)*1.1, base, n, spec); emis = max(emis, gEm); }
 #endif
 #ifdef SKIN
+  // 毛・羽毛の1本1本（0.3〜0.42）：先端ほど細かく抜いて、毛先が透けるやわらかい輪郭にする
+  float strand = (vMask > 0.28 && vMask < 0.46) ? clamp((vMask - 0.3)/0.12, 0.0, 1.0) : -1.0;
+  if(strand > 0.6){ float hs = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233)))*43758.5453); if(hs < (strand - 0.6)*1.15) discard; } // v7.1：抜く量を控えめに（スマホの低解像度で網目模様が重なって見えないように）
   if(uPat.x > 0.5 && vMask > 0.25){
     float k = 0.0; vec3 q = vL*uPat.y;
     if(uPat.x < 1.5) k = smoothstep(0.35,0.6, sin(q.z*6.0 + vnoise(q.xy*3.0)*2.5)*0.5+0.5) * smoothstep(-0.2,0.4,n.y+0.3);
@@ -196,7 +218,7 @@ void main(){
         vec3 fq = vP*uSkin.x*1.7; float ff = length(fwidth(fq)); float ffade = 1.0 - smoothstep(0.25, 0.7, ff);
         float st = vnoise(vec2((fq.x + fq.y)*6.0, fq.z*0.8))*0.6 + vnoise(vec2((fq.x - fq.y)*14.0, fq.z*1.9))*0.4;
         float clump = vnoise(fq.xz*1.3 + fq.y*0.9);
-        base *= mix(1.0, (0.74 + 0.4*st)*(0.88 + 0.24*clump), fur*ffade);
+        base *= mix(1.0, (0.74 + 0.4*st)*(0.88 + 0.24*clump), fur*ffade*(strand >= 0.0 ? 0.3 : 1.0));
         spec *= 1.0 - 0.8*fur;
       }
       vec3 sp = vP*uSkin.x; float fw = length(fwidth(sp)); float fade = (1.0 - smoothstep(0.1, 0.3, fw))*scl;
@@ -227,6 +249,17 @@ void main(){
   float bio = floor(vC.a*10.0 + 0.5 + (fbm(wp*0.11) - 0.5)*0.9 + (n2 - 0.5)*0.35); emis = 0.0;
   float det = n1*0.5+n2*0.32+n3*0.18; float slope0 = 1.0 - n.y; float camD = length(vW - uCam);
   base *= 0.8 + 0.4*det;
+  // v7：頂点色の補間でできる直線の境目をなくす。ノイズでゆがめた地帯ごとの色を混ぜ、草地は乾いた草・濃い草のむら、小石、土の筋を入れる
+  if(bio > 0.5 && bio < 7.5 && vW.y > -0.4){
+    vec3 pal = bio < 1.5 ? vec3(0.8,0.71,0.52) : bio < 2.5 ? vec3(0.4,0.53,0.24) : bio < 3.5 ? vec3(0.29,0.41,0.2) : bio < 4.5 ? vec3(0.32,0.35,0.22) : bio < 5.5 ? vec3(0.88,0.9,0.94) : bio < 6.5 ? vec3(0.28,0.26,0.25) : vec3(0.47,0.45,0.42);
+    base = mix(base, pal*(0.86 + 0.28*n1), 0.5);
+    if(bio > 1.5 && bio < 3.5){
+      float dry = smoothstep(0.42, 0.78, fbm(wp*0.021 + 5.0) + (n1 - 0.5)*0.25); base = mix(base, base*vec3(1.28,1.08,0.68), dry*0.42);
+      base *= 0.84 + 0.32*vnoise(wp*0.85 + n2);
+      float path = 1.0 - smoothstep(0.0, 0.05, abs(fbm(wp*0.012 + 17.0) - 0.5)); base = mix(base, vec3(0.45,0.36,0.26)*(0.8 + 0.35*n3), path*0.55);
+      float pb = smoothstep(0.86, 0.94, vnoise(wp*7.5 + 31.0)*0.75 + vnoise(wp*23.0)*0.25)*smoothstep(28.0, 4.0, camD); base = mix(base, vec3(0.52,0.5,0.47)*(0.7 + 0.5*n3), pb*0.85);
+    }
+  }
   // 土の露出・小石まじり（草地と森）
   if(bio > 1.5 && bio < 3.5){ float dp = smoothstep(0.62, 0.78, fbm(wp*0.06 + 3.0) + (n2-0.5)*0.3); vec3 dirt = vec3(0.42,0.33,0.23)*(0.8+0.35*n3); base = mix(base, dirt, dp*(bio > 2.5 ? 0.75 : 0.5)); }
   if(bio > 0.5 && bio < 1.5){ float pb = smoothstep(0.8, 0.9, vnoise(wp*6.0 + 13.0)*0.7 + vnoise(wp*17.0)*0.3)*smoothstep(50.0, 8.0, camD); base = mix(base, base*vec3(0.68,0.64,0.6), pb*0.6); }
@@ -265,8 +298,8 @@ void main(){
   if(sp2 > 0.0){ vec3 hv = normalize(uSunDir+v); float nh = max(dot(n,hv),0.0); col += uSunCol*(gSSS > 0.5 ? pow(nh, 22.0)*0.45 + pow(nh, 70.0)*0.5 : pow(nh, 48.0))*sp2*sh*0.6; }
 #ifdef SKIN
   col += c*(uSky*1.2+uSunCol*0.15)*pow(1.0-max(dot(n,v),0.0),3.0)*(gSSS > 0.5 ? 0.16 : 0.45);
-  if(vMask > 0.3 && vMask < 0.7){ // 毛先のやわらかさ：縁がふわっと明るく、逆光で透ける
-    float fr = pow(1.0-max(dot(n,v),0.0), 2.0); col += c*(uSunCol*0.22 + uSky*0.25)*fr*(0.4 + 0.6*clamp((vMask-0.5)/0.15, 0.0, 1.0));
+  if(vMask > 0.28 && vMask < 0.7){ // 毛先のやわらかさ：縁がふわっと明るく、逆光で透ける
+    float fr = pow(1.0-max(dot(n,v),0.0), 2.0); col += c*(uSunCol*0.22 + uSky*0.25)*fr*(strand >= 0.0 ? 0.4 + 0.6*strand : 0.4);
     col += c*uSunCol*max(dot(-v, uSunDir), 0.0)*0.18*fr; }
 #endif
   col = mix(col, c*2.2, emis) + uEmit*uEmit*2.0;
@@ -411,6 +444,7 @@ export class Renderer {
     const gl = canvas.getContext('webgl2', { antialias: opts.aa ?? true, powerPreference: 'high-performance', alpha: false });
     if (!gl) throw new Error('WebGL2 未対応の端末です');
     this.gl = gl; this.pixelRatio = opts.pixelRatio || Math.min(window.devicePixelRatio || 1, 1.5);
+    try { this.depthBits = gl.getParameter(gl.DEPTH_BITS); this.depthLow = this.depthBits > 0 && this.depthBits < 24; } catch { this.depthLow = false; } // 奥行きバッファが16bitの端末
     this.progBase = compile(gl, VS, FS, '');
     if (opts.minimal) { // アイコン撮影用：必要なシェーダーだけ
       this.progInst = this.progSkin = this.progTerr = this.progGrass = this.progBase; this.progSky = compile(gl, SKY_VS, SKY_FS);

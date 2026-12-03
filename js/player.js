@@ -1,9 +1,9 @@
 // プレイヤー：サバイバルステータス・移動・採取・戦闘・クラフト・騎乗
 import { G } from './state.js';
-import { ITEMS, item, RECIPES, SLOTS, STARTER_ENGRAMS, ENGRAMS } from './data/items.js';
+import { ITEMS, item, RECIPES, SLOTS, STARTER_ENGRAMS, ENGRAMS, PREREQ } from './data/items.js';
 import { SPECIES, calcStats } from './data/species.js';
 import { clamp, lerp, rnd, rndi, angDiff, pick } from './engine/math.js';
-import { SEA, NODE, B, biomeKey } from './world.js';
+import { SEA, NODE, B, biomeKey, inAbyssW } from './world.js';
 import * as Inv from './inventory.js';
 
 export const xpNeed = (L) => Math.round(8 * Math.pow(L, 1.7) + 20);
@@ -21,6 +21,7 @@ const YIELD = {
   crystal: { hand: {}, pick: { crystal: [1, 2] }, axe: { stone: [1, 2] } },
   oil: { hand: {}, pick: { oil: [1, 2], stone: [0, 1] }, axe: { stone: [1, 2] } },
   pebble: { hand: { stone: [1, 3], flint: [0, 1] } },
+  abyssite: { hand: {}, pick: { abyssite: [1, 2], obsidian: [0, 1], crystal: [0, 1] }, axe: { stone: [1, 2] } },
 };
 function berryFor(bk) {
   const t = bk === 'swamp' ? ['narco', 'narco', 'stim', 'stim', 'mejo', 'tinto'] : ['mejo', 'mejo', 'mejo', 'tinto', 'tinto', 'amar', 'azul', 'narco', 'stim'];
@@ -33,6 +34,7 @@ export function nodeYield(n, hv, mult) {
     let q = rnd(a, b + 0.99) * mult * big * G.HARVEST_MULT; q = Math.floor(q + Math.random() * 0.5);
     if (q <= 0) continue;
     if (id === '_berry') { const bk = biomeKey(G.world.biomeAt(n.x, n.z)); for (let k = 0; k < q; k++) out.push([berryFor(bk), 1]); } else out.push([id, q]);
+    if ((kind === 'rock' || kind === 'pebble') && id === 'stone' && Math.random() < 0.35 && biomeKey(G.world.biomeAt(n.x, n.z)) === 'beach') out.push(['salt', 1]); // 海岸の岩から保存塩
   }
   return out;
 }
@@ -64,16 +66,17 @@ export class Player {
   // ---------- 経験値・レベル ----------
   addXp(n, share = true) {
     if (n <= 0 || this.lvl >= MAX_LV) return; this.xp += n * G.XP_MULT;
-    while (this.lvl < MAX_LV && this.xp >= xpNeed(this.lvl)) { this.xp -= xpNeed(this.lvl); this.lvl++; this.pts++; this.ep += epFor(this.lvl); G.ui.notify(`⭐ レベル ${this.lvl} に上がった！ 能力ポイント+1 / スキルポイント+${epFor(this.lvl)}（⭐ボタン / Kキー）`, 'lv'); G.audio && G.audio.play('level'); G.ui.levelBanner && G.ui.levelBanner(this.lvl); }
+    while (this.lvl < MAX_LV && this.xp >= xpNeed(this.lvl)) { this.xp -= xpNeed(this.lvl); this.lvl++; this.pts++; this.ep += epFor(this.lvl); G.game && G.game.saveSoon(); G.ui.notify(`⭐ レベル ${this.lvl} に上がった！ 能力ポイント+1 / スキルポイント+${epFor(this.lvl)}（⭐ボタン / Kキー）`, 'lv'); G.audio && G.audio.play('level'); G.ui.levelBanner && G.ui.levelBanner(this.lvl); }
     if (share && G.game) G.game.shareXp(n);
   }
-  learnableCount() { if (this._lcT === G.t) return this._lc; let n = 0; for (const r of ENGRAMS) if (!this.eng.has(r.out) && this.lvl >= r.lv && this.ep >= r.ep) n++; this._lcT = G.t; this._lc = n; return n; }
+  learnableCount() { if (this._lcT === G.t) return this._lc; let n = 0; for (const r of ENGRAMS) if (!this.eng.has(r.out) && this.lvl >= r.lv && this.ep >= r.ep && (PREREQ[r.out] || []).every(q => this.eng.has(q))) n++; this._lcT = G.t; this._lc = n; return n; }
   levelStat(k) { if (this.pts <= 0) return; this.pts--; this.sl[k]++; if (k === 'hp') this.hp += 10; if (k === 'st') this.st += 10; if (k === 'fd') this.fd += 10; if (k === 'wa') this.wa += 10; if (k === 'o2') this.o2 += 20; }
   learn(out) {
     const r = RECIPES.find(x => x.out === out); if (!r || this.eng.has(out)) return false;
     if (this.lvl < r.lv) { G.ui.notify(`レベル${r.lv}が必要です`); return false; }
+    const miss = (PREREQ[out] || []).filter(q => !this.eng.has(q)); if (miss.length) { G.ui.notify(`先に「${miss.map(q => item(q).n).join('」「')}」の習得が必要です`); return false; }
     if (this.ep < r.ep) { G.ui.notify('エングラムポイントが足りません'); return false; }
-    this.ep -= r.ep; this.eng.add(out); G.ui.notify(`📜 「${item(out).n}」を習得した`); return true;
+    this.ep -= r.ep; this.eng.add(out); G.ui.notify(`「${item(out).n}」の設計図を習得した`); G.audio && G.audio.play('unlock'); G.game && G.game.saveSoon(); return true;
   }
   knows(r) { return r.ep === 0 && (r.st === 'campfire' || r.st === 'forge') ? true : this.eng.has(r.out); }
 
@@ -95,6 +98,17 @@ export class Player {
     if (old) this.inv.push(old); G.game.refreshPlayerModel(); G.audio && G.audio.play('equip');
   }
   unequip(slot) { const e = this.eq[slot]; if (!e) return; this.eq[slot] = null; this.inv.push(e); G.game.refreshPlayerModel(); }
+  // 状態異常（v7）：毒・やけど・感電
+  addFx(k) { if (k === 'poison') this.poisonT = Math.min(24, (this.poisonT || 0) + 7); else if (k === 'burn') this.burnT = Math.min(8, (this.burnT || 0) + 3); else if (k === 'shock') { this.st = Math.max(0, this.st - 22); this.shockT = 1.2; } }
+  // 深淵の島の過酷な環境：酸性雨・胞子・（熱波は温度で）。良い防具ほど耐えられる
+  abyssHazard(dt) {
+    const W = G.world; if (this.zone || this.dead || !inAbyssW(this.pos.x, this.pos.z)) { this.sporeT = 0; this.acid = false; return; }
+    const eqm = SLOTS.map(s => this.eq[s] && this.eq[s].d > 0 ? this.eq[s].id.split('_')[0] : null), asc = eqm.filter(m => m === 'asc').length, hard = eqm.filter(m => m === 'flak' || m === 'chitin' || m === 'asc').length;
+    const wx = G.weather && G.weather.abyss; this.acid = wx === 'acid' && !this.mount && !this.under;
+    if (this.acid) { const res = Math.min(0.92, asc * 0.17 + hard * 0.08 + this.armor / 400); this.hurt(2.4 * (1 - res) * dt, 0, '酸性雨', true); }
+    const jungle = W.biomeAt(this.pos.x, this.pos.z) === B.FOREST, mask = ['flak', 'chitin', 'asc'].includes(eqm[0]);
+    if (jungle && !mask) { this.sporeT = (this.sporeT || 0) + dt; if (this.sporeT > 6) { this.sporeT = 0; this.tor = Math.min(this.maxTor * 1.2, this.tor + 9); this.hurt(3, 0, '有毒な胞子', true); } } else this.sporeT = 0;
+  }
   consume(st) {
     const it = item(st.id); if (it.cat !== 'food') return false;
     if (it.fd) this.fd = clamp(this.fd + it.fd, 0, this.maxFd);
@@ -124,7 +138,7 @@ export class Player {
     if (q.left <= 0) {
       this.queue.shift(); const r = q.r;
       if (q.dest === 'p') this.give(r.out, r.q); else G.build.addToStation(q.dest, r.out, r.q);
-      this.addXp(r.xp); G.audio && G.audio.play('craft');
+      this.addXp(r.xp); G.audio && G.audio.play('craft'); if (!this.queue.length) G.game.saveSoon();
     }
   }
 
@@ -231,6 +245,8 @@ export class Player {
     this.ambient = T;
     const ins = this.insul, coldB = 8 - ins.hypo * 0.15 - this.fort * 0.5, hotB = 32 + ins.hyper * 0.15 + this.fort * 0.5;
     this.temp = T; this.cold = T < coldB ? coldB - T : 0; this.heat = T > hotB ? T - hotB : 0;
+    if (this.poisonT > 0) { this.poisonT -= dt; this.hurt(1.6 * dt, 0, '毒', true); } if (this.burnT > 0) { this.burnT -= dt; this.hurt(2.6 * dt, 0, 'やけど', true); } if (this.shockT > 0) this.shockT -= dt;
+    this.abyssHT = (this.abyssHT || 0) + dt; if (this.abyssHT > 0.5) { this.abyssHazard(this.abyssHT); this.abyssHT = 0; }
     let fdr = 0.055 * (1 + this.cold * 0.08), war = 0.085 * (1 + this.heat * 0.12);
     if (this.sprint) { fdr += 0.04; war += 0.05; }
     this.fd = Math.max(0, this.fd - fdr * dt); this.wa = Math.max(0, this.wa - war * dt);
@@ -403,7 +419,7 @@ export class Player {
     const eq = {}; for (const s of SLOTS) if (this.eq[s]) eq[s] = Inv.serialize([this.eq[s]])[0];
     const hot = this.hot.map(u => { const i = this.inv.findIndex(s => s.u === u); return i; });
     return { name: this.name, look: this.look || null, lvl: this.lvl, xp: Math.round(this.xp), pts: this.pts, ep: this.ep, sl: this.sl, hp: Math.round(this.hp), st: Math.round(this.st), fd: Math.round(this.fd), wa: Math.round(this.wa), tor: Math.round(this.tor),
-      inv: Inv.serialize(this.inv), hot, eq, eng: [...this.eng], notes: [...this.notes], boss: this.boss, pos: { x: +this.pos.x.toFixed(1), y: +this.pos.y.toFixed(1), z: +this.pos.z.toFixed(1) }, dead: this.dead, wid: this.lastWid || null, playT: Math.round(this.playT), kills: this.kills, tames: this.tames };
+      inv: Inv.serialize(this.inv), hot, eq, eng: [...this.eng], notes: [...this.notes], boss: this.boss, pos: { x: +this.pos.x.toFixed(1), y: +this.pos.y.toFixed(1), z: +this.pos.z.toFixed(1) }, dead: this.dead, wid: this.lastWid || null, wpos: this.wpos || null, playT: Math.round(this.playT), kills: this.kills, tames: this.tames };
   }
   load(d) {
     if (!d) return; this.name = d.name || this.name; this.look = d.look || this.look || null; this.lvl = d.lvl || 1; this.xp = d.xp || 0; this.pts = d.pts || 0; this.ep = d.ep ?? 6; this.sl = { ...this.sl, ...(d.sl || {}) };
@@ -411,7 +427,7 @@ export class Player {
     for (const s of SLOTS) this.eq[s] = d.eq && d.eq[s] ? Inv.deserialize([d.eq[s]])[0] : null;
     this.eng = new Set([...(d.eng || []), ...STARTER_ENGRAMS]); this.notes = new Set(d.notes || []); this.boss = d.boss || {};
     this.hp = d.hp ?? this.maxHp; this.st = d.st ?? this.maxSt; this.fd = d.fd ?? this.maxFd; this.wa = d.wa ?? this.maxWa; this.tor = d.tor || 0;
-    if (d.pos) this.pos = { ...d.pos }; this.dead = !!d.dead || !d.pos; this.lastWid = d.wid; this.playT = d.playT || 0; this.kills = d.kills || 0; this.tames = d.tames || 0;
+    if (d.pos) this.pos = { ...d.pos }; this.dead = !!d.dead || !d.pos; this.lastWid = d.wid; this.wpos = d.wpos || {}; this.playT = d.playT || 0; this.kills = d.kills || 0; this.tames = d.tames || 0;
     if (this.hp <= 0) this.dead = true;
   }
 }

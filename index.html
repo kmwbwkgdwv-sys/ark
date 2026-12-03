@@ -27,9 +27,10 @@
     <div id="hotbar" class="hud-click"></div>
     <div id="minimap" class="hud-click" title="地図を開く (M)"><canvas id="mmC" width="220" height="220"></canvas><div id="mmN">N</div></div>
     <div id="menuBtns" class="hud-click">
-      <button data-ui="inv" title="インベントリ (I)">🎒</button><button data-ui="skills" title="能力・スキルボード (K)" class="skb">⭐<span id="skBadge" style="display:none">!</span></button><button data-ui="map" title="地図 (M)">🗺️</button><button data-ui="journal" title="ノート (J)">📜</button><button data-ui="party" title="パーティー (P)">👥</button><button data-ui="menu" title="メニュー (Esc)">⚙️</button>
+      <button data-ui="inv" title="インベントリ (I)">🎒</button><button data-ui="skills" title="能力・スキルボード (K)" class="skb">⭐<span id="skBadge" style="display:none">!</span></button><button data-ui="map" title="地図 (M)">🗺️</button><button data-ui="journal" title="ノート (J)">📜</button><button data-ui="party" title="パーティー (P)">👥</button><button data-ui="cam" title="視点の切り替え" class="camb">👁</button><button data-ui="menu" title="メニュー (Esc)">⚙️</button>
     </div>
     <div id="labels"></div>
+    <button id="mClose" class="hud-click">✕ 閉じる</button>
     <div id="floats"></div>
     <div id="underwater"></div><div id="hurt"></div><div id="blur"></div><div id="koShade"></div><div id="fade"></div>
   </div>
@@ -42,10 +43,10 @@
       <button data-btn="jump" class="tb j">⤴️</button>
       <button data-btn="sprint" class="tb s">🏃</button>
       <button data-btn="crouch" class="tb c">🧎</button>
-      <button data-btn="reload" class="tb r">🔁</button>
-      <button data-btn="rotate" class="tb ro">🔄</button>
-      <button data-btn="cam" class="tb ca">👁</button>
-      <button data-btn="whistle" class="tb wh">📣</button>
+      <button data-btn="reload" class="tb r ctx">🔁</button>
+      <button data-btn="rotate" class="tb ro ctx">🔄</button>
+      <button data-btn="cam" class="tb ca hidden">👁</button>
+      <button data-btn="whistle" class="tb wh ctx">📣</button>
       <button data-btn="grab" class="tb gr hidden">🦅</button>
     </div>
   </div>

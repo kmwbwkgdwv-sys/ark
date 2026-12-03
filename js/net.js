@@ -13,6 +13,8 @@ class LocalBackend {
     this.kind = 'local'; this.tree = {}; this.ls = []; this.disc = []; this.key = 'primal_isle_db_v1';
     try { this.tree = JSON.parse(localStorage.getItem(this.key) || '{}') || {}; } catch { this.tree = {}; }
     delete this.tree.rooms; this.tree.rooms = {};
+    // v7.1：画面を閉じる・裏に回す時は、待たずにすぐ端末へ書き込む（固まって閉じた時の巻き戻り対策）
+    const flush = () => { if (this._st) this._save(true); }; addEventListener('pagehide', flush); document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
     try {
       this.bc = new BroadcastChannel('primal_isle_db');
       this.bc.onmessage = (e) => this._remote(e.data);
@@ -60,9 +62,10 @@ class LocalBackend {
       walk('', m.tree, 0);
     }
   }
+  flush() { if (this._st) this._save(true); }
   _save(now) {
     if (now) { clearTimeout(this._st); this._st = null; try { const t = { ...this.tree }; delete t.rooms; localStorage.setItem(this.key, JSON.stringify(t)); } catch (e) { console.warn('save failed', e); } return; }
-    if (this._st) return; this._st = setTimeout(() => this._save(true), 1500);
+    if (this._st) return; this._st = setTimeout(() => this._save(true), 800);
   }
   async get(p) { return clone(this._get(p)); }
   async set(p, v) { this._apply(p, v, true); }

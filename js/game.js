@@ -16,6 +16,7 @@ import { Decor } from './decor.js';
 import { Weather, Life, WEATHER } from './weather.js';
 import { applyLayout } from './layoutEditor.js';
 import { iconTick } from './icons.js';
+import { furCoat } from './anatomy.js';
 import { buildHeldItem } from './itemModels.js';
 import * as Inv from './inventory.js';
 
@@ -23,7 +24,7 @@ const HUMAN_PAT = [0, 0, 0, [0, 0, 0]];
 export const BOSS_REQ = {
   queen: { art_fang: 1, art_pack: 1, trib_claw: 5, trib_sarco: 3 },
   ape: { art_wis: 1, art_rock: 1, trib_saber: 3, trib_mega: 3 },
-  dragon: { art_fire: 1, crest_queen: 1, crest_ape: 1, trib_rex: 3, trib_spino: 3 },
+  dragon: { art_fire: 1, art_abyss: 1, crest_queen: 1, crest_ape: 1, trib_rex: 3, trib_spino: 3 },
 };
 export const BOSS_REWARD = { queen: 'crest_queen', ape: 'crest_ape', dragon: 'heart_dragon' };
 const LOOT = {
@@ -32,6 +33,7 @@ const LOOT = {
   0x40a0ff: [['chitin_chest', 1], ['chitin_head', 1], ['xbow', 1], ['arrow_t', 15], ['pick_m', 1], ['axe_m', 1], ['medbrew', 3], ['saddle_trike', 1], ['saddle_stego', 1], ['ingot', 20]],
   0xc060ff: [['pistol', 1], ['bullet_s', 20], ['fur_chest', 1], ['fur_legs', 1], ['dart_t', 10], ['saddle_carno', 1], ['saddle_mammoth', 1], ['narcotic', 20], ['kib_q', 3]],
   0xffe040: [['rifle', 1], ['dart_t', 20], ['flak_chest', 1], ['flak_head', 1], ['saddle_rex', 1], ['saddle_spino', 1], ['bullet_r', 20], ['paste', 30], ['kib_p', 2]],
+  0xb060ff: [['bp_asc', 1], ['bp_sword_a', 1], ['bp_pick_a', 1], ['abyssite', 20], ['polymer', 20], ['crystal', 30], ['bullet_a', 80], ['medbrew', 6], ['salt', 15]], // 深淵：アセンダントの設計図
   0xff4040: [['ar', 1], ['bullet_a', 60], ['flak_legs', 1], ['flak_feet', 1], ['saddle_rex', 1], ['elec', 10], ['crystal', 20], ['saddle_bronto', 1]],
 };
 const TIER_OF = { beach: [0xffffff, 0x40ff40], grass: [0xffffff, 0x40ff40], forest: [0x40ff40, 0x40a0ff], swamp: [0x40a0ff, 0xc060ff], volcano: [0xc060ff, 0xffe040], mountain: [0xc060ff, 0xffe040], snow: [0xffe040, 0xff4040] };
@@ -41,11 +43,13 @@ export class Game {
     G.game = this; this.canvas = canvas;
     const lite = !!G.settings.lite, q = lite ? 0 : G.settings.quality; this.lite = lite; G.detail = [{ cr: 1, hi: 0, lm: 1, near: 0, tlod: 140 }, { cr: 1.6, hi: 1.6, lm: 1.6, near: 70, tlod: 230 }, { cr: 2.0, hi: 2.0, lm: 2.0, near: 110, tlod: 340 }][q] || { cr: 1.6, hi: 1.6, lm: 1.6, near: 70, tlod: 230 }; this.shCfg = [[0, 0], [1024, 58], [2048, 90]][q] || [1024, 58]; this.grassR = [20, 36, 54][q] ?? 36;
     if (lite) { this.shCfg = [0, 0]; this.grassR = 0; }
+    // v7.1：スマホは恐竜の分割数と毛・羽の本数を控えめに（モデル作りの待ちで固まる・メモリ不足で落ちるのを防ぐ）
+    if (G.input && G.input.touch) { G.detail.cr = Math.min(G.detail.cr, 1.3); furCoat.k = 0.6; }
     this.R = G.R = new Renderer(canvas, { pixelRatio: Math.min(devicePixelRatio || 1, lite ? 0.62 : q >= 2 ? 1.6 : q === 0 ? 0.8 : 1.15), shadow: this.shCfg[0], aa: !lite });
     this.world = G.world = new World(); this.world.buildMeshes(this.R);
     G.decor = new Decor(this.R); G.weather = new Weather(); G.life = new Life(this.R); this.shake = 0; this.R.skinDetail = q >= 1; this.maxPR = this.R.pixelRatio; this.adaptive = !/debug/.test(location.search);
     G.cr = new Creatures(); G.build = new Build(); G.fx = new FX();
-    this.mat = m4(); this.mat2 = m4(); this.camDist = 4.2; this.fp = G.settings.fpv !== false; this.target = null; this.night = 0; this.saveT = 10; this.netT = 0; this.snapT = 0; this.metaT = 0; this.supplyT = 240; this.lastTime = 0; this.arts = {}; this.boss = null; this.tmT = 0; this.crateT = 30;
+    this.mat = m4(); this.mat2 = m4(); this.camDist = 4.2; this.fp = G.settings.fpv !== false; this.target = null; this.night = 0; this.saveT = 4; this.netSaveT = 8; this.netT = 0; this.snapT = 0; this.metaT = 0; this.supplyT = 240; this.lastTime = 0; this.arts = {}; this.boss = null; this.tmT = 0; this.crateT = 30;
     this.pRig = new Rig(humanBones()); this.pModel = null; this.heldMesh = {}; this.remoteModels = new Map(); this.viewDist = G.settings.lite ? 210 : [260, 380, 520][G.settings.quality] || 380;
     this.farDist = G.settings.lite ? 430 : [620, 860, 1150][G.settings.quality] || 860; // 地形・遠景の描画距離（広い島を見渡せるように）
     this.fadeT = 0; this.labels = [];
@@ -54,16 +58,25 @@ export class Game {
   now() { return G.net.now(); }
   // ---------- 起動 ----------
   async start(player) {
-    G.player = player; this.refreshPlayerModel(); G.started = true;
+    G.player = player; this.refreshPlayerModel(true); G.started = true;
     await this.enterWorld(G.code, true); G.net.watchPresence();
-    await this.rejoinOwnRoom();
+    await this.rejoinOwnRoom(); this.restoreWpos(G.code);
+    // 共有ワールド：メンバーがいる島は、持ち主が遊び始めた時点でルームを開いて、メンバーがいつでも合流できるようにする
+    if (!G.net.room && G.net.online) { try { const ms = await G.net.db.get('worlds/' + G.code + '/members'); if (ms && Object.keys(ms).some(k => k !== G.code)) await this.createParty(); } catch { } }
     const z0 = this.world.zoneAt(player.pos.x, player.pos.z);
     if (player.dead) G.ui.showSpawn(true); else if (z0 && z0.kind === 'arena') { const o = this.world.obelisks[0]; player.pos = { x: o.x, y: o.y + 1, z: o.z + 15 }; }
-    document.addEventListener('visibilitychange', () => { if (document.hidden) this.save(); }); addEventListener('pagehide', () => this.save());
+    // 裏に回す・閉じる・ブラウザに凍結される時は、その場で保存して端末にも即書き込む
+    const hideSave = () => { this.save(); try { G.net.db.flush && G.net.db.flush(); } catch { } };
+    document.addEventListener('visibilitychange', () => { if (document.hidden) hideSave(); }); addEventListener('pagehide', hideSave); document.addEventListener('freeze', hideSave);
+    // v7.1：スマホでメモリ不足などにより描画（WebGL）が失われたら、固まったままにせず、保存して自動で再読み込み→続きから
+    this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (this.ctxLost) return; this.ctxLost = true; hideSave();
+      try { sessionStorage.setItem('primal_resume', G.code); } catch { }
+      const d = document.createElement('div'); d.id = 'ctxLost'; d.textContent = '描画が止まったため、保存して再読み込みしています…'; document.body.appendChild(d);
+      setTimeout(() => location.reload(), 1500); }, false);
     this.last = performance.now(); requestAnimationFrame((t) => this.loop(t));
     // ホストのタブが裏に回っても（rAFが止まっても）パーティーの世界が止まらないように、低頻度でシミュレーションだけ進める
     setInterval(() => this.bgTick(), 250);
-    setInterval(() => iconTick(document.hidden ? 0 : G.ui && G.ui.open ? 3 : 1), 60); // アイテムのアイコン画像を少しずつ作る（パネルを開いている時は速く）
+    { let k = 0; setInterval(() => { k++; iconTick(document.hidden ? 0 : G.ui && G.ui.open ? 22 : k % 6 === 0 ? 4 : 0); }, 50); } // アイテムのアイコン画像を少しずつ作る（パネルを開いている時は速く・遊んでいる間はゆっくり）
   }
   async enterWorld(wid, host) {
     const net = G.net; net.unsubWorld(); net.wid = wid; G.worldId = wid; G.isHost = host; G.player.lastWid = wid;
@@ -83,13 +96,15 @@ export class Game {
     net.subWorld(net.wp('log'), { add: (k, v) => this.onLog(k, v) });
     net.subWorld(net.wp('arts'), { add: (k, v) => this.arts[k] = v, chg: (k, v) => this.arts[k] = v, rem: (k) => delete this.arts[k] });
     if (!host) {
-      net.subWorld(net.wp('tames'), { add: (k, v) => G.cr.loadTame(k, v), chg: (k, v) => G.cr.loadTame(k, v), rem: (k) => G.cr.list.delete(k) });
+      this.dormant = new Map(); const tl = (k, v) => { if (!this.tameVisible(v)) { this.dormant.set(k, v); G.cr.list.delete(k); return; } this.dormant.delete(k); G.cr.loadTame(k, v); };
+      net.subWorld(net.wp('tames'), { add: tl, chg: tl, rem: (k) => { G.cr.list.delete(k); this.dormant.delete(k); } });
       net.subWorld(net.wp('eggs'), { add: (k, v) => G.cr.eggs.set(k, v), chg: (k, v) => G.cr.eggs.set(k, v), rem: (k) => G.cr.eggs.delete(k) });
     }
   }
   async loadHostWorld() {
     const net = G.net;
-    const tames = await net.db.get(net.wp('tames')) || {}; for (const [id, d] of Object.entries(tames)) { const c = G.cr.loadTame(id, d); if (c.rider !== G.code) { c.rider = null; c.remoteRide = false; } }
+    const tames = await net.db.get(net.wp('tames')) || {}; this.dormant = new Map();
+    for (const [id, d] of Object.entries(tames)) { if (!this.tameVisible(d)) { this.dormant.set(id, d); continue; } const c = G.cr.loadTame(id, d); if (c.rider !== G.code) { c.rider = null; c.remoteRide = false; } }
     const eggs = await net.db.get(net.wp('eggs')) || {}; G.cr.eggs.clear(); for (const [id, e] of Object.entries(eggs)) G.cr.eggs.set(id, e);
   }
   // ---------- パーティー ----------
@@ -99,6 +114,9 @@ export class Game {
     G.ui.notify(`🎉 パーティーを作成しました。ルームコード：${rc}`, 'lv'); return rc;
   }
   async joinParty(rc) {
+    const pre = await G.net.db.get('rooms/' + rc + '/meta').catch(() => null);
+    if (pre && pre.wid && pre.wid !== G.code) { const mres = await G.net.db.transaction('worlds/' + pre.wid + '/members', (m) => { m = m || {}; const owner = pre.wid; const n = Object.keys(m).filter(k => k !== owner).length + 1; if (!m[G.code] && n >= 4) return undefined; m[G.code] = { n: G.player.name, t: this.now() }; return m; }).catch(() => ({ committed: true }));
+      if (!mres.committed) return { ok: false, msg: 'この島のメンバーは最大4人です（持ち主を含む）' }; }
     const res = await G.net.joinRoom(rc, G.code, G.player.name); if (!res.ok) return res;
     if (G.player.mount) G.player.dismount(true);
     this.roomMeta = res.meta; this.members = new Map();
@@ -117,20 +135,50 @@ export class Game {
   }
   // 起動時：自分の島で仲間がまだ遊んでいたら、そのパーティーに合流（世界を二重に動かさない）
   async rejoinOwnRoom() {
-    const net = G.net; let rc = null; try { rc = await net.db.get('worlds/' + G.code + '/room'); } catch { } if (!rc) return;
-    const m = await net.db.get('rooms/' + rc + '/meta'); if (!m || m.closed) return;
-    const fresh = this.now() - (m.hb || 0) < 15000;
-    if (fresh && m.sim !== G.code) { const r = await this.joinParty(rc); if (r && r.ok) G.ui.notify('あなたの島で仲間が遊んでいたので合流しました', 'lv'); }
-    else if (!fresh) { try { await net.db.update('rooms/' + rc + '/meta', { closed: true }); } catch { } }
+    const net = G.net; let rc = null; try { rc = await net.db.get('worlds/' + G.code + '/room'); } catch { }
+    let m = rc ? await net.db.get('rooms/' + rc + '/meta') : null;
+    if ((!m || m.closed || this.now() - (m.hb || 0) > 15000) && net.db.kind === 'local') { // オフライン（同じブラウザの別タブ）：仲間が起動した新しいルームを探す
+      await new Promise(r => setTimeout(r, 600)); const all = await net.db.get('rooms') || {}; for (const [k, v] of Object.entries(all)) if (v && v.meta && !v.meta.closed && v.meta.wid === G.code && this.now() - (v.meta.hb || 0) < 15000) { rc = k; m = v.meta; } }
+    if (!rc || !m || m.closed) return;
+    const fresh = this.now() - (m.hb || 0) < 15000, mem = await net.db.get('rooms/' + rc + '/mem').catch(() => null) || {}, others = Object.keys(mem).filter(k => k !== G.code);
+    if ((fresh && m.sim !== G.code) || (!fresh && others.length && this.now() - (m.hb || 0) < 60000)) { const r = await this.joinParty(rc); if (r && r.ok) { G.ui.notify('あなたの島で仲間が遊んでいたので合流しました', 'lv'); return; } }
+    if (!fresh) { try { await net.db.update('rooms/' + rc + '/meta', { closed: true }); } catch { } }
   }
   async loadServers() {
     try { const v = await G.net.db.get('accounts/' + G.code + '/servers') || {}; this.servers = Object.entries(v).filter(([w]) => w !== G.code).map(([wid, o]) => ({ wid, ...o })).sort((a, b) => (b.t || 0) - (a.t || 0)).slice(0, 8); } catch { this.servers = []; }
+    // 共有ワールドの状態（だれか遊んでいるか・自分がメンバーか）
+    await Promise.all(this.servers.map(async (v) => { try { const rc = await G.net.db.get('worlds/' + v.wid + '/room'); const m = rc ? await G.net.db.get('rooms/' + rc + '/meta') : null; v.live = 0; if (m && !m.closed && this.now() - (m.hb || 0) < 20000) v.live = Object.keys(await G.net.db.get('rooms/' + rc + '/mem') || {}).length; const ms = await G.net.db.get('worlds/' + v.wid + '/members') || {}; v.member = !!ms[G.code]; } catch { } }));
   }
   // 参加したことのある島へ：その島のホストがルームを開いているときだけ入れる
   async joinServer(wid) {
     const net = G.net; if (net.room) return { ok: false, msg: '先にいまのパーティーを抜けてください' };
-    const rc = await net.db.get('worlds/' + wid + '/room'); if (!rc) return { ok: false, msg: 'その島のホストがいま遊んでいません（ホストがいるときに参加できます）' };
-    return await this.joinParty(rc);
+    const rc = await net.db.get('worlds/' + wid + '/room'); let fresh = false;
+    if (rc) { const m = await net.db.get('rooms/' + rc + '/meta').catch(() => null); fresh = !!(m && !m.closed && this.now() - (m.hb || 0) < 20000); }
+    if (fresh) return await this.joinParty(rc);
+    // 誰もいない（スリープ中）：メンバーなら最新のデータを読み込んで、自分がセッションホストとして島を起動する
+    const mem = await net.db.get('worlds/' + wid + '/members').catch(() => null) || {}; if (!mem[G.code] && wid !== G.code) return { ok: false, msg: 'この島のメンバーではありません' };
+    return await this.wakeShared(wid);
+  }
+  // 共有ワールドを起こす：最初に入った人がセッションホスト（恐竜AI・環境の計算担当）になり、ルームを開いて仲間が合流できるようにする
+  async wakeShared(wid) {
+    const net = G.net; if (G.player.mount) G.player.dismount(true); this.saveWpos();
+    await this.enterWorld(wid, true); G.net.isHost = true; G.isHost = true;
+    const owner = (await net.db.get('accounts/' + wid + '/name').catch(() => null)) || '仲間';
+    try { const rc = await net.createRoom(G.code, G.player.name, wid); await net.db.update('rooms/' + rc + '/meta', { owner: wid, hostName: owner }); this.roomMeta = null; this.members = new Map(); this.subRoom(true); } catch (e) { console.warn(e); }
+    this.restoreWpos(wid); G.ui.notify(`${owner} の島を起動しました（あなたがセッションホスト）。メンバーはいつでも合流できます`, 'lv'); return { ok: true };
+  }
+  // 島ごとに最後にいた場所を覚えておく（プレイヤーの持ち物・レベルなどはアカウントごとに保存）
+  saveWpos() { const p = G.player; if (!p || !G.worldId || p.dead) return; p.wpos = p.wpos || {}; p.wpos[G.worldId] = { x: +p.pos.x.toFixed(1), y: +p.pos.y.toFixed(1), z: +p.pos.z.toFixed(1) }; }
+  restoreWpos(wid) { const p = G.player, q = p.wpos && p.wpos[wid]; if (q && !p.dead) { p.pos = { ...q }; p.vel = { x: 0, y: 0, z: 0 }; p.zone = this.world.zoneAt(q.x, q.z); } }
+  // 飼い主がオフラインのテイム恐竜は出さない（食料・体力・攻撃を受けることもすべて止まる）。トライブ共有の恐竜は、誰か1人でもいれば出る
+  ownerOnline(code) { return code === G.code || !!(G.net.room && this.members && this.members.has(code)); }
+  tameVisible(d) { return !d || !d.owner || d.shared || this.ownerOnline(d.owner); }
+  sleepTames(code) {
+    const host = G.net.isHost; this.dormant = this.dormant || new Map();
+    for (const c of [...G.cr.list.values()]) { if (!c.tamed || c.owner !== code || c.shared || c.dead) continue; const d = G.cr.tameData(c); if (host) this.netTame(c, d); this.dormant.set(c.id, d); G.cr.list.delete(c.id); this.netCreatureGone(c.id); }
+  }
+  wakeTames(code) {
+    if (!this.dormant) return; for (const [id, d] of [...this.dormant]) { if (d.owner !== code && !d.shared) continue; this.dormant.delete(id); const c = G.cr.loadTame(id, d); if (c) { c.rider = null; c.remoteRide = false; } }
   }
   // ---------- 口笛（ARK風の一斉命令） ----------
   whistle(cmd, all = false) {
@@ -198,7 +246,7 @@ export class Game {
     const net = G.net, me = G.code; this.members = this.members || new Map();
     net.sub(net.rp('p'), { add: (k, v) => k !== me && this.remoteUpdate(k, v), chg: (k, v) => k !== me && this.remoteUpdate(k, v), rem: (k) => { G.remote.delete(k); const m = this.remoteModels.get(k); if (m) this.remoteModels.delete(k); for (const c of G.cr.list.values()) if (c.rider === k) { c.rider = null; c.remoteRide = false; } } });
     net.sub(net.rp('pi'), { add: (k, v) => this.remoteInfo(k, v), chg: (k, v) => this.remoteInfo(k, v) });
-    net.sub(net.rp('mem'), { add: (k, v) => { this.members.set(k, v); if (k !== me && G.started) G.ui.notify(`👋 ${v.n} が参加しました`); G.ui.refreshParty(); }, chg: (k, v) => this.members.set(k, v), rem: (k, v) => { this.members.delete(k); if (k !== me) G.ui.notify(`${(v && v.n) || 'プレイヤー'} が${this.roomMeta && this.roomMeta.sim === k ? '落ちました' : '退出しました'}`); G.ui.refreshParty(); } });
+    net.sub(net.rp('mem'), { add: (k, v) => { this.members.set(k, v); if (k !== me && G.started) G.ui.notify(`👋 ${v.n} が参加しました`); this.wakeTames(k); G.ui.refreshParty(); }, chg: (k, v) => this.members.set(k, v), rem: (k, v) => { this.members.delete(k); if (k !== me) this.sleepTames(k); if (k !== me) G.ui.notify(`${(v && v.n) || 'プレイヤー'} が${this.roomMeta && this.roomMeta.sim === k ? '落ちました' : '退出しました'}`); G.ui.refreshParty(); } });
     net.sub(net.rp('chat'), { add: (k, v) => G.ui.chatMsg(v) });
     net.sub(net.rp('nd'), { add: (k, v) => this.nodeNet(k, v), chg: (k, v) => this.nodeNet(k, v) });
     net.sub(net.rp('fx'), { add: (k, v) => { if (v.by !== me) G.fx.remoteFx(v.k, v.p, v.d); } });
@@ -248,7 +296,7 @@ export class Game {
   onMsg(v) {
     const p = G.player;
     switch (v.t) {
-      case 'dmg': p.hurt(v.a, v.tor || 0, v.n); if (v.blur) G.ui.blur(); break;
+      case 'dmg': p.hurt(v.a, v.tor || 0, v.n); if (v.fx) p.addFx(v.fx); if (v.blur) G.ui.blur(); break;
       case 'xp': p.addXp(v.n, false); break;
       case 'give': for (const s of Inv.deserialize(v.items)) p.giveStack(s); if (v.m) G.ui.notify(v.m); break;
       case 'note': G.ui.notify(v.m, v.lv ? 'lv' : ''); break;
@@ -264,6 +312,7 @@ export class Game {
   onEv(e) { // ホスト：クライアントからのイベント
     const C = G.cr;
     switch (e.t) {
+      case 'milk': G.cr.milkWyvern(e.id, e.from); break;
       case 'eggTheft': C.eggTheft(e, e.from); break;
       case 'hit': C.applyHit(e); break; case 'carcass': C.applyCarcass(e); break; case 'feed': C.applyFeed(e); break; case 'take': C.applyTake(e); break; case 'narc': C.applyNarc(e); break;
       case 'cmd': C.applyCmd(e); break; case 'mount': { const c = C.get(e.id); if (!c || (c.rider && c.rider !== e.from) || !C.hasSaddle(c)) this.sendTo(e.from, { t: 'mountFail' }); else C.applyMount(e); break; }
@@ -289,19 +338,21 @@ export class Game {
   netFx(k, p, d) { if (G.net.room) { const key = G.net.db.push(G.net.rp('fx'), { k, p: { x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1) }, d: d || null, by: G.code }); setTimeout(() => G.net.db.remove(G.net.rp('fx/' + key)), 3000); } G.fx.remoteFx(k, p, d); }
   netNodeDead(n) { if (G.net.room) G.net.db.set(G.net.rp('nd/' + n.id), n.resp); }
   shareXp() { }
-  saveSoon() { this.saveT = Math.min(this.saveT, 2); }
-  async save() {
-    if (!G.code || !G.player) return; const d = G.player.serialize();
+  saveSoon() { this.saveT = Math.min(this.saveT, 1.5); this.saveNow = true; }
+  async save(localOnly = false) {
+    if (!G.code || !G.player) return; this.saveWpos(); const d = G.player.serialize(); d.svAt = Date.now();
     try { localStorage.setItem('primal_char_' + G.code, JSON.stringify(d)); } catch { }
+    if (localOnly) return;
     try { await G.net.saveChar(G.code, d); } catch (e) { console.warn('save failed', e); }
-    if (G.isHost) { try { await G.net.db.set(G.net.wp('meta'), { tod: +G.tod.toFixed(4), day: G.day, upd: this.now(), w: G.weather.type }); } catch { } }
+    if (G.isHost) { try { await G.net.db.set(G.net.wp('meta'), { tod: +G.tod.toFixed(4), day: G.day, upd: this.now(), w: G.weather.type }); for (const c of G.cr.list.values()) if (c.tamed && !c.dead && c.saveDue != null) this.netTame(c, G.cr.tameData(c)); } catch { } } // 最後の1人が抜ける時も、ここで世界とテイムを確実に保存
   }
   // ---------- テレポート ----------
   teleport(x, y, z, msg) { const p = G.player; if (p.mount) p.dismount(true); p.pos = { x, y: y + 0.5, z }; p.vel = { x: 0, y: 0, z: 0 }; p.zone = this.world.zoneAt(x, z); this.fadeT = 1; if (msg) G.ui.notify(msg, 'lv'); }
   // ---------- ループ ----------
   loop(t) {
-    requestAnimationFrame((tt) => this.loop(tt)); this.lastLoop = performance.now();
+    if (this.ctxLost) return; requestAnimationFrame((tt) => this.loop(tt)); this.lastLoop = performance.now();
     let dt = (t - this.last) / 1000; this.last = t; if (!(dt > 0)) dt = 0.016;
+    if (dt > 1.2 && !document.hidden && G.started) this.saveSoon(); // 長く固まった直後は早めに保存しておく
     if (dt < 0.25 && this.adaptive) this.adapt(dt);
     dt = Math.min(dt, 0.05);
     G.dt = dt; G.t += dt;
@@ -364,7 +415,10 @@ export class Game {
     // ターゲット
     this.target = p.dead || p.ko || p.mount ? null : this.pickTarget(this.aimRay(), 3.2, false);
     // 保存
-    this.saveT -= dt; if (this.saveT <= 0) { this.saveT = 20; this.save(); }
+    if (this.pDirty > 0 && performance.now() >= this.pDirty) this.refreshPlayerModel(true);
+    // v7.1：こまめに保存（端末への保存は軽いので4秒ごと、サーバーへは12秒ごと）。固まって再読み込みしても巻き戻りは数秒だけ
+    { const now = performance.now(); if (!this.svClock) this.svClock = now; this.saveT -= Math.min(1, (now - this.svClock) / 1000); this.svClock = now; } // 実時間で数える（重くてフレームが遅い時も間隔が延びない）
+    if (this.saveT <= 0) { this.saveT = 4; this.netSaveT = (this.netSaveT ?? 0) - 4; const net = this.netSaveT <= 0 || this.saveNow; if (net) { this.netSaveT = 12; this.saveNow = false; } this.save(!net); }
     if (this.fadeT > 0) this.fadeT -= dt * 1.5;
     G.ui.update(dt);
   }
@@ -381,13 +435,14 @@ export class Game {
     const id = 'd' + uid(9); const y = this.world.groundH(x, z); this.netDrop(id, { x, y, z, kind: 'supply', col, items: Inv.serialize(items), exp: this.now() + 900000, ry: Math.random() * 6 });
   }
   caveCrates() {
+    { const r = this.world.abyssRuin; if (r) { let has = false; for (const d of G.build.drops.values()) if (d.kind === 'supply' && Math.hypot(d.x - r.x, d.z - r.z) < 14) has = true; if (!has) this.spawnSupply(r.x + 4, r.z + 3, 0xb060ff); } } // 深淵の遺跡の奥のお宝
     for (const cv of this.world.caves) {
       // アーティファクトのない崖のダンジョンは、最奥と途中の部屋にお宝（補給物資）がある
-      const spots = cv.ent.art ? [cv.rooms[Math.max(1, cv.rooms.length - 2)]] : [cv.rooms[cv.rooms.length - 1], cv.rooms[Math.floor(cv.rooms.length / 2)]];
+      const spots = cv.ent.abyss ? [cv.rooms[cv.rooms.length - 2], cv.rooms[Math.floor(cv.rooms.length / 2)], cv.rooms[cv.rooms.length - 4]].filter(Boolean) : cv.ent.art ? [cv.rooms[Math.max(1, cv.rooms.length - 2)]] : [cv.rooms[cv.rooms.length - 1], cv.rooms[Math.floor(cv.rooms.length / 2)]];
       for (const r of spots) {
         const x = cv.ox + (r.x + r.w / 2 + 1) * cv.C, z = cv.oz + (r.z + r.h / 2) * cv.C; let has = false;
         for (const d of G.build.drops.values()) if (d.kind === 'supply' && Math.hypot(d.x - x, d.z - z) < 8) has = true; if (has) continue;
-        const col = [0x40ff40, 0x40a0ff, 0xc060ff, 0xffe040, 0xff4040][Math.min(4, cv.ent.diff + (cv.ent.art ? 0 : 1))]; this.spawnSupply(x, z, col);
+        const col = cv.ent.abyss ? 0xb060ff : [0x40ff40, 0x40a0ff, 0xc060ff, 0xffe040, 0xff4040][Math.min(4, cv.ent.diff + (cv.ent.art ? 0 : 1))]; this.spawnSupply(x, z, col);
       }
     }
   }
@@ -446,6 +501,7 @@ export class Game {
       if (b === B.VOLCANO) { fogCol = mix3(fogCol, [0.42, 0.3, 0.25], 0.5); fogNear *= 0.6; fogFar *= 0.75; skyHor = mix3(skyHor, [0.5, 0.33, 0.25], 0.4); }
       if (b === B.SWAMP) { fogCol = mix3(fogCol, [0.42, 0.48, 0.38], 0.35); fogNear *= 0.5; fogFar *= 0.8; }
       if (flash > 0) { expo += flash * 2.2; skyTop = skyTop.map(v => v + flash * 0.5); skyHor = skyHor.map(v => v + flash * 0.4); fogCol = fogCol.map(v => v + flash * 0.3); }
+      { const an = W.abyssNear || 0; if (an > 0) { const dense = W.abyss === 'fog' ? 1 : 0.55; fogCol = mix3(fogCol, W.abyss === 'acid' ? [0.36, 0.4, 0.3] : [0.42, 0.42, 0.46], an * 0.7); fogNear *= 1 - an * 0.85 * dense; fogFar *= 1 - an * (W.abyss === 'fog' ? 0.86 : 0.6); wave *= 1 + an * 1.6; } } // 深淵の島：荒れた海と濃い霧
       if (camY < SEA - 0.2) { fogCol = [0.04, 0.18, 0.26]; fogNear = 1; fogFar = 45; }
     }
     // ライト
@@ -490,7 +546,8 @@ export class Game {
     this.cam = [ex, ey, ez]; this.camF = [fx, fy, fz];
     G.audio && G.audio.listen && G.audio.listen(this.cam, this.camF);
     const fov = (G.settings.fov + (p.sprint ? 6 : 0)) * Math.PI / 180;
-    this.R.setCamera(ex, ey, ez, ex + fx, ey + fy, ez + fz, fov, 0.15, zone && zone.kind === 'cave' ? 200 : 2600);
+    // v7.1：手前の描画範囲（near）を三人称では少し奥に。奥行きの精度が上がり、遠くの面が重なってチラつく（二重に見える）のを減らす
+    this.R.setCamera(ex, ey, ez, ex + fx, ey + fy, ez + fz, fov, (this.fp && !p.mount ? 0.15 : 0.22) * (this.R.depthLow ? 1.8 : 1), zone && zone.kind === 'cave' ? 200 : 2600);
   }
   aimRay() { if (!this.cam) return { o: [G.player.pos.x, G.player.pos.y + 1.6, G.player.pos.z], d: [Math.sin(G.player.yaw), 0, Math.cos(G.player.yaw)] }; return { o: this.cam, d: this.camF }; }
   aimPoint(ray, max) {
@@ -590,7 +647,9 @@ export class Game {
   }
   returnFromArena() { const b = this.boss; const ob = b ? this.world.obelisks.find(o => o.id === b.ob) : this.world.obelisks[0]; this.teleport(ob.x + rnd(-6, 6), ob.y, ob.z + 14, '島へ帰還した'); for (const c of G.cr.list.values()) if (c.tamed && c.follow === G.code && c.area.startsWith('a')) G.cr.command(c, 'teleport', { x: ob.x + rnd(-10, 10), y: ob.y, z: ob.z + 18, area: 's' }); }
   // ---------- プレイヤーモデル ----------
-  refreshPlayerModel() { if (!G.player) return; if (this.pModel) G.R.disposeMesh(this.pModel); this.pModel = G.R.mesh(withDetail(Math.max(1.3, G.detail.cr), () => buildPlayer(G.player.equipColors(), G.player.look))); this.lastInfo = null; }
+  // v7.1：装備を続けて付け替えても毎回作り直さない（少し待ってから1回だけ）。作った形はインベントリの立ち絵にも使い回す
+  refreshPlayerModel(now = false) { if (!G.player) return; if (!now && this.pModel) { this.pDirty = performance.now() + 250; return; } this.pDirty = 0; const eq = G.player.equipColors(), look = G.player.look;
+    const g = withDetail(Math.max(1.3, G.detail.cr), () => buildPlayer(eq, look)); this.pGeo = g; this.pGeoKey = JSON.stringify([eq, look]); if (this.pModel) G.R.disposeMesh(this.pModel); this.pModel = G.R.mesh(g); this.lastInfo = null; }
   heldMeshFor(mdl) { if (!mdl) return null; if (this.heldMesh[mdl] === undefined) { const g = ITEMS[mdl] ? withDetail(1.3, () => buildHeldItem(mdl)) : buildHeld(mdl); this.heldMesh[mdl] = g ? G.R.mesh(g) : null; } return this.heldMesh[mdl]; }
   drawHuman(R, rig, mesh, x, y, z, ry, held, opts, sc = 1) {
     m4Compose(this.mat, x, y, z, 0, ry, 0, sc); const bones = rig.compute(); R.drawSkinned(mesh, this.mat, bones, { tint: opts && opts.tint, pat: HUMAN_PAT, spec: 0.12 });
@@ -632,7 +691,7 @@ export class Game {
     }
     for (const r of G.remote.values()) {
       if (r.dead || r.y < -900) continue; if (Math.hypot(r.x - cam[0], r.z - cam[2]) > vd) continue;
-      let m = this.remoteModels.get(r.code); if (!m || m.key !== r.mkey) { if (m) G.R.disposeMesh(m.mesh); m = { key: r.mkey, mesh: G.R.mesh(withDetail(Math.max(1.3, G.detail.cr), () => buildPlayer(r.eq || {}, r.look))) }; this.remoteModels.set(r.code, m); }
+      let m = this.remoteModels.get(r.code); if (!m || m.key !== r.mkey && performance.now() - (this.rmBuildAt || 0) > 400) { if (m) G.R.disposeMesh(m.mesh); this.rmBuildAt = performance.now(); m = { key: r.mkey, mesh: G.R.mesh(withDetail(Math.max(1.3, G.detail.cr), () => buildPlayer(r.eq || {}, r.look))) }; this.remoteModels.set(r.code, m); }
       // 他プレイヤーの攻撃：攻撃フラグが立った瞬間から振りかぶり〜振り下ろしを再生
       const atkOn = !!(r.a & 16); if (atkOn && !r.wasAtk && !r.mt) r.swT = 0.0001; r.wasAtk = atkOn; if (r.swT > 0) { r.swT += (G.dt || 0.016) / 0.6; if (r.swT >= 1) r.swT = 0; }
       const rIt = r.h ? ITEMS[r.h] : null, rRanged = rIt && ['ranged', 'throw'].includes(rIt.cat);

@@ -1,9 +1,10 @@
 // 生物の詳細モデル（チューブ構造・目・歯・爪・模様）と人型
 import { Geo, MAT, M } from './engine/geom.js';
-import { furCoat, setMask, ribs, rings, tubeAt, mixHex, MUD, seedOf, sculpt, prof } from './anatomy.js';
+import { furCoat, setMask, ribs, rings, tubeAt, mixHex, MUD, seedOf, sculpt, prof, surfPt, folds, hemRing, stitches, plate } from './anatomy.js';
 import { m4Compose } from './engine/math.js';
 
 const PI = Math.PI, H = PI / 2;
+const hexToRgbL = (h) => [((h >> 16) & 255) / 255, ((h >> 8) & 255) / 255, (h & 255) / 255];
 export const shade = (c, f) => { const r = Math.min(255, ((c >> 16) & 255) * f), g = Math.min(255, ((c >> 8) & 255) * f), b = Math.min(255, (c & 255) * f); return (r << 16) | (g << 8) | b; };
 const mixc = (a, b, t) => { const f = (s) => [(s >> 16) & 255, (s >> 8) & 255, s & 255]; const A = f(a), B = f(b); return (Math.round(A[0] + (B[0] - A[0]) * t) << 16) | (Math.round(A[1] + (B[1] - A[1]) * t) << 8) | Math.round(A[2] + (B[2] - A[2]) * t); };
 const TOOTH = 0xf2ecd6, CLAW = 0x2b2622, HORN = 0xe8dcc0, BLACK = 0x0a0806;
@@ -74,6 +75,9 @@ export const MP = {
   direwolf: { shape: 'mammal', hip: 0.95, bl: 0.95, bw: 0.4, bh: 0.45, nl: 0.4, na: 1.1, hl: 0.55, hw: 0.26, hh: 0.26, tl: 0.8, tr: 0.13, lr: 0.14, wolf: true, fur: true, ears: 0.14, bushy: true, iris: 0xd0b040 },
   rhino: { shape: 'mammal', hip: 1.1, bl: 1.6, bw: 0.8, bh: 0.85, nl: 0.35, na: 1.4, hl: 0.8, hw: 0.38, hh: 0.4, tl: 0.3, tr: 0.08, lr: 0.25, fur: true, nose: true, ears: 0.12, herb: true },
   megalo: { shape: 'mammal', hip: 1.4, bl: 1.1, bw: 0.45, bh: 0.55, nl: 0.7, na: 0.6, hl: 0.5, hw: 0.2, hh: 0.22, tl: 0.2, tr: 0.06, lr: 0.1, antlers: true, deer: true, ears: 0.12, herb: true },
+  wyv_fire: { shape: 'dragon', hip: 1.15, bl: 1.25, bw: 0.55, bh: 0.62, nl: 1.7, na: 0.8, hl: 0.85, hw: 0.3, hh: 0.3, tl: 3.6, tr: 0.32, lr: 0.2, ws: 5.8, horns: true, spines: true, iris: 0xffc020 },
+  get wyv_light() { return this.wyv_fire; }, get wyv_poison() { return this.wyv_fire; },
+  eel: { shape: 'fish', bl: 2.4, bw: 0.17, bh: 0.22, hl: 0.35 },
   dragon: { shape: 'dragon', hip: 1.6, bl: 1.8, bw: 0.9, bh: 0.95, nl: 2.0, na: 0.7, hl: 1.2, hw: 0.45, hh: 0.45, tl: 4.5, tr: 0.5, lr: 0.32, ws: 6, horns: true, spines: true, iris: 0xffc020 },
   // 飛行
   ptera: { shape: 'flyer', bl: 0.55, bw: 0.3, bh: 0.32, nl: 0.45, hl: 0.9, hw: 0.14, hh: 0.18, ws: 3.4, crest: true },
@@ -470,18 +474,26 @@ function applyCoat(g, sp, p, c2) {
   const st = furStyle(p); if (!st) return;
   const NA = p.na ?? 0.8, neckF = [0, -Math.cos(NA), -Math.sin(NA)];
   if (st === 'feather') {
-    // 首・背中・腕・尾は羽毛、頭の後ろとすねの上は産毛で少しずつウロコへ移り変わる。口元と足先はウロコのまま
-    const FB = new Set([0, 1, 4, 5, 6, 7, 8, 11, 14, 15]), hl = p.hl || 0.3, hip = p.hip || 1;
-    setMask(g, 0, (bi, x, y, z) => FB.has(bi) ? 0.5 : bi === 2 && z < hl * 0.18 ? 0.5 : (bi === 9 || bi === 12) && y > -hip * 0.14 ? 0.5 : null);
+    // v7：首・背中・腕・尾は「細い綿毛の下毛＋体に沿って後ろへ流れる長い羽毛」。腹側とのどは暗い色のウロコ肌のままにし、
+    // ウロコ → 短い産毛 → 長い羽毛と少しずつ移り変わる。羽毛の上に羽毛を植えない（バラバラに刺さらない）
+    const FB = new Set([0, 1, 4, 5, 6, 7, 8, 11, 14, 15]), hl = p.hl || 0.3, hip = p.hip || 1, vBody = g.vcount;
+    const N = g.n, B = g.b, C = g.c;
+    for (let v = 0; v < vBody; v++) { const b = B[v], bi = Math.floor(b * 0.5 + 0.01), k = b - bi * 2; if (k < 0.9) continue; const x = g.p[v * 3], y = g.p[v * 3 + 1], z = g.p[v * 3 + 2], ny = N[v * 3 + 1];
+      const on = FB.has(bi) ? ny > -0.5 || bi === 4 || bi === 5 || bi === 6 || bi === 7 : bi === 2 ? z < hl * 0.18 && ny > -0.3 : (bi === 9 || bi === 12) ? y > -hip * 0.14 : false; if (on) B[v] = bi * 2 + 0.5; }
     const fade = (bi, x, y, z) => bi === 2 ? 0.3 * Math.min(1, Math.max(0.12, (hl * 0.18 - z) / (hl * 0.4))) : bi === 9 || bi === 12 ? 0.45 * Math.min(1, Math.max(0.08, (y + hip * 0.14) / (hip * 0.14))) : 1;
-    const LEN = { 0: 1.2, 1: 1.9, 4: 1.05, 5: 0.95, 6: 0.85, 7: 0.75, 8: 0.95, 11: 0.95, 14: 1.8, 15: 1.8, 2: 1, 9: 1, 12: 1 };
-    const len = (bi, x, y, z, nx, ny) => (LEN[bi] || 0) * fade(bi, x, y, z) * (ny < -0.35 ? 0.65 : 1);
-    const flow = (bi) => bi === 1 ? neckF : bi >= 4 && bi <= 7 ? [0, -0.05, -1] : bi === 8 || bi === 11 || bi === 9 || bi === 12 ? [0, -1, -0.25] : bi === 14 || bi === 15 ? [0, -0.7, -0.7] : bi === 2 ? [0, -0.2, -1] : [0, -0.3, -1];
+    const under = (ny) => Math.min(1, Math.max(0, (ny + 0.5) / 0.45)); // 下向きの面ほど 0（短い産毛へ）
+    const LEN = { 0: 1.2, 1: 1.75, 4: 1.0, 5: 0.9, 6: 0.85, 7: 0.75, 8: 0.95, 11: 0.95, 14: 1.7, 15: 1.7, 2: 1, 9: 1, 12: 1 };
+    const len = (bi, x, y, z, nx, ny) => (LEN[bi] || 0) * fade(bi, x, y, z) * (0.35 + 0.65 * under(ny));
+    const back = [0, -0.22, -1], flow = (bi) => bi === 1 ? [neckF[0], neckF[1] - 0.1, neckF[2]] : bi >= 4 && bi <= 7 ? [0, -0.25, -1] : bi === 8 || bi === 11 || bi === 9 || bi === 12 ? [0, -1, -0.35] : bi === 14 || bi === 15 ? [0, -0.08, -1] : bi === 2 ? [0, -0.2, -1] : back;
     const big = p.plumage ? 1.15 : 1;
-    // 下層：空気を含んだ細かい綿毛（短く、立ち上がって乱れる）
-    furCoat(g, { seed: seedOf(sp) + 1, n: p.fluffy ? 1200 : 1700, wr: 0.5, cov: 2.4, lift: 0.38, messy: 0.1, feather: false, hMul: 0.26 * big, root: 0.62, tip: 1.18, vary: 0.14, flow, len });
-    // 上層：重なり合う長い羽毛（綿毛の上に浮かせて、ふっくらした厚みを出す）
-    furCoat(g, { seed: seedOf(sp), n: p.fluffy ? 1000 : 1400, wr: 0.32, cov: 2.4, lift: 0.13, messy: 0.04, feather: true, hMul: 0.55 * big, puff: 0.1, accent: [c2, 0.1], tip: 1.12, root: 0.55, vary: 0.12, flow, len: (bi, x, y, z, nx, ny) => bi === 2 || bi === 9 || bi === 12 ? 0 : len(bi, x, y, z, nx, ny) });
+    // 下層：細くやわらかい綿毛（空気を含んでふっくら）
+    furCoat(g, { seed: seedOf(sp) + 1, n: p.fluffy ? 2000 : 2600, wr: 0.15, cov: 2.6, lift: 0.22, liftR: 0.16, jit: 0.4, messy: 0.015, feather: false, hMul: 0.22 * big, root: 0.55, tip: 1.2, vary: 0.12, flow, len });
+    // 上層：細長い羽毛を体に沿って後ろへ寝かせ、少しずつ重ねる（先端は丸く、透ける）
+    furCoat(g, { seed: seedOf(sp), n: p.fluffy ? 1700 : 2200, wr: 0.2, cov: 2.5, lift: 0.05, liftR: 0.08, jit: 0.16, messy: 0, feather: true, hMul: 0.5 * big, puff: 0.06, accent: [c2, 0.1], tip: 1.12, root: 0.6, vary: 0.1, flow,
+      len: (bi, x, y, z, nx, ny) => bi === 2 || bi === 9 || bi === 12 || ny < -0.3 ? 0 : len(bi, x, y, z, nx, ny) });
+    // 羽毛の下の肌は暗く（すき間からピンクが見えない）、腹・のどのウロコは暗い保護色に
+    for (let v = 0; v < vBody; v++) { const b = B[v], bi = Math.floor(b * 0.5 + 0.01), k = b - bi * 2; if (k > 0.45 && k < 0.55) { for (let q = 0; q < 3; q++) C[v * 4 + q] *= 0.5; }
+      else if (k > 0.9 && (FB.has(bi) || bi === 2 || bi === 3)) { const ny = N[v * 3 + 1], t = Math.min(1, Math.max(0, (0.3 - ny) / 0.7)) * 0.82; const dk = [0.17, 0.15, 0.13]; for (let q = 0; q < 3; q++) C[v * 4 + q] = C[v * 4 + q] * (1 - t) + dk[q] * t; } }
   } else if (st === 'fur') {
     setMask(g, 0, () => 0.5);
     const shaggy = p.fur && (p.trunk || p.sloth || p.nose || p.bl > 1.4), sleek = !p.fur && !p.wool, ruff = p.wolf || p.mane || p.bushy;
@@ -604,12 +616,27 @@ export function buildPerson(g, look, eq = {}) {
   const BMP = (y, a, wy, th, wt) => ({ y, a, wy, th, wt });
   const TH = (out, front, sx = 1) => Math.atan2(front, out * sx); // 外側(+)/内側(-)・前(+)/後ろ(-) から角度へ
   const FR = Math.PI / 2, BK = -Math.PI / 2;
-  const part = (d, o) => { if (!d) return; d.set(); sculpt(g, { ...o, col: d.c, add: (o.add || 0) + d.add, bk: d.bare ? 1 : 0.55, occ }); };
+  const part = (d, o) => { if (!d) return null; d.set(); const so = { ...o, col: d.c, add: (o.add || 0) + d.add, bk: d.bare ? 1 : (d.bk ?? 0.55), cf: o.cf || d.cf, occ }; sculpt(g, so); return so; };
+  // ---- 服（v7）：肌に近い順に「下着・シャツ／ズボン」→「ベスト・防具の板」→「ベルト・ひも」と重ねる。布は筋肉の凹凸を少しだけ拾い、関節にしわ、端に厚みのある縁 ----
+  const MT = (slot) => eq[slot] ? (EM[slot] === 'asc' ? 'flak' : EM[slot] || 'cloth') : null; const mC = MT('chest'), mL = MT('legs'), mH = MT('hands'), mF = MT('feet'); // アセンダントはフラックの形で黒鉄色
+  const UND = { hide: 0x9a8a6c, fur: 0x6e5034, chitin: 0x3e3b35, flak: 0x5c5a4c };
+  const lay = (col, mat, add, bk, wr = 0.62, cf = null) => ({ c: col, add, bk, bare: false, set: () => { g.mat = M(mat, wr); }, cf });
+  const dirtLow = (yEnd, w = 0.06, k = 0.16) => (y) => 1 - k * Math.exp(-(((y - yEnd) / w) ** 2)); // 裾・袖口ほど汚れて暗い
+  const LEA = 0x4a3020, METAL_C = 0x8c9094, BRASS = 0x9a7a40, THREAD = 0x2a2018;
+  const matOf = (mt) => ({ cloth: MAT.CLOTH, hide: MAT.LEATHER, fur: MAT.LEATHER, chitin: MAT.BONE, flak: MAT.METAL })[mt] || MAT.CLOTH;
+  const shirt = chest ? lay(mC === 'cloth' ? chest : UND[mC], mC === 'fur' ? MAT.LEATHER : MAT.CLOTH, SH, 0.3, 0.66) : null;
+  const pantsCol = legs ? (mL === 'cloth' || mL === 'hide' ? legs : mL === 'fur' ? 0x6a4a2e : UND[mL]) : null;
+  const pants = legs ? lay(pantsCol, mL === 'hide' || mL === 'fur' ? MAT.LEATHER : MAT.CLOTH, SH, 0.3, 0.7) : null;
+  const angD = (a, b) => { let d = (a - b) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return d; };
+  const bust = F ? (y, th) => [1.0, 2.14].reduce((v, a) => v + 0.03 * Math.exp(-(((y - 0.33) / 0.062) ** 2) - ((angD(th, a) / 0.42) ** 2)), 0) : null;
+  const rivets = (pl, list, r = 0.0042, col = 0x6a6c6e) => { const pm = g.mat; g.mat = M(MAT.METAL, 0.85); for (const [fy, fa] of list) { const q = pl.at(fy, fa, 0.0005); g.ellipsoid(r, r, r, col, { x: q[0], y: q[1], z: q[2] }, pl.o.bone, 6, 4); } g.mat = pm; };
+  const edgeRiv = (pl, n = 5) => { const L = []; for (let k = 0; k < n; k++) { const f = (k + 0.5) / n; L.push([0.1, f], [0.9, f]); } return L; };
+  const furTrim = (o, y, r, col, n = 30) => { const pm = g.mat; g.mat = M(MAT.LEATHER, 0.3); n = Math.round(n * 2.2); for (let i = 0; i < n; i++) { const th = i / n * Math.PI * 2 + Math.sin(i * 7.1) * 0.06, q = surfPt(o, y + Math.sin(i * 2.3) * r * 0.45, th, r * 0.45), rr = r * (1.05 + 0.3 * Math.sin(i * 3.7)); g.ellipsoid(rr * 0.75, rr * (0.95 + 0.25 * Math.sin(i * 1.3)), rr * 0.6, shade(col, 0.82 + 0.18 * (0.5 + 0.5 * Math.sin(i * 5.3))), { x: q[0], y: q[1], z: q[2], ry: -th + Math.PI / 2, rz: Math.sin(i * 2.9) * 0.6 }, o.bone, 6, 4, 0, null, 0.15, 0.6); } g.mat = pm; };
   const mb = (list, k) => list.map(m => ({ ...m, a: m.a * (m.a > 0 ? k : 1) }));
   // --- 骨盤（0）：お尻と腰まわり（腰布／ズボン）
-  const PD = legs ? cov(legs, 'legs') : { c: cloth, add: SH * 1.5, set: () => { g.mat = M(MAT.CLOTH, 0.7); }, bare: false };
+  const PD = pants || { c: cloth, add: SH * 1.5, set: () => { g.mat = M(MAT.CLOTH, 0.7); }, bare: false };
   const hipW = (F ? 1.08 : 1) * chK;
-  part(PD, { bone: 0, y0: -0.175, y1: 0.13, na: 22, rx: prof([[-0.175, 0.11], [-0.13, 0.15], [-0.05, 0.163], [0.04, 0.158], [0.13, 0.148]].map(r => [r[0], r[1] * hipW])), rz: prof([[-0.175, 0.075], [-0.13, 0.1], [-0.05, 0.11], [0.04, 0.108], [0.13, 0.104]]), cz: prof([[-0.175, -0.01], [0.13, 0]]),
+  const PO = part(PD, { bone: 0, y0: -0.175, y1: 0.13, na: 22, disp: legs ? folds([{ y: -0.12, wy: 0.04, amp: 0.004, lam: 0.03, th: FR, wt: 0.6, slant: 3, seed: 2 }, { y: 0.1, wy: 0.03, amp: 0.0025, lam: 0.015, seed: 5 }]) : null, rx: prof([[-0.175, 0.11], [-0.13, 0.15], [-0.05, 0.163], [0.04, 0.158], [0.13, 0.148]].map(r => [r[0], r[1] * hipW])), rz: prof([[-0.175, 0.075], [-0.13, 0.1], [-0.05, 0.11], [0.04, 0.108], [0.13, 0.104]]), cz: prof([[-0.175, -0.01], [0.13, 0]]),
     bumps: [...[-1, 1].map(sx => BMP(-0.075, 0.026 * (F ? 1.25 : 1), 0.06, TH(0.5, -1, sx), 0.5)), BMP(-0.11, -0.012, 0.05, BK, 0.12)], capBot: true });
   // --- 胴（1）：胸郭の逆三角形、厚い胸板、背中の広がり、腹筋の割れ目、背骨の溝
   const T = F ? { w: [[-0.06, 0.148], [0.0, 0.132], [0.07, 0.126], [0.16, 0.134], [0.26, 0.148], [0.34, 0.156], [0.4, 0.155], [0.44, 0.15], [0.47, 0.134], [0.5, 0.096], [0.53, 0.068]],
@@ -628,23 +655,61 @@ export function buildPerson(g, look, eq = {}) {
       BMP(0.1, 0.008 * tK, 0.1, BK + sx * 0.26, 0.13), // 脊柱起立筋
       BMP(0.462, 0.016 * tK, 0.034, TH(1, -0.4, sx), 0.5), BMP(0.5, 0.012 * tK, 0.026, TH(0.7, -0.3, sx), 0.45), // 僧帽筋
       BMP(0.47, 0.0045, 0.017, TH(0.5, 0.8, sx), 0.4), // 鎖骨
+      BMP(0.455, 0.022 * tK, 0.035, TH(1, -0.05, sx), 0.32), // 肩：三角筋へなめらかにつなぐ
       ...(F ? [] : [0.236, 0.17, 0.104, 0.036].map(y => BMP(y, 0.0055 * tK, 0.021, FR + sx * 0.2, 0.13))), // 腹直筋（割れた腹筋）
     ]),
     BMP(0.34, -0.005, 0.07, FR, 0.12), BMP(0.14, F ? -0.001 : -0.0035, 0.12, FR, 0.07), BMP(0.2, -0.008, 0.22, BK, 0.1), // 胸骨・正中線・背骨の溝
   ];
-  const TD = cov(chest, 'chest');
-  part(TD, { bone: 1, y0: -0.06, y1: 0.535, na: 28, step: 0.012, rx: (y) => cw(y, prof(T.w)(y)), rz: (y) => cd(y, prof(T.d)(y)), cz: prof([[-0.06, 0], [0.07, 0.004], [0.26, 0.012], [0.36, 0.014], [0.45, 0.0], [0.535, 0.002]]), bumps: torsoB });
+  const TD = shirt || SKIN;
+  const torsoFold = folds([{ y: 0.0, wy: 0.045, amp: 0.0045, lam: 0.026, seed: 1 }, ...[0, Math.PI].map((a, k) => ({ y: 0.37, wy: 0.05, amp: 0.0045, lam: 0.022, th: a, wt: 0.45, slant: 2.5, seed: 2 + k })), { y: 0.2, wy: 0.12, amp: 0.0018, lam: 0.05, th: BK, wt: 0.8, seed: 3 }]);
+  const TOs = part(TD, { bone: 1, y0: -0.06, y1: 0.535, na: 28, step: 0.012, rx: (y) => cw(y, prof(T.w)(y)), rz: (y) => cd(y, prof(T.d)(y)), cz: prof([[-0.06, 0], [0.07, 0.004], [0.26, 0.012], [0.36, 0.014], [0.45, 0.0], [0.535, 0.002]]), bumps: torsoB,
+    disp: chest ? (bust ? (y, th) => torsoFold(y, th) + bust(y, th) * 0.4 : torsoFold) : null, cf: chest ? dirtLow(-0.06, 0.07, 0.12) : null });
   if (!chest && !F) { for (const sx of [-1, 1]) { g.mat = 0; g.ellipsoid(0.0075, 0.0065, 0.004, mixc(skin, 0x7a3a2a, 0.35), { x: sx * 0.09 * chK, y: 0.326, z: 0.14 * (0.95 + B * 0.1) }, 1, 8, 5); } } // 乳首
   if (!chest) { g.mat = 0; g.ellipsoid(0.007, 0.009, 0.0045, shade(skin, 0.55), { y: 0.0, z: 0.1035 }, 1, 8, 5); } // へそ
-  if (F) { if (chest) wear('chest'); else g.mat = M(MAT.CLOTH, 0.6); for (const sx of [-1, 1]) g.ellipsoid(0.066 + (chest ? SH : 0), 0.062 + (chest ? SH : 0), 0.056, chest || top, { x: sx * 0.064, y: 0.33, z: 0.07 * chK }, 1, 14, 10);
+  if (F) { if (chest) shirt.set(); else g.mat = M(MAT.CLOTH, 0.6); for (const sx of [-1, 1]) g.ellipsoid(0.066 + (chest ? SH : 0), 0.062 + (chest ? SH : 0), 0.056, chest ? shirt.c : top, { x: sx * 0.064, y: 0.33, z: 0.07 * chK }, 1, 14, 10);
     if (!chest) { g.mat = M(MAT.CLOTH, 0.6); sculpt(g, { bone: 1, y0: 0.26, y1: 0.4, na: 26, rx: (y) => cw(y, prof(T.w)(y)) + SH, rz: (y) => cd(y, prof(T.d)(y)) + SH, cz: prof([[0.26, 0.012], [0.4, 0.012]]), col: top }); } }
+  if (chest) { // シャツの縁（襟・裾）と脇・肩の縫い目
+    const hc = shade(TD.c, 0.82); g.mat = M(mC === 'fur' ? MAT.LEATHER : MAT.CLOTH, 0.7);
+    hemRing(g, { ...TOs, y: 0.497, r: 0.0055, col: hc, out: 0.001 }); hemRing(g, { ...TOs, y: -0.054, r: 0.006, col: hc, out: 0.002, fray: mC === 'cloth' ? 0.0015 : 0, sag: 0.002 });
+    for (const a of [0, Math.PI]) stitches(g, TOs, [[-0.05, a], [0.2, a], [0.42, a + (a ? -0.25 : 0.25)]], THREAD);
+    stitches(g, TOs, [[0.47, FR - 0.9], [0.5, FR - 0.5]], THREAD); stitches(g, TOs, [[0.47, FR + 0.9], [0.5, FR + 0.5]], THREAD);
+    const outer = (mt) => {
+      const C = chest, base = { ...TOs, bk: 0.25, disp: bust ? (y, th) => bust(y, th) * 1.05 : null }, wr = mt === 'flak' ? 0.75 : 0.68;
+      if (mt === 'hide' || mt === 'fur') { // 革のベスト：前身ごろ2枚＋後ろ身ごろ。前はひもで編み上げ、縁にステッチ
+        g.mat = M(MAT.LEATHER, wr); const vO = { ...base, add: TOs.add + 0.005 }, vc = mt === 'fur' ? 0x8a6a48 : C;
+        const pl = [plate(g, { ...vO, y0: -0.03, y1: 0.45, a0: FR + 0.13, a1: FR + 1.78, t: 0.0035, col: vc, rim: 0.7, na: 12, ny: 10 }), plate(g, { ...vO, y0: -0.03, y1: 0.45, a0: FR - 1.78, a1: FR - 0.13, t: 0.0035, col: vc, rim: 0.7, na: 12, ny: 10 }), plate(g, { ...vO, y0: 0.0, y1: 0.46, a0: BK - 1.5, a1: BK + 1.5, t: 0.0035, col: shade(vc, 0.95), rim: 0.7, na: 14, ny: 10 })];
+        for (const P of pl) stitches(g, P.o, [[P.o.y0 + 0.012, P.o.a0 + 0.06], [P.o.y1 - 0.012, P.o.a0 + 0.06]], 0xd8c8a0, 0.012, 0.005);
+        g.mat = M(MAT.ROPE, 0.6); for (let y = 0.04; y < 0.4; y += 0.05) { const a = surfPt(vO, y, FR - 0.15, 0.004), b = surfPt(vO, y + 0.035, FR + 0.15, 0.004), c = surfPt(vO, y, FR + 0.15, 0.004), d = surfPt(vO, y + 0.035, FR - 0.15, 0.004); g.tube([a.slice(0, 3), b.slice(0, 3)], [0.0014, 0.0014], 0x3a2a1a, null, 1, 4); g.tube([c.slice(0, 3), d.slice(0, 3)], [0.0014, 0.0014], 0x3a2a1a, null, 1, 4); }
+        g.mat = M(MAT.LEATHER, wr); for (const sx of [-1, 1]) { const f = surfPt(vO, 0.44, FR + sx * 0.75, 0.004), m = surfPt(vO, 0.505, sx > 0 ? 0.45 : Math.PI - 0.45, 0.006), b = surfPt(vO, 0.44, BK - sx * 0.75, 0.004); g.tube([f.slice(0, 3), m.slice(0, 3), b.slice(0, 3)], [[0.004, 0.014], [0.004, 0.016], [0.004, 0.014]], shade(vc, 0.85), null, 1, 6); } // 肩ひも
+        if (mt === 'fur') { furTrim(TOs, 0.47, 0.016, C, 34); for (const P of pl.slice(0, 2)) for (let k = 0; k < 22; k++) { const q = P.at(k / 21, P.o.a0 < FR ? 0.97 : 0.03, 0.007); g.mat = M(MAT.LEATHER, 0.3); g.ellipsoid(0.014, 0.019, 0.012, shade(C, 0.8 + 0.2 * (0.5 + 0.5 * Math.sin(k * 4.1))), { x: q[0], y: q[1], z: q[2], rz: Math.sin(k * 2.7) * 0.7 }, 1, 6, 4, 0, null, 0.15, 0.6); } }
+      } else if (mt === 'chitin') { // 甲殻の板：胸・腹の帯（重なり合う）・背中
+        g.mat = M(MAT.BONE, wr); const cO = { ...base, add: TOs.add + 0.006 };
+        plate(g, { ...cO, y0: 0.17, y1: 0.46, a0: FR - 1.25, a1: FR + 1.25, t: 0.006, lip: 0.003, col: C, rim: 0.65, dome: (fy, fa) => 0.006 * Math.exp(-(((fa - 0.5) / 0.08) ** 2)) * Math.sin(fy * Math.PI) });
+        [[0.105, 0.172, 0.0], [0.045, 0.11, 0.002], [-0.03, 0.05, 0.004]].forEach(([y0, y1, dd]) => plate(g, { ...cO, add: cO.add - dd, y0, y1, a0: FR - 1.12, a1: FR + 1.12, t: 0.005, lip: 0.003, col: shade(C, 0.92), rim: 0.6 }));
+        plate(g, { ...cO, y0: 0.05, y1: 0.46, a0: BK - 1.3, a1: BK + 1.3, t: 0.006, lip: 0.003, col: shade(C, 0.95), rim: 0.65, dome: (fy, fa) => 0.005 * Math.exp(-(((fa - 0.5) / 0.07) ** 2)) });
+      } else if (mt === 'flak') { // 金属の胸当て・腹当て・背当て＋リベット、脇の革ベルト、首当て
+        g.mat = M(MAT.METAL, 0.42); const fO = { ...base, add: TOs.add + 0.008 };
+        const fp = plate(g, { ...fO, y0: 0.1, y1: 0.46, a0: FR - 1.3, a1: FR + 1.3, t: 0.005, lip: 0.003, col: C, rim: 1.25, ny: 10, na: 14 }); rivets(fp, edgeRiv(fp, 6).concat([[0.08, 0.1], [0.08, 0.9], [0.92, 0.1], [0.92, 0.9]]));
+        const ap = plate(g, { ...fO, add: fO.add - 0.002, y0: -0.035, y1: 0.105, a0: FR - 1.1, a1: FR + 1.1, t: 0.005, lip: 0.003, col: shade(C, 0.95), rim: 1.2 }); rivets(ap, [[0.5, 0.08], [0.5, 0.92]]);
+        const bp = plate(g, { ...fO, y0: 0.04, y1: 0.46, a0: BK - 1.35, a1: BK + 1.35, t: 0.005, lip: 0.003, col: shade(C, 0.93), rim: 1.2, ny: 10, na: 14 }); rivets(bp, edgeRiv(bp, 5));
+        g.mat = M(MAT.LEATHER, 0.75); for (const a of [0, Math.PI]) for (const y of [0.16, 0.32]) { const q0 = surfPt(fO, y, a + (a ? -0.3 : 0.3), 0.004), q1 = surfPt(fO, y, a, 0.003), q2 = surfPt(fO, y, a + (a ? 0.3 : -0.3), 0.004); g.tube([q0.slice(0, 3), q1.slice(0, 3), q2.slice(0, 3)], [[0.003, 0.011], [0.003, 0.011], [0.003, 0.011]], LEA, null, 1, 6); }
+        g.mat = M(MAT.METAL, 0.42); hemRing(g, { ...TOs, y: 0.485, r: 0.011, col: shade(C, 0.9), out: 0.006, n: 24 });
+      }
+    };
+    if (mC !== 'cloth') outer(mC);
+  }
+  // ベルト（服や防具を着ている時）：ズボン／シャツの上に巻く。バックルと小物入れ
+  if (chest && mC !== 'cloth' || legs && mL !== 'cloth') { const bO = { ...(PO || {}), bone: 0, rx: (y) => PO.rx(y), rz: (y) => PO.rz(y), cz: PO.cz, add: (chest ? SH + 0.014 : PO.add) + 0.007, bk: 0, disp: null, bumps: [] };
+    g.mat = M(MAT.LEATHER, 0.75); sculpt(g, { ...bO, y0: 0.068, y1: 0.108, na: 26, col: LEA }); hemRing(g, { ...bO, y: 0.068, r: 0.0022, col: shade(LEA, 0.7) }); hemRing(g, { ...bO, y: 0.108, r: 0.0022, col: shade(LEA, 0.7) });
+    const bq = surfPt(bO, 0.088, FR, 0.003); g.mat = M(MAT.METAL, 0.6); g.box(0.042, 0.034, 0.006, BRASS, { x: bq[0], y: bq[1], z: bq[2] }, 0); g.box(0.03, 0.022, 0.008, shade(BRASS, 0.6), { x: bq[0], y: bq[1], z: bq[2] + 0.001 }, 0);
+    const pq = surfPt(bO, 0.07, TH(1, -0.45, 1), 0.02); g.mat = M(MAT.LEATHER, 0.7); g.ellipsoid(0.03, 0.04, 0.022, 0x5a3a22, { x: pq[0], y: pq[1] - 0.02, z: pq[2] }, 0, 10, 7); g.box(0.058, 0.012, 0.04, shade(0x5a3a22, 0.85), { x: pq[0], y: pq[1] + 0.012, z: pq[2] }, 0); }
   bare();
   // 首：胸鎖乳突筋（耳の後ろから鎖骨の内側へ斜め）・のどぼとけ
   const nk = (F ? 0.86 : 1) * (0.92 + B * 0.16);
   part(SKIN, { bone: 1, y0: 0.44, y1: 0.635, na: 20, rx: prof([[0.44, 0.074 * nk], [0.5, 0.064 * nk], [0.56, 0.057 * nk], [0.635, 0.053 * nk]]), rz: prof([[0.44, 0.066 * nk], [0.5, 0.058 * nk], [0.56, 0.054 * nk], [0.635, 0.052 * nk]]), cz: prof([[0.44, -0.004], [0.635, 0.012]]),
     bumps: [...[-1, 1].flatMap(sx => [BMP(0.575, 0.008 * nk, 0.03, TH(1, 0.2, sx), 0.4), BMP(0.505, 0.008 * nk, 0.028, TH(0.4, 0.85, sx), 0.32)]), ...(F ? [] : [BMP(0.548, 0.008, 0.014, FR, 0.22)]), BMP(0.5, -0.004, 0.04, FR, 0.16)] });
   // --- 頭（2）
-  const hs = F ? 0.95 : 1; bare();
+  const hs = F ? 0.95 : 1; bare(); const hv0 = g.vcount;
   g.ellipsoid(0.1 * hs, 0.118 * hs, 0.11 * hs, skin, { y: 0.15, z: -0.012 }, 2, 18, 14);
   g.ellipsoid((F ? 0.078 : 0.086), 0.08, 0.085, skin, { y: 0.085, z: 0.022 }, 2, 16, 12);
   g.ellipsoid(F ? 0.036 : 0.046, 0.032, 0.036, skin, { y: 0.03, z: 0.07 }, 2, 12, 8);
@@ -668,14 +733,33 @@ export function buildPerson(g, look, eq = {}) {
   if (L.paint === 2) for (const sx of [-1, 1]) for (let k = 0; k < 3; k++) g.ellipsoid(0.0065, 0.0065, 0.004, 0x2a5ab0, { x: sx * (0.05 + k * 0.012), y: 0.108 - k * 0.006, z: 0.088 - k * 0.006 }, 2, 8, 5);
   if (L.paint === 3) for (const sx of [-1, 1]) g.ellipsoid(0.028, 0.02, 0.006, 0x141010, { x: sx * 0.042, y: 0.142, z: 0.093 }, 2, 12, 8);
   // ひげ
+  // v7.1：ひげは「顔の上にもう1枚かぶせる」のをやめ、顔の肌そのものを色付け（＋あごひげは少し盛り上げる）。
+  // 2枚の面がほぼ重なってチラチラする（二重に見える）のを防ぐ
   if (!F && L.beard) {
-    const bc = L.beard === 1 ? mixc(skin, hair, 0.45) : hair;
-    if (L.beard === 1) g.ellipsoid(0.084, 0.06, 0.07, bc, { y: 0.068, z: 0.032 }, 2, 16, 10);
-    if (L.beard === 2) { g.ellipsoid(0.088, 0.07, 0.074, bc, { y: 0.058, z: 0.035 }, 2, 16, 10, 0, null, 0.12, 0.2); g.ellipsoid(0.03, 0.009, 0.012, bc, { y: 0.084, z: 0.106 }, 2, 10, 6); }
-    if (L.beard === 3) { g.ellipsoid(0.026, 0.034, 0.024, bc, { y: 0.036, z: 0.082 }, 2, 12, 8, 0, null, 0.1); g.ellipsoid(0.028, 0.008, 0.011, bc, { y: 0.083, z: 0.105 }, 2, 10, 6); }
+    const bc = hexToRgbL(L.beard === 1 ? mixc(skin, hair, 0.55) : hair), sk = hexToRgbL(skin), C = g.c, P = g.p, N = g.n, B2 = g.b, v1 = g.vcount;
+    const ss = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+    for (let v = hv0; v < v1; v++) { if (Math.floor(B2[v] * 0.5 + 0.01) !== 2) continue; const o = v * 4; if (Math.abs(C[o] - sk[0]) + Math.abs(C[o + 1] - sk[1]) + Math.abs(C[o + 2] - sk[2]) > 0.09) continue; // 肌の頂点だけ
+      const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2], ax = Math.abs(x);
+      let w = ss(-0.035, 0.015, z) * ss(-0.03, 0.004, y);
+      if (L.beard === 3) w *= ss(0.045, 0.026, ax) * ss(0.08, 0.06, y) + ss(0.034, 0.02, ax) * ss(0.093, 0.084, y) * ss(0.07, 0.078, y); // ヤギひげ：あご先＋口ひげ
+      else w *= ss(ax > 0.05 ? 0.108 : 0.094, ax > 0.05 ? 0.092 : 0.082, y) + (ax < 0.034 ? ss(0.093, 0.085, y) * ss(0.074, 0.08, y) : 0); // ほお下〜あご＋口ひげ
+      const mo = Math.hypot(x / 1.5, (y - 0.068) * 1.2); w *= ss(0.016, 0.03, mo) + (y > 0.078 ? 1 : 0); w = Math.min(1, w); if (w <= 0.01) continue;
+      const nz = (Math.sin(x * 311 + y * 173) * Math.sin(z * 229 - x * 97)) * 0.5 + 0.5, k = w * (L.beard === 1 ? 0.62 + nz * 0.3 : 0.88 + nz * 0.12);
+      C[o] += (bc[0] - C[o]) * k; C[o + 1] += (bc[1] - C[o + 1]) * k; C[o + 2] += (bc[2] - C[o + 2]) * k;
+      const lift = L.beard === 2 ? 0.009 * w * (0.7 + nz * 0.6) : L.beard === 3 ? 0.005 * w : 0.0008 * w; P[v * 3] += N[v * 3] * lift; P[v * 3 + 1] += N[v * 3 + 1] * lift; P[v * 3 + 2] += N[v * 3 + 2] * lift; }
+    g.mat = 0; const hb = L.beard === 1 ? null : hair;
+    if (L.beard === 2) { g.ellipsoid(0.05, 0.042, 0.038, hb, { y: 0.008, z: 0.084 }, 2, 12, 8, 0, shade(hair, 0.8), 0.18, 0.2); } // あご先の毛のふくらみ（あごと斜めに交わるだけで、重ならない）
+    if (L.beard === 3) g.ellipsoid(0.022, 0.03, 0.022, hb, { y: 0.0, z: 0.09 }, 2, 10, 7, 0, shade(hair, 0.8), 0.15, 0.2);
   }
   // 髪
-  if (helm) { g.ellipsoid(0.118 * hs, 0.1, 0.13 * hs, helm, { y: 0.19, z: -0.012 }, 2, 18, 12); g.ellipsoid(0.112 * hs, 0.02, 0.124 * hs, shade(helm, 0.8), { y: 0.142, z: -0.012 }, 2, 18, 6); }
+  if (helm) { // 帽子・兜：素材ごとに形を変え、縁の厚み・縫い目・リベット
+    const hm = MT('head'), hO = { bone: 2, rx: () => 0.106 * hs, rz: () => 0.118 * hs, cz: () => -0.014, add: 0.01, bk: 0, bumps: [] };
+    if (hm === 'flak') { g.mat = M(MAT.METAL, 0.42); g.ellipsoid(0.124 * hs, 0.108, 0.136 * hs, helm, { y: 0.19, z: -0.014 }, 2, 20, 12); hemRing(g, { ...hO, add: 0.018, y: 0.148, r: 0.0085, col: shade(helm, 1.1), n: 30 }); g.mat = M(MAT.METAL, 0.85); for (const a of [0.4, 1.2, 1.94, 2.74, 3.5, 5.0, 5.9]) { const q = surfPt({ ...hO, add: 0.02 }, 0.165, a); g.ellipsoid(0.004, 0.004, 0.004, 0x6a6c6e, { x: q[0], y: q[1], z: q[2] }, 2, 6, 4); } g.mat = M(MAT.LEATHER, 0.7); for (const sx of [-1, 1]) g.tube([[sx * 0.11, 0.15, 0.0], [sx * 0.085, 0.07, 0.035], [0, 0.015, 0.06]], [0.004, 0.004, 0.004], LEA, null, 2, 5); }
+    else if (hm === 'chitin') { g.mat = M(MAT.BONE, 0.65); g.ellipsoid(0.122 * hs, 0.104, 0.134 * hs, helm, { y: 0.19, z: -0.014 }, 2, 20, 12); g.tube([[0, 0.3, 0.06], [0, 0.31, -0.03], [0, 0.27, -0.13]], [0.012, 0.016, 0.01], shade(helm, 0.8), null, 2, 6); hemRing(g, { ...hO, add: 0.016, y: 0.15, r: 0.007, col: shade(helm, 0.75) }); }
+    else if (hm === 'fur') { g.mat = M(MAT.LEATHER, 0.5); g.ellipsoid(0.12 * hs, 0.102, 0.132 * hs, helm, { y: 0.195, z: -0.014 }, 2, 18, 12, 0, null, 0.08, 0.3); furTrim(hO, 0.152, 0.02, helm, 30); }
+    else if (hm === 'hide') { g.mat = M(MAT.LEATHER, 0.7); g.ellipsoid(0.118 * hs, 0.1, 0.13 * hs, helm, { y: 0.19, z: -0.014 }, 2, 18, 12); for (const sx of [-1, 1]) g.ellipsoid(0.014, 0.045, 0.034, shade(helm, 0.92), { x: sx * 0.108, y: 0.12, z: -0.01 }, 2, 10, 8); hemRing(g, { ...hO, add: 0.014, y: 0.152, r: 0.0055, col: shade(helm, 0.75) }); stitches(g, { ...hO, add: 0.0125 }, [[0.155, FR], [0.21, FR], [0.27, FR - 0.01]], 0xd8c8a0); }
+    else { g.mat = M(MAT.CLOTH, 0.7); g.ellipsoid(0.114 * hs, 0.098, 0.126 * hs, helm, { y: 0.19, z: -0.016 }, 2, 18, 12, 0, null, 0.04, 0.2); hemRing(g, { ...hO, add: 0.008, y: 0.15, r: 0.0065, col: shade(helm, 0.85), fray: 0.0012 }); }
+    g.mat = 0; }
   else if (L.hair > 0) {
     const cap = (j) => g.ellipsoid(0.108 * hs, 0.092, 0.12 * hs, hair, { y: 0.184, z: -0.016 }, 2, 18, 12, 0, null, j, 0.15);
     switch (L.hair) {
@@ -689,10 +773,11 @@ export function buildPerson(g, look, eq = {}) {
     }
   }
   // --- 腕（4,5 / 6,7）：丸い肩（三角筋）、力こぶ、馬蹄形の上腕三頭筋、肘の骨、前腕の筋肉、細くなる手首
-  const aK = (F ? 0.84 : 1) * (0.86 + B * 0.28);
+  const aK = (F ? 0.86 : 1) * (0.98 + B * 0.34); // v7：腕を太くがっしりと
   for (const [u, l, sx] of [[4, 5, 1], [6, 7, -1]]) {
     const ak = (rows) => prof(rows.map(r => [r[0], r[1] * aK]));
-    part(cov(chest, 'chest'), { bone: u, y0: 0.047, y1: -0.315, na: 22, capTop: true,
+    const outA = sx > 0 ? 0 : Math.PI, inA = sx > 0 ? Math.PI : 0;
+    const UAo = part(shirt || SKIN, { bone: u, y0: 0.047, y1: -0.315, na: 22, capTop: true, disp: shirt ? folds([{ y: -0.275, wy: 0.035, amp: 0.0042, lam: 0.018, seed: 4 + sx }, { y: -0.29, wy: 0.03, amp: 0.0035, lam: 0.014, th: FR, wt: 0.7, seed: 5 }, { y: -0.012, wy: 0.04, amp: 0.0035, lam: 0.02, th: inA, wt: 0.6, slant: 1.5, seed: 6 }]) : null,
       rx: ak([[-0.315, 0.038], [-0.27, 0.041], [-0.22, 0.046], [-0.16, 0.05], [-0.11, 0.053], [-0.07, 0.06], [-0.03, 0.068], [0.0, 0.068], [0.022, 0.057], [0.038, 0.035], [0.047, 0.008]]),
       rz: ak([[-0.315, 0.039], [-0.27, 0.043], [-0.22, 0.048], [-0.16, 0.052], [-0.11, 0.055], [-0.07, 0.061], [-0.03, 0.07], [0.0, 0.07], [0.022, 0.059], [0.038, 0.037], [0.047, 0.008]]),
       cx: prof([[-0.315, 0], [-0.1, sx * 0.004], [0.0, sx * 0.008], [0.047, sx * 0.004]]), cz: prof([[-0.315, -0.002], [-0.15, 0.003], [0.047, 0]]),
@@ -704,15 +789,30 @@ export function buildPerson(g, look, eq = {}) {
       cz: prof([[-0.292, 0.01], [-0.1, 0.008], [0.032, -0.004]]),
       cav: 0.02, bumps: mb([BMP(-0.05, 0.015, 0.05, TH(0.6, 0.8, sx), 0.5), BMP(-0.06, 0.01, 0.05, TH(1, 0.3, sx), 0.45), BMP(-0.07, 0.011, 0.06, TH(-1, -0.2, sx), 0.6), BMP(-0.08, 0.01, 0.06, TH(0.6, -0.6, sx), 0.45), BMP(0.0, 0.009, 0.018, BK, 0.32),
         BMP(-0.15, 0.002, 0.1, BK, 0.2), BMP(-0.255, 0.005, 0.012, TH(0.2, -1, sx), 0.35), BMP(-0.262, 0.003, 0.012, TH(1, 0.6, sx), 0.4)], mK) };
-    if (hands) { part(SKIN, { ...FA, bone: l, y0: 0.032, y1: -0.09, na: 18, capTop: true }); part(cov(hands, 'hands'), { ...FA, bone: l, y0: -0.07, y1: -0.292, na: 18 }); }
-    else part(SKIN, { ...FA, bone: l, y0: 0.032, y1: -0.292, na: 18, capTop: true });
+    if (shirt) stitches(g, UAo, [[0.02, inA], [-0.3, inA]], THREAD);
+    // 肩当て（防具）：革の肩当て／毛皮のケープ／重なる甲殻／リベット留めの金属
+    if (chest && mC !== 'cloth') { const pO = { ...UAo, bk: 0.2, disp: null }, C = chest;
+      if (mC === 'hide' || mC === 'fur') { g.mat = M(MAT.LEATHER, 0.68); const pl = plate(g, { ...pO, add: UAo.add + 0.005, y0: 0.03, y1: -0.075, a0: outA - 1.7, a1: outA + 1.7, t: 0.0035, col: mC === 'fur' ? 0x8a6a48 : C, rim: 0.7, na: 12, ny: 6 }); stitches(g, pl.o, [[-0.065, outA - 1.5], [-0.065, outA + 1.5]], 0xd8c8a0, 0.012, 0.005); if (mC === 'fur') furTrim({ ...UAo, add: UAo.add + 0.004 }, -0.072, 0.012, C, 16); }
+      else if (mC === 'chitin') { g.mat = M(MAT.BONE, 0.68); [[0.03, -0.03, 0.009], [-0.015, -0.07, 0.006], [-0.055, -0.11, 0.003]].forEach(([y0, y1, ad]) => plate(g, { ...pO, add: UAo.add + ad, y0, y1, a0: outA - 1.75, a1: outA + 1.75, t: 0.005, lip: 0.003, col: shade(C, 1 - ad * 6), rim: 0.65, na: 12, ny: 5 })); }
+      else if (mC === 'flak') { g.mat = M(MAT.METAL, 0.42); const pd = plate(g, { ...pO, add: UAo.add + 0.008, y0: 0.035, y1: -0.1, a0: outA - 1.85, a1: outA + 1.85, t: 0.005, lip: 0.003, col: C, rim: 1.25, na: 14, ny: 7, dome: (fy, fa) => 0.012 * Math.sin(Math.min(1, fy * 1.6) * Math.PI * 0.5) * Math.sin(fa * Math.PI) }); rivets(pd, [[0.25, 0.2], [0.25, 0.8], [0.8, 0.5]]); } }
+    // 前腕：シャツの袖（手袋がなければ袖をまくって折り返し）→ 素肌 → 手袋
+    const sleeveEnd = hands ? -0.06 : -0.125;
+    if (shirt) { const so = part(shirt, { ...FA, bone: l, y0: 0.032, y1: sleeveEnd, na: 18, capTop: true, disp: folds([{ y: 0.004, wy: 0.035, amp: 0.0045, lam: 0.018, seed: 7 + sx }]), cf: dirtLow(sleeveEnd, 0.04, 0.18) });
+      if (!hands) { g.mat = M(mC === 'fur' ? MAT.LEATHER : MAT.CLOTH, 0.7); hemRing(g, { ...so, y: sleeveEnd + 0.004, r: 0.0085, col: shade(shirt.c, 0.86), out: 0.004 }); hemRing(g, { ...so, y: sleeveEnd + 0.017, r: 0.007, col: shade(shirt.c, 0.92), out: 0.003 }); } }
+    if (!hands) part(SKIN, { ...FA, bone: l, y0: shirt ? sleeveEnd + 0.03 : 0.032, y1: -0.292, na: 18, capTop: !shirt });
+    else { if (!shirt) part(SKIN, { ...FA, bone: l, y0: 0.032, y1: -0.09, na: 18, capTop: true });
+      const GL = lay(hands, mH === 'flak' || mH === 'chitin' ? MAT.LEATHER : matOf(mH), SH * 1.7, 0.35, 0.72), go = part(GL, { ...FA, bone: l, y0: -0.065, y1: -0.292, na: 18, disp: folds([{ y: -0.27, wy: 0.02, amp: 0.003, lam: 0.012, seed: 3 }]) });
+      g.mat = M(MAT.LEATHER, 0.72); if (mH === 'fur') furTrim(go, -0.068, 0.011, hands, 16); else hemRing(g, { ...go, y: -0.067, r: 0.0065, col: shade(hands, 0.8), out: 0.003 });
+      if (mH === 'chitin' || mH === 'flak') { g.mat = M(mH === 'flak' ? MAT.METAL : MAT.BONE, mH === 'flak' ? 0.42 : 0.72); const br = plate(g, { ...go, bk: 0.2, disp: null, add: go.add + 0.004, y0: -0.085, y1: -0.25, a0: outA - 1.6, a1: outA + 1.6, t: 0.004, lip: 0.0025, col: mH === 'flak' ? METAL_C : hands, rim: mH === 'flak' ? 1.25 : 0.7, na: 10, ny: 6 }); if (mH === 'flak') rivets(br, [[0.15, 0.2], [0.15, 0.8], [0.85, 0.2], [0.85, 0.8]], 0.0035); }
+      else { g.mat = M(MAT.ROPE, 0.6); for (let k = 0; k < 4; k++) { const a = surfPt(go, -0.12 - k * 0.035, inA - 0.35, 0.002), b = surfPt(go, -0.137 - k * 0.035, inA + 0.35, 0.002); g.tube([a.slice(0, 3), b.slice(0, 3)], [0.0012, 0.0012], 0x3a2a1a, null, l, 3); } } }
     if (!hands) bare(); buildHand(g, hands || skin, l, sx, !!hands, F);
   }
   // --- 脚（8,9 / 10,11）：太もも（外側広筋・内側広筋の涙型・大腿直筋・ハムストリング・内転筋）、膝の皿、ふくらはぎの二つの膨らみ、アキレス腱とくるぶし
-  const lK = (F ? 1.04 : 1) * (0.88 + B * 0.24);
+  const lK = (F ? 1.04 : 1) * (0.96 + B * 0.26); // v7：脚もがっしり
   for (const [u, l, sx] of [[8, 9, 1], [10, 11, -1]]) {
     const lk = (rows) => prof(rows.map(r => [r[0], r[1] * lK]));
-    part(cov(legs, 'legs'), { bone: u, y0: 0.055, y1: -0.455, na: 22,
+    const outA = sx > 0 ? 0 : Math.PI, inA = sx > 0 ? Math.PI : 0;
+    const THo = part(pants || SKIN, { bone: u, y0: 0.055, y1: -0.455, na: 22, disp: legs ? folds([{ y: 0.0, wy: 0.05, amp: 0.0035, lam: 0.03, th: inA, wt: 0.6, slant: 2.5, seed: 7 }, { y: -0.41, wy: 0.04, amp: 0.0045, lam: 0.02, th: BK, wt: 0.9, seed: 8 }, { y: -0.4, wy: 0.035, amp: 0.0025, lam: 0.022, seed: 9 }]) : null,
       rx: lk([[-0.455, 0.052], [-0.42, 0.056], [-0.36, 0.067], [-0.28, 0.078], [-0.18, 0.089], [-0.08, 0.096], [0.0, 0.094], [0.055, 0.087]]),
       rz: lk([[-0.455, 0.052], [-0.42, 0.055], [-0.36, 0.067], [-0.28, 0.08], [-0.18, 0.091], [-0.08, 0.098], [0.0, 0.096], [0.055, 0.09]]), cav: 0.018,
       cz: prof([[-0.455, 0.004], [-0.3, 0.012], [-0.15, 0.012], [0.055, 0]]),
@@ -723,13 +823,32 @@ export function buildPerson(g, look, eq = {}) {
       cz: prof([[-0.392, 0.0], [-0.25, -0.006], [-0.1, -0.008], [0.045, 0.004]]),
       bumps: mb([BMP(0.0, 0.011, 0.024, FR, 0.36), BMP(-0.05, 0.004, 0.02, FR, 0.2), ...[-1, 1].map(s2 => BMP(0.008, 0.004, 0.03, TH(s2, 0.15), 0.4)), BMP(-0.11, 0.018, 0.055, TH(-0.7, -0.75, sx), 0.5), BMP(-0.09, 0.015, 0.05, TH(0.7, -0.75, sx), 0.45), BMP(-0.2, 0.006, 0.06, BK, 0.7),
         BMP(-0.15, 0.002, 0.12, TH(-0.15, 0.9, sx), 0.12), BMP(-0.12, 0.004, 0.08, TH(0.55, 0.75, sx), 0.3), BMP(-0.33, 0.004, 0.045, BK, 0.25), ...[-1, 1].map(s2 => BMP(-0.34, -0.003, 0.03, BK + s2 * 0.65, 0.25)), BMP(-0.365, 0.007, 0.014, TH(-1, 0.05, sx), 0.35), BMP(-0.38, 0.007, 0.014, TH(1, -0.15, sx), 0.35)], mK) };
-    const lowD = feet ? cov(feet, 'feet') : legs ? cov(legs, 'legs') : SKIN;
-    if (legs || feet) { part(cov(legs, 'legs'), { ...SH_, bone: l, y0: 0.045, y1: -0.19, na: 20 }); part(lowD, { ...SH_, bone: l, y0: -0.17, y1: -0.392, na: 20 }); }
-    else part(SKIN, { ...SH_, bone: l, y0: 0.045, y1: -0.392, na: 20 });
+    if (legs) stitches(g, THo, [[0.05, outA], [-0.44, outA]], THREAD);
+    // すね：ズボン（ブーツがなければ足首で裾）→ ブーツ
+    const pEnd = feet ? -0.2 : -0.365;
+    if (legs) { const po = part(pants, { ...SH_, bone: l, y0: 0.045, y1: pEnd, na: 20, disp: folds([{ y: 0.02, wy: 0.035, amp: 0.004, lam: 0.02, th: BK, wt: 0.9, seed: 11 }, { y: pEnd + 0.04, wy: 0.04, amp: 0.005, lam: 0.018, seed: 12 }]), cf: dirtLow(pEnd, 0.08, 0.22) });
+      stitches(g, po, [[0.04, outA], [pEnd + 0.01, outA]], THREAD);
+      if (!feet) { g.mat = M(mL === 'hide' || mL === 'fur' ? MAT.LEATHER : MAT.CLOTH, 0.75); hemRing(g, { ...po, y: pEnd + 0.004, r: 0.006, col: shade(pants.c, 0.8), out: 0.003, fray: mL === 'cloth' ? 0.0015 : 0, sag: 0.002 }); part(SKIN, { ...SH_, bone: l, y0: pEnd + 0.02, y1: -0.392, na: 20 }); }
+      // ひざ当て・すね当て・ももの板
+      const kO = { ...po, bk: 0.2, disp: null }, kA = TH(0.35, 1, sx);
+      if (mL === 'hide') { g.mat = M(MAT.LEATHER, 0.8); const kp = plate(g, { ...kO, add: po.add + 0.002, y0: 0.055, y1: -0.045, a0: kA - 0.85, a1: kA + 0.85, t: 0.0025, lip: 0.001, col: shade(legs, 0.78), rim: 0.75, na: 8, ny: 5 }); stitches(g, kp.o, [[0.05, kA - 0.8], [-0.04, kA - 0.8], [-0.04, kA + 0.8], [0.05, kA + 0.8]], 0xd8c8a0, 0.011, 0.005); }
+      else if (mL === 'fur') { g.mat = M(MAT.LEATHER, 0.4); plate(g, { ...THo, bk: 0.2, disp: null, add: THo.add + 0.006, y0: 0.02, y1: -0.38, a0: TH(1, 0.6, sx) - 1.2, a1: TH(1, 0.6, sx) + 1.2, t: 0.008, lip: 0.004, col: legs, rim: 0.85, na: 12, ny: 10, dome: (fy, fa) => 0.004 * Math.sin(fy * 23 + fa * 9) }); furTrim(po, pEnd + 0.01, 0.012, legs, 18); }
+      else if (mL === 'chitin' || mL === 'flak') { const fl = mL === 'flak', C = legs; g.mat = M(fl ? MAT.METAL : MAT.BONE, fl ? 0.42 : 0.72);
+        const tp = plate(g, { ...THo, bk: 0.2, disp: null, add: THo.add + 0.006, y0: -0.06, y1: -0.33, a0: TH(0.6, 1, sx) - 1.05, a1: TH(0.6, 1, sx) + 1.05, t: 0.005, lip: 0.003, col: C, rim: fl ? 1.25 : 0.65, na: 10, ny: 8 });
+        const kp = plate(g, { ...kO, add: po.add + 0.008, y0: 0.06, y1: -0.045, a0: FR - 1.0, a1: FR + 1.0, t: 0.005, lip: 0.003, col: shade(C, 1.05), rim: fl ? 1.3 : 0.65, na: 10, ny: 6, dome: (fy, fa) => 0.012 * Math.sin(fy * Math.PI) * Math.sin(fa * Math.PI) });
+        const sp = plate(g, { ...kO, add: po.add + 0.006, y0: -0.06, y1: pEnd + (feet ? 0.0 : 0.03), a0: FR - 1.15, a1: FR + 1.15, t: 0.005, lip: 0.003, col: shade(C, 0.95), rim: fl ? 1.25 : 0.65, na: 10, ny: 6 });
+        if (fl) { rivets(tp, [[0.12, 0.15], [0.12, 0.85], [0.88, 0.15], [0.88, 0.85]]); rivets(kp, [[0.5, 0.12], [0.5, 0.88]]); g.mat = M(MAT.LEATHER, 0.75); for (const y of [-0.12, -0.25]) hemRing(g, { ...THo, add: THo.add + 0.004, y, r: 0.004, col: LEA, n: 22 }); } } }
+    else if (!feet) part(SKIN, { ...SH_, bone: l, y0: 0.045, y1: -0.392, na: 20 });
+    else part(SKIN, { ...SH_, bone: l, y0: 0.045, y1: -0.19, na: 20 });
+    if (feet) { // ブーツ：折り返した履き口・靴ひも・厚い靴底
+      const BT = lay(feet, mF === 'flak' || mF === 'chitin' ? MAT.LEATHER : matOf(mF), SH * 1.8 + 0.005, 0.3, 0.75), bo = part(BT, { ...SH_, bone: l, y0: -0.17, y1: -0.392, na: 20, disp: folds([{ y: -0.36, wy: 0.025, amp: 0.003, lam: 0.012, th: FR, wt: 0.8, seed: 13 }]), cf: dirtLow(-0.392, 0.07, 0.25) });
+      g.mat = M(MAT.LEATHER, 0.75); if (mF === 'fur') furTrim(bo, -0.174, 0.013, feet, 20); else { hemRing(g, { ...bo, y: -0.174, r: 0.009, col: shade(feet, 0.85), out: 0.005 }); hemRing(g, { ...bo, y: -0.19, r: 0.0055, col: shade(feet, 0.75), out: 0.003 }); }
+      if (mF === 'flak' || mF === 'chitin') { g.mat = M(mF === 'flak' ? MAT.METAL : MAT.BONE, mF === 'flak' ? 0.42 : 0.72); plate(g, { ...bo, bk: 0.2, disp: null, add: bo.add + 0.004, y0: -0.2, y1: -0.37, a0: FR - 0.9, a1: FR + 0.9, t: 0.004, lip: 0.002, col: mF === 'flak' ? METAL_C : feet, rim: mF === 'flak' ? 1.25 : 0.7, na: 8, ny: 6 }); }
+      else { g.mat = M(MAT.ROPE, 0.6); for (let k = 0; k < 5; k++) { const y = -0.215 - k * 0.032, a = surfPt(bo, y, FR - 0.32, 0.002), b = surfPt(bo, y - 0.02, FR + 0.32, 0.002), c = surfPt(bo, y, FR + 0.32, 0.002), d = surfPt(bo, y - 0.02, FR - 0.32, 0.002); g.tube([a.slice(0, 3), b.slice(0, 3)], [0.0013, 0.0013], 0x2a2018, null, l, 3); g.tube([c.slice(0, 3), d.slice(0, 3)], [0.0013, 0.0013], 0x2a2018, null, l, 3); } } }
     // 足
     const fc = feet || skin;
     if (feet) wear('feet'); else bare();
-    g.ellipsoid(0.034 + (feet ? 0.006 : 0), 0.03, 0.04, fc, { y: -0.41, z: -0.012 }, l, 10, 8);
+    g.ellipsoid(0.036 + (feet ? 0.008 : 0), 0.032, 0.043, fc, { y: -0.41, z: -0.012 }, l, 10, 8);
     g.tube([[0, -0.4, -0.02], [0, -0.425, 0.04], [0, -0.438, 0.11], [0, -0.442, 0.155]], [[0.034, 0.03], [0.042, 0.026], [0.044, 0.02], [0.036, 0.014]], fc, null, l, 12, null, true);
     if (feet) { g.mat = M(MAT.LEATHER, 0.8); g.tube([[0, -0.446, -0.03], [0, -0.452, 0.06], [0, -0.452, 0.16]], [[0.038, 0.006], [0.046, 0.006], [0.037, 0.006]], shade(feet, 0.55), null, l, 10, null, true); }
     bare();

@@ -1,6 +1,6 @@
 // 天候と環境の生き物（鳥・蛍・蝶・落ち葉・湯気・火の粉）
 import { G } from './state.js';
-import { B, SEA } from './world.js';
+import { B, SEA, WS, ABYSS } from './world.js';
 import { Geo } from './engine/geom.js';
 import { Rig } from './models.js';
 import { m4Compose, rnd, clamp, lerp } from './engine/math.js';
@@ -25,12 +25,18 @@ export class Weather {
     const tg = WEATHER[this.type], c = this.cur, k = Math.min(1, dt * 0.08);
     for (const key of ['cloud', 'sun', 'fog', 'temp', 'pr', 'wind']) c[key] += (tg[key] - c[key]) * k;
     this.flash = Math.max(0, this.flash - dt * 3);
+    // 深淵の島のまわりの異常気象（全員同じになるよう、時刻から決める）：酸性雨・熱波・濃霧・つかの間の静けさ
+    { const p = G.player, d = p ? Math.hypot(p.pos.x / WS - ABYSS.x, p.pos.z / WS - ABYSS.z) : 1e9; this.abyssNear = d < 560 ? Math.min(1, (560 - d) / 220) : 0;
+      const slot = G.game && G.game.now ? Math.floor(G.game.now() / 140000) : 0, hsh = Math.abs(Math.sin(slot * 12.9898) * 43758.5453) % 1, next = d < ABYSS.r + 60 ? ['acid', 'heat', 'fog', 'acid', 'calm', 'fog'][Math.floor(hsh * 6)] : null;
+      if (next !== this.abyss) { if (next && next !== 'calm' && G.ui) G.ui.notify({ acid: '深淵の島に酸性雨が降り始めた！ 良い防具でないと体がとける', heat: '深淵の島を熱波が襲う！ 耐暑の防具が必要', fog: '視界を奪う濃霧が立ちこめた' }[next], 'warn'); this.abyss = next; }
+      if (this.abyss === 'acid' && this.type === 'clear') this.cur.cloud = Math.max(this.cur.cloud, 0.85); }
     if (this.type === 'storm' && c.pr > 0.6 && Math.random() < dt * 0.12) { this.flash = 1; this.thunder.push(rnd(0.4, 2.5)); }
     for (let i = this.thunder.length - 1; i >= 0; i--) { this.thunder[i] -= dt; if (this.thunder[i] <= 0) { this.thunder.splice(i, 1); G.audio && G.audio.play('thunder'); } }
   }
   local() { const p = G.player; if (!p) return { b: B.GRASS, zone: null }; return { b: G.world.biomeAt(p.pos.x, p.pos.z), zone: p.zone, y: p.pos.y }; }
   localPrecip() {
     const L = this.local(); if (L.zone) return { kind: null, i: 0 };
+    if (this.abyss === 'acid') return { kind: 'rain', i: 0.95, acid: true };
     let i = this.cur.pr; if (G.player && G.build.sheltered(G.player.pos.x, G.player.pos.y, G.player.pos.z)) i *= 0.15;
     if (L.b === B.VOLCANO) return { kind: 'ash', i: Math.max(0.3, i) };
     if (L.b === B.SNOW || (L.y || 0) > 95) return { kind: 'snow', i };

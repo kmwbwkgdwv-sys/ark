@@ -30,7 +30,7 @@ function crSub(pts, rads, sub) {
 }
 
 // 素材番号（シェーダーで木目・石・金属などを描く）。M(素材, 使い込み0〜1)
-export const MAT = { WOODZ: 2, WOODY: 3, WOODX: 4, BARK: 5, STONE: 6, METAL: 7, LEATHER: 8, ROPE: 9, BONE: 10, CLOTH: 11, THATCH: 12, CHAR: 13, SKIN: 14, WET: 15 };
+export const MAT = { WOODZ: 2, WOODY: 3, WOODX: 4, BARK: 5, STONE: 6, METAL: 7, LEATHER: 8, ROPE: 9, BONE: 10, CLOTH: 11, THATCH: 12, CHAR: 13, SKIN: 14, WET: 15, CRYSTAL: 16, LAVA: 17 };
 export const M = (id, wear = 0) => id + Math.min(0.9, Math.max(0, wear) * 0.9);
 export class Geo {
   static detail = 1;   // 分割数の倍率（品質・LODで変更）

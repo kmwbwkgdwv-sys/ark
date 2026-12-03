@@ -41,11 +41,11 @@ export function sortInv(inv) {
   inv.sort((a, b) => (order[item(a.id).cat] ?? 11) - (order[item(b.id).cat] ?? 11) || a.id.localeCompare(b.id) || b.q - a.q);
 }
 // 腐敗の進行 rate=1 通常, 0.25 保存箱
-export function spoilTick(inv, dt, rate = 1) {
+export function spoilTick(inv, dt, rate = 1, salted = false) {
   let changed = false;
   for (let i = inv.length - 1; i >= 0; i--) {
     const s = inv[i]; const it = ITEMS[s.id]; if (!it || !it.sp) continue;
-    if (s.s == null) s.s = it.sp; s.s -= dt * rate;
+    if (s.s == null) s.s = it.sp; s.s -= dt * (it.noFridge ? (salted ? 0.08 : 1) : rate); // ワイバーンミルクは保存箱でも遅くならない（塩があれば長持ち）
     while (s.s <= 0 && s.q > 0) { s.q--; s.s += it.sp; changed = true; if (it.to) addItem(inv, it.to, 1); }
     if (s.q <= 0) { inv.splice(i, 1); changed = true; }
   }

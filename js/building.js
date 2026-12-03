@@ -5,6 +5,10 @@ import { MATS, RECIPES, item } from './data/items.js';
 import { buildStructure, buildMisc } from './models.js';
 import { m4, m4Compose, rotXZ, clamp, uid, hexToRgb } from './engine/math.js';
 import * as Inv from './inventory.js';
+import { buildItemModel } from './itemModels.js';
+import { SPECIES } from './data/species.js';
+const SPECIES_INCUB = (sp) => !!(SPECIES[sp] && SPECIES[sp].incub);
+import { withDetail } from './engine/geom.js';
 
 const WALLK = ['wall', 'doorframe', 'window'];
 const STATION_T = { campfire: 'campfire', mortar: 'mortar', cookpot: 'cookpot', forge: 'forge', smithy: 'smithy', fab: 'fab' };
@@ -96,9 +100,14 @@ export class Build {
     return null;
   }
   sheltered(x, y, z) { for (const [, s] of this.near(x, z, 0.5)) { const p = partOf(s.t); if (p !== 'ceil' && p !== 'found') continue; if (s.y < y + 1.5 || s.y > y + 9) continue; const dx = x - s.x, dz = z - s.z, c = Math.cos(s.r), sn = Math.sin(s.r), lx = c * dx - sn * dz, lz = sn * dx + c * dz; if (Math.abs(lx) < 1.5 && Math.abs(lz) < 1.5) return true; } return false; }
+  // ワイバーンの卵用：焚き火は1つ +5.5℃（4.5m以内）、エアコンは1台 +20℃（7m以内）。上限なしで足し合わせる
+  eggHeat(x, y, z) {
+    let h = 0; for (const [, s] of this.near(x, z, 9)) { const d = Math.hypot(s.x - x, s.y - y, s.z - z); if (s.t === 'campfire' && s.on && d < 4.5) h += 5.5; else if (s.t === 'ac' && d < 7) h += 20; else if (s.on && d < 6 && (s.t === 'forge' || s.t === 'cookpot')) h += 4; }
+    return h;
+  }
   heatAt(x, y, z) {
     let h = 0; for (const [, s] of this.near(x, z, 9)) {
-      if (!s.on) continue; const d = Math.hypot(s.x - x, s.y - y, s.z - z); const H = { campfire: [22, 9], torchstand: [8, 5], forge: [18, 9], cookpot: [14, 7] }[s.t]; if (!H) continue;
+      if (!s.on && s.t !== 'ac') continue; const d = Math.hypot(s.x - x, s.y - y, s.z - z); const H = { campfire: [22, 9], torchstand: [8, 5], forge: [18, 9], cookpot: [14, 7], ac: [14, 7] }[s.t]; if (!H) continue;
       if (d < H[1]) h += H[0] * (1 - d / H[1]);
     }
     return Math.min(h, 30);
@@ -130,6 +139,10 @@ export class Build {
     // ドロップ
     if (!this.dropMesh) this.dropMesh = { bag: R.mesh(buildMisc('sack')), item: R.mesh(buildMisc('sack')), nest: R.mesh(buildMisc('nest')), supply: R.mesh(buildMisc('crate', 0xffffff)), beam: {}, egg: R.mesh(buildMisc('egg', 0xe8e0c8)) };
     for (const d of this.drops.values()) {
+      if (d.kind === 'item' && d.items && d.items.length) { // 落ちているアイテムは、そのものの3Dモデル（石ころ・丸太・わらの束・肉塊など）を地面に置く
+        const ids = [...new Set(d.items.filter(Boolean).map(x => x.id))].slice(0, 3);
+        ids.forEach((id, k) => { const m = this.itemDropMesh(R, id); if (!m) return; const a = (d.ry || 0) + k * 2.1, r = k ? 0.32 : 0; m4Compose(this.mat, d.x + Math.cos(a) * r, d.y + 0.005, d.z + Math.sin(a) * r, 0, (d.ry || 0) + k * 1.3, 0, 1); R.draw(m, this.mat); });
+        if (ids.length) continue; }
       m4Compose(this.mat, d.x, d.y, d.z, 0, (d.ry || 0), 0, d.kind === 'item' ? 0.7 : 1);
       R.draw(this.dropMesh[d.kind] || this.dropMesh.item, this.mat, d.kind === 'supply' ? { tint: hexToRgb(d.col || 0xffffff).map(c => 0.6 + c * 0.4) } : null);
       const bc = d.kind === 'bag' ? 0x38ff6a : d.kind === 'supply' ? d.col || 0xffffff : null;
@@ -207,7 +220,7 @@ export class Build {
     const d = { t, x: +g.x.toFixed(3), y: +g.y.toFixed(3), z: +g.z.toFixed(3), r: +g.r.toFixed(4), hp: mat ? MATS[mat].hp : 600, pt: G.game.now(), by: G.code };
     if (CONTAINER[t]) d.inv = [];
     if (t === 'bag' || t === 'bed') d.name = `${G.player.name}の${t === 'bag' ? '寝袋' : 'ベッド'}`;
-    Inv.removeStack(pl.inv, st.u, 1); G.game.netStruct(id, d); pl.addXp(1.5); G.audio && G.audio.play('build');
+    Inv.removeStack(pl.inv, st.u, 1); G.game.netStruct(id, d); pl.addXp(1.5); G.game.saveSoon(); G.audio && G.audio.play('build');
   }
   demolish(id) {
     const s = this.st.get(id); if (!s) return; const r = RECIPES.find(x => x.out === 'st_' + s.t);
@@ -235,7 +248,7 @@ export class Build {
     for (const [id, s] of this.st) {
       const p = s.t; if (!CONTAINER[p] && p !== 'torchstand') continue;
       let ch = false;
-      if (s.inv.length) { const spoilRate = p === 'bin' ? 0.25 : p === 'box_s' || p === 'box_l' ? 1 : 1; if (Inv.spoilTick(s.inv, step, spoilRate)) ch = true; }
+      if (s.inv.length) { const spoilRate = p === 'bin' ? 0.25 : p === 'box_s' || p === 'box_l' ? 1 : 1, salted = p === 'bin' && s.inv.some(q => q.id === 'salt'); if (Inv.spoilTick(s.inv, step, spoilRate, salted)) ch = true; }
       if (s.on && FUEL[p]) {
         s.fuelT = (s.fuelT || 0) - step;
         if (s.fuelT <= 0) { const f = s.inv.find(x => FUEL[p].includes(x.id)); if (f) { s.fuelT += item(f.id).fuel || 20; Inv.removeStack(s.inv, f.u, 1); if (f.id === 'wood' && (p === 'campfire' || p === 'cookpot')) Inv.addItem(s.inv, 'charcoal', 1); ch = true; } else { s.on = false; s.fuelT = 0; ch = true; } }
@@ -251,9 +264,20 @@ export class Build {
     const now = G.game.now(); for (const [id, d] of this.drops) if (d.exp && now > d.exp) G.game.netDropRemove(id);
   }
   // ---------- ドロップ ----------
+  // 地面に置くアイテムのモデル：底を地面に合わせ、小さすぎる物は見つけやすい大きさまで少し大きくする
+  itemDropMesh(R, id) {
+    this.itemDrops = this.itemDrops || new Map(); if (this.itemDrops.has(id)) return this.itemDrops.get(id);
+    let m = null;
+    try { const g = withDetail(0.9, () => buildItemModel(id)); if (g && g.vcount) {
+      const mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9]; for (let i = 0; i < g.vcount; i++) for (let a = 0; a < 3; a++) { const v = g.p[i * 3 + a]; if (v < mn[a]) mn[a] = v; if (v > mx[a]) mx[a] = v; }
+      const size = Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) || 0.1, it = item(id), tgt = it.cat === 'struct' ? 0.7 : clamp(size * 1.6, 0.32, 1.1), s = tgt / size;
+      for (let i = 0; i < g.vcount; i++) { g.p[i * 3] = (g.p[i * 3] - (mn[0] + mx[0]) / 2) * s; g.p[i * 3 + 1] = (g.p[i * 3 + 1] - mn[1]) * s; g.p[i * 3 + 2] = (g.p[i * 3 + 2] - (mn[2] + mx[2]) / 2) * s; }
+      m = R.mesh(g); } } catch (e) { console.warn('drop model', id, e); }
+    this.itemDrops.set(id, m); return m;
+  }
   dropItems(x, y, z, stacks, kind = 'item', name = '', owner = '') {
-    const eggs = stacks.filter(s => s.id === 'fegg'); const rest = stacks.filter(s => s.id !== 'fegg');
-    for (const e of eggs) if (e.x) G.game.placeEgg({ ...e.x, x, y: G.player.groundAt(x, z, y + 1), z });
+    const isEgg = (s) => kind !== 'nest' && (s.id === 'fegg' || (item(s.id) || {}).fert); const eggs = stacks.filter(isEgg); const rest = stacks.filter(s => !isEgg(s));
+    for (const e of eggs) if (e.x) { G.game.placeEgg({ ...e.x, owner: e.x.owner || G.code, x, y: G.player.groundAt(x, z, y + 1), z }); if (e.x.size === 'l' && SPECIES_INCUB(e.x.sp)) G.ui.notify(`${item(e.id).n}を置いた：80〜90℃で孵化します（焚き火10〜15個かエアコンで囲む）`); }
     if (!rest.length) return;
     const id = 'd' + uid(9); const gy = Math.max(G.world.groundH(x, z), this.groundAt(x, z, y + 0.5));
     const life = kind === 'bag' ? 1800000 : kind === 'supply' ? 900000 : kind === 'nest' ? 1200000 : 600000;

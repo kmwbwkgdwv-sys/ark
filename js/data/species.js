@@ -176,6 +176,15 @@ export const SPECIES = {
   dragon: { n: '炎竜 ヴォルカノス', shape: 'dragon', boss: true, temper: 'aggressive', diet: 'carn', sc: 4, r: 7, h: 9, hp: 75000, st: 9999, fd: 9999, wt: 9999, me: 150, spd: [5, 14], tor: 1e9,
     atk: { r: 11, cd: 1.6, fire: 40 }, tameable: false, fly: true, xp: 8000, drop: { hide: [200, 300] }, col: [0x6a1a12, 0xd8a050, 0x1a0a08] },
 };
+// ---- 深淵の島（v7）：ワイバーン（直接テイム不可。巣の卵を奪って高温で孵し、ミルクで育てる）と海の電気ウナギ ----
+{ const W = (n, el, col, atk) => ({ n, shape: 'dragon', temper: 'aggressive', diet: 'carn', sc: 1.1, r: 2.2, h: 3.2, hp: 1700, st: 900, fd: 3000, wt: 500, me: 52, spd: [4, 16], tor: 1400,
+    atk: { r: 4.2, cd: 1.3, ...atk }, tame: { u: 30, ei: 5, td: 0.003, kib: 3 }, tameable: false, ride: true, fly: true, egg: null, wyvern: el, milkOnly: true, incub: [80, 90], xp: 170, lvCap: 190,
+    drop: { meat: [14, 22], prime: [3, 7], hide: [10, 16] }, biome: {}, pack: [1, 1], col });
+  SPECIES.wyv_fire = W('ファイア・ワイバーン', 'f', [0x8a3a1a, 0xd8a050, 0x2a1408], { breath: 'fire', bd: 16 });
+  SPECIES.wyv_light = W('ライトニング・ワイバーン', 'l', [0x2a4a7a, 0xc8d8f0, 0x101828], { breath: 'light', bd: 13 });
+  SPECIES.wyv_poison = W('ポイズン・ワイバーン', 'p', [0x3a5a2a, 0xa8c060, 0x2a1a30], { breath: 'poison', bd: 11 });
+  SPECIES.eel = { n: 'デンキウナギ', shape: 'fish', temper: 'aggressive', diet: 'carn', sc: 1, r: 0.6, h: 0.35, hp: 140, st: 200, fd: 800, wt: 60, me: 7, spd: [4, 11], tor: 300, atk: { r: 1.7, cd: 1.2, shock: 45 },
+    tame: { u: 6, ei: 2, td: 0.005, kib: 1 }, tameable: false, swim: true, egg: null, xp: 12, drop: { meat: [1, 2] }, biome: {}, pack: [4, 7], col: [0x2a3438, 0x8ab8c8, 0xf0e040] }; }
 for (const [k, s] of Object.entries(SPECIES)) { s.id = k; if (s.tameable == null) s.tameable = !s.boss; }
 
 
@@ -202,8 +211,10 @@ export function tameFoodValue(sp, itemId, ITEMS) {
   return it.berry ? 1 : it.meat ? 1 : 0;
 }
 // 飼育中の食事（空腹回復に使える物）
-export function canEat(sp, itemId, ITEMS) {
+export function canEat(sp, itemId, ITEMS, c = null) {
   const it = ITEMS[itemId]; if (!it) return false; const s = SPECIES[sp];
+  if (s.milkOnly && c && c.baby) return itemId === 'wyv_milk'; // 赤ちゃんワイバーンはミルクしか飲まない
+  if (itemId === 'wyv_milk') return !!s.milkOnly;
   if (it.kib) return true;
   if (s.diet === 'herb') return !!it.berry && itemId !== 'narco' && itemId !== 'stim';
   return ['rawmeat', 'cookmeat', 'prime', 'cookprime', 'spoiled'].includes(itemId);
@@ -219,7 +230,7 @@ export function calcStats(c) {
   const g = (k) => w[k] || 0, h = (k) => t[k] || 0;
   const alpha = c.alpha ? 1 : 0;
   return {
-    hp: s.hp * (1 + 0.2 * g('hp') + 0.054 * h('hp')) * (1 + imp * 0.2) * (alpha ? 4 : 1),
+    hp: s.hp * (1 + 0.2 * g('hp') + 0.054 * h('hp')) * (1 + imp * 0.2) * (alpha ? 4 : 1) * (c.vr ? 1.45 : 1),
     st: s.st * (1 + 0.1 * g('st') + 0.1 * h('st')),
     fd: s.fd * (1 + 0.1 * g('fd') + 0.1 * h('fd')),
     wt: s.wt * (1 + 0.04 * g('wt') + 0.04 * h('wt')),

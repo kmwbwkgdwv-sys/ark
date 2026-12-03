@@ -14,7 +14,10 @@ const N = 576, CELL = HALF * 2 / N;     // 約6.25m グリッド
 export const B = { OCEAN: 0, BEACH: 1, GRASS: 2, FOREST: 3, SWAMP: 4, SNOW: 5, VOLCANO: 6, MOUNTAIN: 7, CAVE: 8, ARENA: 9 };
 export const BIOME_N = ['海', '海岸', '草原', '森林', '湿地', '雪山', '火山', '山岳', '洞窟', '守護者の間'];
 // 地域（バイオーム内の細かい区分。生息する生物が変わる）
-export const REGION_N = { hills: 'なだらかな丘陵', redwood: 'レッドウッドの森', river: '大河のほとり' };
+export const REGION_N = { hills: 'なだらかな丘陵', redwood: 'レッドウッドの森', river: '大河のほとり', abyss: '深淵の島' };
+// 深淵の島（v7）：本土から遠く離れた外洋の最難関エリア（設計座標）
+export const ABYSS = { x: 885, z: -885, r: 125 };
+export const inAbyssW = (x, z, pad = 0) => Math.hypot(x / WS - ABYSS.x, z / WS - ABYSS.z) < ABYSS.r + 40 + pad;
 const BIOME_KEY = ['ocean', 'beach', 'grass', 'forest', 'swamp', 'snow', 'volcano', 'mountain', 'cave', 'arena'];
 export const biomeKey = (b) => BIOME_KEY[b];
 const BASE_TEMP = [20, 27, 24, 21, 29, -4, 36, 12, 16, 22];
@@ -31,6 +34,7 @@ export const NODE = {
   metal: { n: '鉄鉱石の岩（ツルハシで採掘）', kind: 'metal', hits: 22, r: 1.5, h: 1.8 },
   obsidian: { n: '黒曜石の岩', kind: 'obsidian', hits: 14, r: 1.2, h: 1.6 },
   crystal: { n: '結晶', kind: 'crystal', hits: 10, r: 0.8, h: 1.8 },
+  abyssite: { n: '深淵鉱石の岩（ツルハシで採掘）', kind: 'abyssite', hits: 30, r: 1.3, h: 2.0 },
   oil: { n: '原油の岩', kind: 'oil', hits: 10, r: 1.2, h: 1.0 },
   pebble: { n: '小石', kind: 'pebble', hits: 1, r: 0, h: 0.4 },
   fiberplant: { n: '草むら', kind: 'fiber', hits: 2, r: 0, h: 0.9 },
@@ -38,6 +42,24 @@ export const NODE = {
   deadtree: { n: '枯れ木', kind: 'tree', hits: 12, r: 0.35, h: 5 },
 };
 
+// v7：鍾乳石・石筍（何本かが重なり、したたりの輪があり、先端は細く垂れる）
+function dripstone(g, x, y, z, L, r0, dir, col, rng) {
+  const n = L > 0.8 ? 2 + Math.floor(rng() * 3) : 1;
+  for (let k = 0; k < n; k++) { const s = k ? 0.45 + rng() * 0.4 : 1, ox = k ? (rng() - 0.5) * r0 * 2.6 : 0, oz = k ? (rng() - 0.5) * r0 * 2.6 : 0, l = L * s, r = r0 * (k ? 0.75 : 1), P = [], R = [];
+    for (let q = 0; q <= 5; q++) { const t = q / 5, wob = Math.sin(t * 7 + k * 3) * r * 0.25; P.push([ox + wob * (rng() - 0.5), dir * (t * l - (dir < 0 ? -0.2 : 0.1)), oz + wob * (rng() - 0.5)]); R.push(Math.max(0.006, r * (1.5 - t * 1.35) * (1 + (q % 2) * 0.12 * (q < 5 ? 1 : 0)))); }
+    g.tube(P, R, col, { x, y, z }, 0, 7, null, true);
+    for (let q = 1; q < 4; q++) if (rng() < 0.6) { const t = q / 5 + rng() * 0.08; g.ellipsoid(r * (1.25 - t), r * 0.28, r * (1.25 - t), col, { x: x + ox, y: y + dir * t * l, z: z + oz }, 0, 8, 3); } }
+}
+// v7：発光キノコ（湿った柄・裏のひだ・傘の斑点。光るのは傘の裏と斑点）
+function glowMush(g, x, y, z, h, cr, col, rng) {
+  const bend = (rng() - 0.5) * 0.12, pm = g.mat, cc = hexToRgb(col);
+  g.mat = M(MAT.SKIN, 0.2); g.tube([[x, y, z], [x + bend * 0.5, y + h * 0.55, z], [x + bend, y + h, z + bend * 0.3]], [0.02 + cr * 0.16, 0.016 + cr * 0.12, 0.014 + cr * 0.1], [0.78, 0.84, 0.8], null, 0, 7, null, false);
+  g.mat = 0; const top = [x + bend, y + h, z + bend * 0.3];
+  g.ellipsoid(cr * 0.92, cr * 0.16, cr * 0.92, cc.map(v => v * 0.9), { x: top[0], y: top[1] - cr * 0.06, z: top[2] }, 0, 14, 3, 0.75); // 裏のひだ（強く光る）
+  g.mat = M(MAT.SKIN, 0.35); g.ellipsoid(cr, cr * 0.5, cr, cc.map(v => v * 0.45 + 0.06), { x: top[0], y: top[1] + cr * 0.12, z: top[2] }, 0, 14, 7); g.mat = 0; // 傘（落ち着いた色）
+  for (let k = 0; k < 5; k++) { const a = k * 2.4 + rng(), rr = cr * (0.25 + rng() * 0.45); g.ellipsoid(cr * 0.12, cr * 0.05, cr * 0.12, cc.map(v => Math.min(1, v * 0.8 + 0.25)), { x: top[0] + Math.cos(a) * rr, y: top[1] + cr * 0.12 + cr * 0.48 * Math.sqrt(1 - (rr / cr) ** 2), z: top[2] + Math.sin(a) * rr }, 0, 6, 3, 0.65); }
+  g.mat = pm;
+}
 export class World {
   constructor(seed = 77123) {
     this.seed = seed; this.nz = makeNoise(seed); this.N = N; this.CELL = CELL;
@@ -86,11 +108,20 @@ export class World {
     if (z > -440) { const dx = Math.abs(x - this.riverXD(z)); const rm = smooth(30, 9, dx) * smooth(-440, -360, z) * land; h = lerp(h, -3.2, rm * 0.95); }
     // 中央の湖
     const ld = Math.hypot(x - 180, z - 380); const lm = smooth(70, 30, ld) * land; h = lerp(h, -4, lm * 0.9);
+    // 深淵の島：黒い火山岩の山・火口・島を横切る深い渓谷（ワイバーンの谷）
+    const ad = Math.hypot(x - ABYSS.x, z - ABYSS.z);
+    if (ad < 230) {
+      const isl = smooth(170, 112, ad + n.fbm(x * 0.02 + 3, z * 0.02 - 5, 3) * 24), rg = n.ridge(x * 0.012 + 7, z * 0.012 - 3, 4);
+      let ih = 3 + 64 * Math.exp(-((ad / 64) ** 2)) + rg * rg * 36 * smooth(120, 50, ad) + n.fbm(x * 0.03, z * 0.03, 3) * 6 - Math.exp(-((ad / 15) ** 2)) * 30;
+      const tr = Math.abs((x - ABYSS.x) * 0.6 + (z - ABYSS.z) * 0.8 - 10 + n.fbm(x * 0.02, z * 0.02, 2) * 14); ih -= smooth(16, 4, tr) * 26 * smooth(118, 70, ad);
+      const hi = -44 * (1 - isl) + ih * isl; if (hi > h) h = hi;
+    }
     return h > 0 ? h * HS : h;
   }
   calcBiome(x, z, h) {
     if (h < -1.2) return B.OCEAN;
     x /= WS; z /= WS; h = h > 0 ? h / HS : h;
+    if (Math.hypot(x - ABYSS.x, z - ABYSS.z) < 200) return h > 22 || h < 3.5 ? B.VOLCANO : B.FOREST; // 深淵の島：黒い火山岩と、胞子の舞うジャングル
     const land = this.landD(x, z), v = this.volcD(x, z);
     if (v > 0.3 && h > 10) return B.VOLCANO;
     if ((z < -360 && h > 45) || h > 115) return B.SNOW;
@@ -113,7 +144,7 @@ export class World {
   }
   // 地域キー（丘陵・レッドウッド・川辺など）。該当しなければバイオームのキー
   regionAt(x, z, b = this.biomeAt(x, z)) {
-    const bk = BIOME_KEY[b];
+    const bk = BIOME_KEY[b]; if (b !== B.OCEAN && inAbyssW(x, z)) return 'abyss';
     if (b === B.GRASS || b === B.FOREST || b === B.BEACH) { const dz = z / WS; if (dz > -440 && Math.abs(x / WS - this.riverXD(dz)) < 36 && this.terrainH(x, z) < 16) return 'river'; }
     if ((b === B.GRASS || b === B.FOREST || b === B.MOUNTAIN) && this.hillsD(x / WS, z / WS) > 0.5) return 'hills';
     if (b === B.FOREST && z < -150 * WS) return 'redwood';
@@ -148,6 +179,7 @@ export class World {
     t += dayHeat; // 昼:+4 夜:-7
     if (b === B.VOLCANO && this.lavaAt(x, z, 10)) t += 18;
     if (b === B.SNOW || b === B.MOUNTAIN) { const sp = this.springAt(x, z); if (sp) t += sp; }
+    if (inAbyssW(x, z)) t += 4 + (G.weather && G.weather.abyss === 'heat' ? 18 : 0); // 深淵の島は暑く、熱波ではさらに灼熱
     return t;
   }
   // 地形レイキャスト
@@ -221,7 +253,15 @@ export class World {
       { id: 7, n: '骨の洞窟', tx: 470, tz: -300, diff: 3, col: 0xe0d0a0 },
       { id: 8, n: '冷たい風穴', tx: 60, tz: -560, diff: 3, col: 0xa0e0ff },
     ];
+    CV.push({ id: 9, n: '深淵の洞窟', tx: ABYSS.x - 30, tz: ABYSS.z + 55, art: 'art_abyss', diff: 5, col: 0xb060ff, abyss: true }); // 島の最深部の洞窟（最高ランクの設計図とアーティファクト）
     this.caveEntrances = CV.map(c => { const p = this.findCliff(c.tx * WS, c.tz * WS, rng); return { ...c, ...p }; });
+    // ワイバーンの巣：深淵の島の渓谷の岩棚（急な斜面の上）に点在
+    this.wyvNests = []; for (let k = 0; k < 4000 && this.wyvNests.length < 7; k++) { const a = rng() * Math.PI * 2, r = (20 + rng() * 95) * WS, x = ABYSS.x * WS + Math.cos(a) * r, z = ABYSS.z * WS + Math.sin(a) * r, h = this.terrainH(x, z);
+      if (h < 14 || this.slope(x, z) > 0.25) continue; let steep = 0; for (let q = 0; q < 8; q++) { const b = q / 8 * Math.PI * 2; if (h - this.terrainH(x + Math.cos(b) * 9, z + Math.sin(b) * 9) > 6) steep++; } if (steep < 2) continue;
+      if (this.wyvNests.some(o => Math.hypot(o.x - x, o.z - z) < 40)) continue; this.wyvNests.push({ id: this.wyvNests.length, x, z, y: h, el: ['f', 'l', 'p'][this.wyvNests.length % 3] }); }
+    // 深淵の遺跡（島の火口のふち）
+    { const a = 0.7, x = ABYSS.x * WS + Math.cos(a) * 34 * WS, z = ABYSS.z * WS + Math.sin(a) * 34 * WS; this.abyssRuin = { x, z, y: this.terrainH(x, z) }; }
+    this.raiseCaveCliffs();
     // ノート
     const keyToB = { beach: B.BEACH, grass: B.GRASS, forest: B.FOREST, swamp: B.SWAMP, snow: B.SNOW, volcano: B.VOLCANO, mountain: B.MOUNTAIN };
     this.notes = NOTES.map((nt, i) => {
@@ -244,6 +284,10 @@ export class World {
       const x = (rng() * 2 - 1) * 960 * WS, z = (rng() * 2 - 1) * 960 * WS, h = this.terrainH(x, z); if (h < 0.6) continue;
       const b = this.gridBiome(x, z), sl = this.slope(x, z), r = rng();
       if (this.noBuild(x, z) && r < 0.9) continue; if (this.landmarks.some(l => Math.hypot(x - l.x, z - l.z) < l.r + 3)) continue; if (this.lavaAt(x, z, 3)) continue;
+      if (inAbyssW(x, z)) { // 深淵の島：深淵鉱石・黒曜石・鉄・結晶が豊富。下の方は枯れ木と湿地の木のジャングル
+        if (b === B.VOLCANO) { if (r < 0.012) add('abyssite', x, z, 0.8 + rng() * 0.6); else if (r < 0.035) add('obsidian', x, z); else if (r < 0.06) add('metal', x, z, 0.9 + rng() * 0.6); else if (r < 0.075) add('crystal', x, z); else if (r < 0.085) add('deadtree', x, z); }
+        else if (r < 0.06) add('swamptree', x, z, 0.9 + rng() * 0.5); else if (r < 0.09) add('deadtree', x, z, 1 + rng() * 0.4); else if (r < 0.12) add('bush', x, z); else if (r < 0.13) add('abyssite', x, z, 0.7);
+        continue; }
       const dense = this.nz.fbm(x * 0.01 + 7, z * 0.01, 2);
       // 丘の上・岩場の小さな鉄鉱脈（序盤でも見つけやすい）
       if ((b === B.GRASS || b === B.FOREST || b === B.BEACH) && h > 13 * HS && sl > 0.06 && r > 0.986) { add('metal', x, z, 0.55 + rng() * 0.3); continue; }
@@ -275,6 +319,22 @@ export class World {
     return out;
   }
   // ---- 洞窟（グリッド迷路） ----
+  // v7：洞窟の入口の後ろに大きな岩山・崖をそびえさせ、入口がその裾野に口を開けている形にする（平らな草原に岩がぽつんと置かれた見た目をなくす）
+  raiseCaveCliffs() {
+    const W = N + 1, nz = this.nz;
+    for (const c of this.caveEntrances) {
+      const fx = Math.sin(c.ry), fz = Math.cos(c.ry), y0 = c.y, Ht = (24 + (c.diff || 1) * 3) * (0.9 + 0.2 * ((c.id * 0.618) % 1)), R = 110;
+      const gx0 = Math.max(0, Math.floor((c.x - R + HALF) / CELL)), gx1 = Math.min(N, Math.ceil((c.x + R + HALF) / CELL)), gz0 = Math.max(0, Math.floor((c.z - R + HALF) / CELL)), gz1 = Math.min(N, Math.ceil((c.z + R + HALF) / CELL));
+      for (let gz = gz0; gz <= gz1; gz++) for (let gx = gx0; gx <= gx1; gx++) {
+        const wx = -HALF + gx * CELL, wz = -HALF + gz * CELL, dx = wx - c.x, dz = wz - c.z, v = dx * fx + dz * fz, u = dx * fz - dz * fx, b = -v, i = gz * W + gx;
+        const halfW = 24 + Math.max(0, b) * 0.6 + nz.fbm(wx * 0.02 + c.id, wz * 0.02, 2) * 9, lat = Math.exp(-Math.pow(Math.abs(u) / Math.max(8, halfW), 3));
+        const face = smooth(1.5, 10, b), tail = 1 - smooth(50, 95, b), rough = nz.fbm(wx * 0.035, wz * 0.035, 3) * 6;
+        const target = y0 + (Ht + rough) * face * tail * lat; if (target > this.h[i]) this.h[i] = target;
+        if (b > -14 && b < 8.5 && Math.abs(u) < 11) { const k = (1 - smooth(5.5, 11, Math.abs(u))) * (1 - smooth(-9, -14, b)) * (b > 6 ? 1 - smooth(6, 8.5, b) : 1); this.h[i] = lerp(this.h[i], b > 0.5 ? Math.min(this.h[i], y0 - 1.5) : y0, k * 0.95); } // 入口前の平地と、トンネル部分のくぼみ
+      }
+      c.y = this.terrainH(c.x, c.z);
+    }
+  }
   genCaves() {
     this.caves = [];
     for (const e of this.caveEntrances) {
@@ -293,7 +353,7 @@ export class World {
         for (let x = Math.min(ax, bx); x <= Math.max(ax, bx); x++) carve(x, az - 1, 1, 3);
         for (let z = Math.min(az, bz); z <= Math.max(az, bz); z++) carve(bx - 1, z, 3, 1);
       }
-      const cave = { kind: 'cave', id: e.id, ent: e, grid, W, Hh, C, ox, oz, y, x0: ox, z0: oz, x1: ox + W * C, z1: oz + Hh * C, rooms, temp: e.id === 4 ? 40 : e.id === 2 || e.id === 3 || e.id === 8 ? 2 : 14,
+      const cave = { kind: 'cave', id: e.id, ent: e, grid, W, Hh, C, ox, oz, y, x0: ox, z0: oz, x1: ox + W * C, z1: oz + Hh * C, rooms, temp: e.id === 4 ? 40 : e.id === 9 ? 38 : e.id === 2 || e.id === 3 || e.id === 8 ? 2 : 14,
         start: { x: ox + (rooms[0].x + 3) * C, z: oz + (rooms[0].z + 3) * C }, height: 10 };
       const last = rooms[rooms.length - 1]; cave.artPos = { x: ox + (last.x + last.w / 2) * C, z: oz + (last.z + last.h / 2) * C };
       cave.exitPos = { x: ox + (rooms[0].x + 1) * C, z: oz + (rooms[0].z + 3) * C };
@@ -320,6 +380,7 @@ export class World {
       for (const q of lm.cols) { const wx = x + c * q.x + sn * q.z, wz = z - sn * q.x + c * q.z; const st = { x: wx, z: wz, r: q.r, y0: y - 1, y1: y + q.h }; this.statics.push(st); const k = Math.floor(wx / 16) + ',' + Math.floor(wz / 16); for (let gx = -1; gx <= 1; gx++) for (let gz = -1; gz <= 1; gz++) { const kk = (Math.floor(wx / 16) + gx) + ',' + (Math.floor(wz / 16) + gz); if (!this.sgrid.has(kk)) this.sgrid.set(kk, []); this.sgrid.get(kk).push(st); } }
       return l;
     };
+    if (this.abyssRuin) { const r = this.abyssRuin; add('temple', r.x, r.z, 0.4, { n: '深淵の遺跡', r: 12 }); add('circle', r.x + 22, r.z - 12, 1.1, { n: '深淵の遺跡', r: 9 }); add('arch', r.x - 16, r.z + 14, 2.2, { n: '深淵の遺跡', r: 6 }); }
     for (const [tx, tz] of [[-360, 470], [-160, -260], [600, -110], [380, 60], [-520, 80]]) { const p = this.findLand(tx * WS, tz * WS, rng, { slope: 0.08, minH: 4 }); add('temple', p.x, p.z, rng() * Math.PI, { r: 14, fr: 9, n: '古代の神殿' }); }
     for (const [tx, tz] of [[320, 430], [-620, 260], [60, -150], [520, 120], [-250, 360]]) { const p = this.findLand(tx * WS, tz * WS, rng, { slope: 0.12, minH: 3 }); add('arch', p.x, p.z, rng() * Math.PI, { r: 6, n: '古代の門' }); }
     for (const [tx, tz] of [[90, 160], [240, -500], [300, 40]]) { const p = this.findLand(tx * WS, tz * WS, rng, { slope: 0.1, minH: 3 }); add('circle', p.x, p.z, 0, { r: 11, fr: 8, n: '環状列石' }); }
@@ -381,12 +442,12 @@ export class World {
         for (const [side, k, em] of [[-1.25, 0.2, 0.25], [-0.6, 0.9, 1], [0, 1, 1], [0.6, 0.9, 1], [1.25, 0.2, 0.25]]) {
           const x = P[i][0] - tz * side * w * 0.5, z = P[i][2] + tx * side * w * 0.5, y = this.terrainH(x, z) + 0.18 + (Math.abs(side) < 1 ? 0.05 : 0);
           const hot = k * (0.85 + 0.15 * Math.sin(i * 1.3 + side * 3));
-          g._push(x, y, z, 0, 1, 0, [0.25 + hot * 0.75, 0.08 + hot * 0.37, 0.04 + hot * 0.04, em * (0.6 + 0.4 * hot)], 0, null, true);
+          g._push(x, y, z, 0, 1, 0, [0.3, 0.1, 0.05, M(MAT.LAVA, Math.abs(side) < 1 ? 0.75 : 0.15)], 0, null, true);
         }
       }
       for (let i = 0; i < n - 1; i++) for (let k = 0; k < 4; k++) { const a = s0 + i * 5 + k, b = a + 5; g.i.push(a, b, a + 1, b, b + 1, a + 1); }
     }
-    const c = this.crater; g.cyl(c.r, c.r, 0.3, [1, 0.45, 0.08], { x: c.x, y: c.y, z: c.z }, 0, 20, 1);
+    const c = this.crater; g.mat = M(MAT.LAVA, 0.85); g.cyl(c.r, c.r, 0.3, [0.3, 0.1, 0.05], { x: c.x, y: c.y, z: c.z }, 0, 20, 0); g.mat = 0;
     this.lavaMesh = R.mesh(g);
   }
   collide(pos, r, bigR = 0) {
@@ -426,6 +487,7 @@ export class World {
       if (b === B.OCEAN) { const t = clamp(-h / 30, 0, 1); c = [lerp(0.78, 0.18, t), lerp(0.7, 0.32, t), lerp(0.5, 0.38, t)]; }
       if (b === B.GRASS && h > 30) c = [c[0] * 1.05, c[1] * 0.95, c[2] * 0.9];
       if (b === B.VOLCANO) { const d = Math.hypot(x + 470, z + 120); if (d < 40) c = [0.55, 0.18, 0.08]; }
+      if (inAbyssW(x, z)) { c = b === B.FOREST ? [0.17 + v, 0.22, 0.19] : [0.16, 0.145, 0.15]; if (b === B.FOREST && nz.n2(x * 0.03, z * 0.03) > 0.25) c = [0.24, 0.17, 0.26]; } // 黒い岩と、紫がかった暗いジャングル
       if (nrmY < 0.75 && b !== B.SNOW && b !== B.OCEAN) { const t = clamp((0.75 - nrmY) * 4, 0, 1); c = [lerp(c[0], 0.48, t), lerp(c[1], 0.45, t), lerp(c[2], 0.41, t)]; }
       if (b === B.SNOW && nrmY < 0.7) c = [0.62, 0.64, 0.66];
       if (h > -1.2 && h < 1.0 && b !== B.SWAMP) c = [lerp(c[0], 0.72, 0.6), lerp(c[1], 0.64, 0.6), lerp(c[2], 0.45, 0.6)];
@@ -638,12 +700,12 @@ export class World {
       if (!open(x, z)) continue; const dd = dist[z * W + x];
       const n = rng() < 0.42 ? 1 + Math.floor(rng() * 4) : 0;
       for (let k = 0; k < n; k++) { const px = c.ox + (x + rng()) * C, pz = c.oz + (z + rng()) * C, top = ceilH(px, pz), L = 0.3 + rng() * rng() * 2.4, r0 = 0.05 + L * (0.06 + rng() * 0.05);
-        g.mat = wetM(0.85); g.tube([[0, 0.25, 0], [(rng() - 0.5) * 0.08, -L * 0.45, (rng() - 0.5) * 0.08], [(rng() - 0.5) * 0.1, -L, (rng() - 0.5) * 0.1]], [r0 * 1.4, r0 * 0.6, 0.008], drip, { x: px, y: top, z: pz }, 0, 6, null, true); g.mat = 0; }
+        g.mat = wetM(0.85); dripstone(g, px, top, pz, L, r0, -1, drip, rng); g.mat = 0; }
       if (dd < 1.6 && rng() < 0.35) { const px = c.ox + (x + rng()) * C, pz = c.oz + (z + rng()) * C, L = 0.3 + rng() * rng() * 2.2, r0 = 0.1 + L * 0.12;
-        g.mat = wetM(0.6); g.tube([[0, -0.1, 0], [(rng() - 0.5) * 0.06, L * 0.5, (rng() - 0.5) * 0.06], [0, L, 0]], [r0 * 1.5, r0 * 0.65, 0.01], drip, { x: px, y: c.y, z: pz }, 0, 6, null, true); g.mat = 0;
+        g.mat = wetM(0.6); dripstone(g, px, c.y - 0.1, pz, L, r0 * 1.1, 1, drip, rng); g.mat = 0;
         if (rng() < 0.12) { const top = ceilH(px, pz); g.mat = wetM(0.7); g.tube([[0, c.y - 0.1, 0], [0, c.y + (top - c.y) * 0.35, 0], [0, c.y + (top - c.y) * 0.7, 0], [0, top + 0.2, 0]].map(q => [q[0], q[1] - c.y, q[2]]), [0.5, 0.22, 0.24, 0.55], drip, { x: px, y: c.y, z: pz }, 0, 8, null, false); g.mat = 0; } }
       if (dd > 1 && rng() < 0.05) { const px = c.ox + (x + 0.5) * C, pz = c.oz + (z + 0.5) * C, sx_ = 0.6 + rng() * 1.1, sz_ = 0.5 + rng() * 0.9; // 水たまり（溶岩の洞窟では溶岩だまり）
-        if (c.id === 4) fl.ellipsoid(sx_, 0.02, sz_, [1.0, 0.38, 0.08], { x: px, y: c.y + 0.035, z: pz, ry: rng() * 6 }, 0, 12, 3, 0.9);
+        if (c.id === 4) { fl.mat = M(MAT.LAVA, 0.7); fl.ellipsoid(sx_ * 1.4, 0.06, sz_ * 1.4, [0.3, 0.1, 0.05], { x: px, y: c.y + 0.02, z: pz, ry: rng() * 6 }, 0, 16, 4); fl.mat = M(MAT.STONE, 0.3); for (let q = 0; q < 6; q++) { const a = q / 6 * Math.PI * 2 + rng(); fl.ellipsoid(0.3 + rng() * 0.4, 0.12 + rng() * 0.1, 0.3 + rng() * 0.3, [0.08, 0.07, 0.065], { x: px + Math.cos(a) * sx_ * 1.4, y: c.y + 0.04, z: pz + Math.sin(a) * sz_ * 1.4, ry: rng() * 6 }, 0, 7, 4); } fl.mat = 0; }
         else { fl.mat = wetM(0.98); fl.ellipsoid(sx_, 0.02, sz_, [wc[0] * 0.45, wc[1] * 0.48, wc[2] * 0.52], { x: px, y: c.y + 0.035, z: pz, ry: rng() * 6 }, 0, 12, 3); fl.mat = 0; } }
     }
     // --- 発光する生き物と結晶：壁ぎわ・床に自生する青白いクリスタルと発光キノコ（濡れた岩に光が映る）
@@ -657,10 +719,8 @@ export class World {
         g.merge(buildMisc('cavecrystal', col), { x: P.x, y: c.y - 0.05, z: P.z, ry: rng() * 6, s: 0.7 + rng() * 0.9 }); c.lights.push({ x: P.x, y: c.y + 1.4, z: P.z, r: 11, c: hexToRgb(col).map(q => q * 0.7) });
       }
       for (let k = 0; k < 3 + Math.floor(deep * 4); k++) { // 発光キノコの群生（床と壁の根元）
-        const P = wallPt(r); if (!P) continue; const n = 3 + Math.floor(rng() * 6), cc = c.id === 4 ? 0xff8a20 : rng() < 0.6 ? 0x2ad8ff : 0x30ffb0;
-        for (let m = 0; m < n; m++) { const ox = P.x + (rng() - 0.5) * 1.6, oz = P.z + (rng() - 0.5) * 1.6, h = 0.12 + rng() * 0.45, cr = 0.06 + h * 0.4 + rng() * 0.08;
-          g.cyl(0.02 + cr * 0.15, 0.015 + cr * 0.12, h, 0xd8e8e0, { x: ox, y: c.y, z: oz, rx: (rng() - 0.5) * 0.4, rz: (rng() - 0.5) * 0.4 }, 0, 6, 0.35);
-          g.ellipsoid(cr, cr * 0.45, cr, cc, { x: ox, y: c.y + h, z: oz }, 0, 10, 5, 0.5); }
+        const P = wallPt(r); if (!P) continue; const n = 3 + Math.floor(rng() * 6), q0 = rng(), cc = c.id === 4 ? 0xff8a20 : q0 < 0.45 ? 0x2ad8ff : q0 < 0.75 ? 0x30ffb0 : 0xb070ff;
+        for (let m = 0; m < n; m++) { const ox = P.x + (rng() - 0.5) * 1.6, oz = P.z + (rng() - 0.5) * 1.6, h = 0.12 + rng() * 0.45, cr = 0.06 + h * 0.4 + rng() * 0.08; glowMush(g, ox, c.y, oz, h, cr, cc, rng); }
         if (rng() < 0.6) c.lights.push({ x: P.x, y: c.y + 0.6, z: P.z, r: 7, c: hexToRgb(cc).map(q => q * 0.55) });
       }
       // 高低差のある岩場：壁ぎわの岩棚と段差（見た目の起伏）

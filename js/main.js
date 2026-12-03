@@ -23,6 +23,8 @@ async function boot() {
   if (saved) { $('#btnCont').classList.remove('hidden'); $('#contCode').textContent = fmtCode(saved); }
   $('#btnNew').onclick = () => newGame();
   $('#btnCont').onclick = () => continueGame(saved);
+  // 描画が止まって自動で再読み込みした時は、そのまま続きから再開する（v7.1）
+  try { const rs = sessionStorage.getItem('primal_resume'); if (rs) { sessionStorage.removeItem('primal_resume'); if (saved && rs === saved) setTimeout(() => continueGame(saved), 50); } } catch { }
   $('#btnRestore').onclick = () => show('sRestore');
   $('#btnRestoreGo').onclick = () => restore();
   document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => show('sTitle'));
@@ -61,13 +63,19 @@ function askName(code) {
 }
 
 async function continueGame(code) {
+  if (G.contBusy) return; G.contBusy = true; setTimeout(() => { G.contBusy = false; }, 4000);
   G.audio.init(); show('sLoad'); $('#loadMsg').textContent = 'データを同期中…';
   let acc = null; try { acc = await G.net.loadAccount(code); } catch { }
   let local = null; try { local = JSON.parse(localStorage.getItem('primal_char_' + code) || 'null'); } catch { }
   let ch = acc && acc.char ? acc.char : local;
-  if (acc && acc.char && local && (local.playT || 0) > (acc.char.playT || 0) + 30) ch = local; // 端末側が新しい
+  // 端末側の保存が新しければそちらを使う（v7.1：サーバーへの保存が間に合わずに固まった・閉じた時の巻き戻りを防ぐ。以前は30秒以上新しい時だけだった）
+  if (acc && acc.char && local) { const lt = local.svAt || 0, at = acc.char.svAt || 0, lp = local.playT || 0, ap = acc.char.playT || 0;
+    if (lt && at ? lt > at && lp >= ap - 1 : lp > ap) ch = local; }
   const name = (acc && acc.name) || (ch && ch.name);
   if (!name) { askName(code); return; }
+  // 共有ワールド（v7）：メンバーになっている仲間の島があれば、どの島で遊ぶか選べる（誰もいない島は自分が起動できる）
+  const sv = acc && acc.servers ? Object.entries(acc.servers).filter(([w]) => w !== code) : [];
+  if (sv.length) { const wid = await chooseWorld(code, sv); start(code, name, ch, null, wid); return; }
   start(code, name, ch);
 }
 
@@ -82,7 +90,17 @@ async function restore() {
   start(code, acc.name, acc.char || null);
 }
 
-function start(code, name, ch, look) {
+async function chooseWorld(code, list) {
+  const box = $('#sLoad'); show('sLoad'); $('#loadMsg').textContent = 'どの島で遊びますか？';
+  const rows = await Promise.all(list.map(async ([wid, v]) => { let live = 0, member = false; try { const rc = await G.net.db.get('worlds/' + wid + '/room'); const m = rc ? await G.net.db.get('rooms/' + rc + '/meta') : null; if (m && !m.closed && G.net.now() - (m.hb || 0) < 20000) { const mem = await G.net.db.get('rooms/' + rc + '/mem') || {}; live = Object.keys(mem).length; } const ms = await G.net.db.get('worlds/' + wid + '/members') || {}; member = !!ms[code]; } catch { } return { wid, n: v.n || '仲間', live, member }; }));
+  const sp = box.querySelector('.spin'); if (sp) sp.style.display = 'none';
+  const div = document.createElement('div'); div.className = 'wchoose';
+  div.innerHTML = `<button data-w="">自分の島<small>あなたが持ち主の島</small></button>` + rows.filter(r => r.member).map(r => `<button data-w="${r.wid}">${r.n.replace(/[<>&]/g, '')} の島<small>${r.live ? `仲間がプレイ中（${r.live}人）— 合流する` : 'スリープ中 — あなたが起動して遊べる'}</small></button>`).join('');
+  box.appendChild(div);
+  return await new Promise(res => div.querySelectorAll('button').forEach(b => b.onclick = () => { div.remove(); if (sp) sp.style.display = ''; res(b.dataset.w || null); }));
+}
+function start(code, name, ch, look, wid = null) {
+  if (G.booting) return; G.booting = true; // 二重に起動しない（連打・二重タップで描画ループが2つ動き、重く・ちらつくのを防ぐ）
   show('sLoad'); $('#loadMsg').textContent = '島を生成中…';
   setTimeout(async () => {
     try {
@@ -94,13 +112,18 @@ function start(code, name, ch, look) {
       $('#title').classList.add('hidden'); $('#hud').classList.remove('hidden');
       if (G.input.touch) document.body.classList.add('touchdev');
       await game.start(p);
+      if (wid) { const r = await game.joinServer(wid).catch(e => ({ ok: false, msg: String(e) })); if (r && !r.ok) G.ui.notify(r.msg); }
       G.ui.notify(`ようこそ、${name}。引き継ぎコードはメニュー（⚙️）でいつでも確認できます`, 'lv');
       if (!ch) setTimeout(() => G.ui.notify('まずは素手で木を叩いて「わら」と「木材」を集めよう（I でエングラム）'), 2500);
       else if (!ch.look) setTimeout(() => G.ui.notify('👤 ⚙️メニューの「見た目を変更」でキャラクターの見た目を選べます'), 4000);
-    } catch (e) { console.error(e); $('#loadMsg').textContent = '起動に失敗しました：' + e.message; }
+    } catch (e) { console.error(e); G.booting = false; $('#loadMsg').textContent = '起動に失敗しました：' + e.message; }
   }, 30);
 }
 
 window.addEventListener('error', (e) => { const el = document.getElementById('loadMsg'); if (el && !G.started) el.textContent = 'エラー：' + e.message; });
 if (location.search.includes('debug')) window.__G = G;
 boot();
+
+// スマホのブラウザは 100vh が「見えている高さ」より大きいので、実際の高さを CSS 変数にする（画面が切れて戻れない問題の対策）
+{ const setH = () => { const h = (window.visualViewport && visualViewport.height) || innerHeight; document.documentElement.style.setProperty('--ah', h + 'px'); document.documentElement.style.setProperty('--vh', (h / 100) + 'px'); };
+  setH(); addEventListener('resize', setH); addEventListener('orientationchange', () => setTimeout(setH, 250)); if (window.visualViewport) visualViewport.addEventListener('resize', setH); }
