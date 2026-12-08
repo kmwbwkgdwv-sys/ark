@@ -657,6 +657,8 @@ export class World {
       if (ch.built) { if (d > lim + 700) this.freeChunk(ch); continue; } if (d < lim + 150 && d < bd) { bd = d; best = ch; } }
     if (best) { const ms = this.buildChunk(best); if (G.perf && ms > 30) G.perf.note && G.perf.note('chunk', ms); }
   }
+  // v11：テレポート先のまわりの地形を先に作る（1回にn個まで）。残りの数を返す
+  preloadAround(x, z, r, n = 4) { if (!this.chunks || !this.buildChunk) return 0; let left = 0, k = 0; for (const ch of this.chunks) { if (ch.built || Math.hypot(ch.cx - x, ch.cz - z) - ch.r > r) continue; if (k < n) { this.buildChunk(ch); k++; } else left++; } return left; }
   setNodeMatrix(n, upload = true) {
     const I = n.inst; if (!I) return; const m = I.data.subarray(n.ii * 16, n.ii * 16 + 16);
     const hide = n.dead || n.near; if (n.near || this.nearSet && this.nearSet.has(n)) this.nearDirty = true;

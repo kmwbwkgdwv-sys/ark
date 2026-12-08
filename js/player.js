@@ -66,6 +66,8 @@ export class Player {
   get insul() { let h = 0, c = 0; for (const s of SLOTS) { const e = this.eq[s]; if (e && e.d > 0) { h += item(e.id).hypo; c += item(e.id).hyper; } } const sh = shoulderInsul(); if (sh) { h += sh.hypo; c += sh.hyper; } return { hypo: h, hyper: c }; } // 肩のカワウソで保温（v8）
   held() { const u = this.hot[this.sel]; if (!u) return null; const s = this.inv.find(x => x.u === u); if (!s) { this.hot[this.sel] = null; return null; } return s; }
   heldItem() { const s = this.held(); return s ? item(s.id) : null; }
+  // v11：ファストトラベル用：持ち物と装備をすべて外して返す（元のベッドの足元に荷物袋として残す）
+  stripAll() { const items = [...this.inv]; for (const sl of SLOTS) if (this.eq[sl]) { items.push(this.eq[sl]); this.eq[sl] = null; } this.inv = []; this.hot.fill(null); this.scope = 0; this.nvOn = false; return items; }
   equipColors() { const o = {}, m = {}; for (const s of SLOTS) if (this.eq[s] && this.eq[s].d > 0) { o[s] = item(this.eq[s].id).col; m[s] = this.eq[s].id.split('_')[0]; } if (Object.keys(m).length) o.m = m; return o; }
 
   // ---------- 経験値・レベル ----------

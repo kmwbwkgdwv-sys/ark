@@ -12,13 +12,13 @@ import { withDetail } from './engine/geom.js';
 
 const WALLK = ['wall', 'doorframe', 'window'];
 const STATION_T = { campfire: 'campfire', mortar: 'mortar', cookpot: 'cookpot', forge: 'forge', smithy: 'smithy', fab: 'fab' };
-export const CONTAINER = { box_s: 25, box_l: 60, campfire: 8, mortar: 30, cookpot: 20, forge: 30, smithy: 60, fab: 60, bin: 20, fridge: 40, compost: 12, crop: 10, trough: 40, igrill: 60, gen: 10, iforge: 100, chem: 60, turret: 20, replicator: 120 };
+export const CONTAINER = { box_s: 25, box_l: 60, campfire: 8, mortar: 30, cookpot: 20, forge: 30, smithy: 60, fab: 60, bin: 20, fridge: 40, compost: 12, crop: 10, trough: 40, igrill: 60, gen: 10, iforge: 100, chem: 60, turret: 20, replicator: 120, tekport: 10 };
 // v11：電気。発電機のまわり30mの電気機器はガソリンなしで動く（配線は自動）。NEEDPOW は電気がないと動かない
 export const ELEC = new Set(['fridge', 'fab', 'ac', 'lamp', 'iforge', 'chem', 'turret', 'igrill']);
 export const NEEDPOW = new Set(['lamp', 'chem', 'turret']);
 export const POW_R = 30;
 const FUEL = { campfire: ['wood', 'thatch', 'spark'], cookpot: ['wood', 'thatch', 'spark'], forge: ['wood', 'thatch', 'spark'], fab: ['gas'], fridge: ['gas'], gen: ['gas'], iforge: ['gas'], igrill: ['gas'] };
-export const OBJ_N = { campfire: '焚き火', torchstand: '松明立て', bag: '簡易ベッド', bed: 'ベッド', box_s: '小型収納箱', box_l: '大型収納箱', mortar: 'すり鉢とすりこぎ', cookpot: '料理鍋', forge: '精錬炉', smithy: '鍛冶台', fab: 'ファブリケーター', bin: '保存箱', fridge: '冷蔵庫', compost: 'コンポスト箱', crop: '小さな畑', trough: 'エサ箱', igrill: '工業用グリル', gen: '発電機', lamp: '電灯', iforge: '工業用精錬炉', chem: '化学実験台', turret: '自動タレット', replicator: 'TEKレプリケーター', c4: 'C4爆薬' };
+export const OBJ_N = { campfire: '焚き火', torchstand: '松明立て', bag: '革の寝袋', bed: 'シンプルベッド', box_s: '小型収納箱', box_l: '大型収納箱', mortar: 'すり鉢とすりこぎ', cookpot: '料理鍋', forge: '精錬炉', smithy: '鍛冶台', fab: 'ファブリケーター', bin: '保存箱', fridge: '冷蔵庫', compost: 'コンポスト箱', crop: '小さな畑', trough: 'エサ箱', igrill: '工業用グリル', gen: '発電機', lamp: '電灯', iforge: '工業用精錬炉', chem: '化学実験台', turret: '自動タレット', replicator: 'TEKレプリケーター', c4: 'C4爆薬', tekport: 'TEKテレポーター' };
 // ローカル衝突ボックス [x0,x1,y0,y1,z0,z1]
 export function boxesOf(t, s) {
   const part = t.includes('_') && MATS[t.split('_')[0]] ? t.split('_')[1] : t;
@@ -55,6 +55,7 @@ export function boxesOf(t, s) {
     case 'turret': return [[-0.5, 0.5, 0, 1.3, -0.5, 0.5]];
     case 'replicator': return [[-1.4, 1.4, 0, 2.6, -1.0, 1.0]];
     case 'c4': return [];
+    case 'tekport': return [[-3.0, 3.0, 0, 0.32, -3.0, 3.0]];
     default: if (part.startsWith('trophy_')) return [[-0.5, 0.5, 0, 1.0, -0.5, 0.5]]; return [];
   }
 }
@@ -192,7 +193,7 @@ export class Build {
         if (ids.length) continue; }
       m4Compose(this.mat, d.x, d.y, d.z, 0, (d.ry || 0), 0, d.kind === 'item' ? 0.7 : 1);
       R.draw(this.dropMesh[d.kind] || this.dropMesh.item, this.mat, d.kind === 'supply' ? { tint: hexToRgb(d.col || 0xffffff).map(c => 0.6 + c * 0.4) } : null);
-      const bc = d.kind === 'bag' ? 0x38ff6a : d.kind === 'supply' ? d.col || 0xffffff : d.kind === 'loot' ? 0xffc83a : null;
+      const bc = d.kind === 'bag' ? 0x38ff6a : d.kind === 'stash' ? 0x6ab8ff : d.kind === 'supply' ? d.col || 0xffffff : d.kind === 'loot' ? 0xffc83a : null;
       if (bc != null) {
         if (!this.dropMesh.beam[bc]) this.dropMesh.beam[bc] = R.mesh(buildMisc('beam', bc));
         if (d.kind === 'bag') { // 遺体バッグ：脈打つ緑の光の柱（芯＋ぼんやりした外側）
@@ -288,7 +289,7 @@ export class Build {
     const t = it.s, id = 's' + uid(9), mat = matOf(t);
     const d = { t, x: +g.x.toFixed(3), y: +g.y.toFixed(3), z: +g.z.toFixed(3), r: +g.r.toFixed(4), hp: mat ? MATS[mat].hp : 600, pt: G.game.now(), by: G.code };
     if (CONTAINER[t]) d.inv = []; if (t === 'lamp') d.on = true;
-    if (t === 'bag' || t === 'bed') d.name = `${G.player.name}の${t === 'bag' ? '寝袋' : 'ベッド'}`;
+    if (t === 'bag' || t === 'bed') d.name = `${G.player.name}の${t === 'bag' ? '寝袋' : 'ベッド'}`; if (t === 'tekport') d.name = `${G.player.name}のテレポーター${[...this.st.values()].filter(q => q.t === 'tekport').length + 1}`;
     Inv.removeStack(pl.inv, st.u, 1); G.game.netStruct(id, d); pl.addXp(1.5); G.game.saveSoon(); G.audio && G.audio.play('build');
   }
   demolish(id) {
@@ -436,9 +437,9 @@ export class Build {
     for (const e of eggs) if (e.x) { G.game.placeEgg({ ...e.x, owner: e.x.owner || G.code, x, y: G.player.groundAt(x, z, y + 1), z }); if (e.x.size === 'l' && SPECIES_INCUB(e.x.sp)) G.ui.notify(`${item(e.id).n}を置いた：80〜90℃で孵化します（焚き火10〜15個かエアコンで囲む）`); }
     if (!rest.length) return;
     const id = 'd' + uid(9); const gy = Math.max(G.world.groundH(x, z), this.groundAt(x, z, y + 0.5));
-    const life = kind === 'bag' ? 1800000 : kind === 'supply' ? 900000 : kind === 'nest' ? 1200000 : 600000;
+    const life = kind === 'bag' ? 1800000 : kind === 'stash' ? 6 * 3600000 : kind === 'supply' ? 900000 : kind === 'nest' ? 1200000 : 600000;
     // v9：落とした瞬間は手元（や死んだ場所の少し上）から重力で落ちて、地面で小さく跳ねる（見た目だけ。位置は最初から着地点）
-    const from = o && o.from ? { fx: +o.from[0].toFixed(2), fy: +o.from[1].toFixed(2), fz: +o.from[2].toFixed(2) } : kind === 'bag' || kind === 'item' || kind === 'loot' ? { fx: +x.toFixed(2), fy: +(gy + 1.3).toFixed(2), fz: +z.toFixed(2) } : {};
+    const from = o && o.from ? { fx: +o.from[0].toFixed(2), fy: +o.from[1].toFixed(2), fz: +o.from[2].toFixed(2) } : kind === 'bag' || kind === 'stash' || kind === 'item' || kind === 'loot' ? { fx: +x.toFixed(2), fy: +(gy + 1.3).toFixed(2), fz: +z.toFixed(2) } : {};
     G.game.netDrop(id, { x: +x.toFixed(2), y: +gy.toFixed(2), z: +z.toFixed(2), kind, name, ...(owner ? { own: owner } : {}), items: Inv.serialize(rest), exp: G.game.now() + life, ry: Math.random() * 6, t0: G.game.now(), ...from });
   }
 }

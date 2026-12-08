@@ -140,8 +140,9 @@ for (const [m, mv] of Object.entries(MATS)) for (const p of partOk[m]) def(`st_$
 const obj = (id, s, n, ic, o = {}) => def(id, { n, ic, st: 10, w: 3, cat: 'struct', s, ...o });
 obj('st_campfire', 'campfire', '焚き火', '🔥');
 obj('st_torch', 'torchstand', '松明立て', '🕯️');
-obj('st_bag', 'bag', '簡易ベッド', '🛏️', { desc: '3回目覚めると壊れる簡単なベッド' });
-obj('st_bed', 'bed', 'ベッド', '🛏️');
+obj('st_bag', 'bag', '革の寝袋', '🛏️', { desc: '目覚める場所（3回で壊れる）。ファストトラベルの行き先にすると1回で消える' });
+obj('st_bed', 'bed', 'シンプルベッド', '🛏️', { desc: '何度でも使える目覚める場所。ベッド・寝袋どうしでファストトラベルできる（体だけが移動し、持ち物はこのベッドの足元の荷物袋に残る）' });
+obj('st_tekport', 'tekport', 'TEKテレポーター', '', { w: 20, desc: 'パッドの上の自分・持ち物・まわりの自分の恐竜・パッドに乗っている仲間を、別のTEKテレポーターへまとめて転送（エレメント1つ）' });
 obj('st_box_s', 'box_s', '小型収納箱', '📦');
 obj('st_box_l', 'box_l', '大型収納箱', '🗄️');
 obj('st_mortar', 'mortar', 'すり鉢とすりこぎ', '🥣');
@@ -334,6 +335,7 @@ R('cryopod', 1, { polymer: 15, crystal: 15, elec: 10, ingot: 20, element: 1 }, '
 R('st_replicator', 1, { ingot: 500, elec: 150, polymer: 120, crystal: 120, element: 10, abyssite: 30 }, 'fab', 105, 40, 20, 120);
 R('eshard', 20, { element: 1 }, 'replicator', 105, 0, 4, 2);
 R('tekrifle', 1, { element: 5, ingot: 80, polymer: 40, crystal: 30 }, 'replicator', 110, 35, 10, 80);
+R('st_tekport', 1, { element: 20, ingot: 400, polymer: 200, crystal: 200, elec: 100 }, 'replicator', 115, 40, 20, 120); // v11：TEKテレポーター
 for (const [s, lv] of [['head', 112], ['hands', 112], ['feet', 114], ['legs', 116], ['chest', 120]]) R(`tek_${s}`, 1, { element: s === 'chest' ? 12 : 6, ingot: 40, polymer: 25, crystal: 20 }, 'replicator', lv, 25, 8, 60);
 // ---- v11：エングラムの段階（Lv40〜65／Lv70〜95／Lv100〜）に合わせて必要レベルを並べ直す ----
 { const L = { xbow: 40, pick_m: 40, axe_m: 40, sickle: 42, rifle: 45, bullet_r: 45, dart_t: 46, st_fab: 55, st_ac: 58, saddle_argent: 42, saddle_thyla: 44, saddle_bary: 45, saddle_ankylo: 46, saddle_doed: 48,
@@ -368,7 +370,7 @@ export const PREREQ = {};
   add('st_fab', 'st_smithy'); add('polymer', 'st_fab'); add('elec', 'st_fab'); add('st_box_l', 'st_box_s'); add('st_bin', 'st_box_s'); add('jerky', 'st_cookpot'); add('primejerky', 'jerky'); add('st_fridge', 'st_fab', 'st_bin'); add('st_crop', 'st_compost'); add('st_trough', 'st_box_s');
   // v11
   add('binoc', 'spyglass'); add('st_igrill', 'st_campfire'); add('shotgun', 'rifle'); add('shell', 'shotgun'); add('st_gen', 'st_fab'); add('st_lamp', 'st_gen'); add('st_fridge', 'st_gen'); add('st_iforge', 'st_forge', 'st_gen'); add('st_chem', 'st_mortar', 'st_gen'); add('c4', 'gunpowder'); add('det', 'c4');
-  add('rocketl', 'ar'); add('rocket', 'rocketl'); add('st_turret', 'st_gen', 'bullet_a'); add('gps', 'elec'); add('cryopod', 'st_replicator'); add('st_replicator', 'st_fab'); add('tekrifle', 'st_replicator'); add('saddle_arthro', 'saddle_scorp');
+  add('rocketl', 'ar'); add('rocket', 'rocketl'); add('st_turret', 'st_gen', 'bullet_a'); add('gps', 'elec'); add('cryopod', 'st_replicator'); add('st_replicator', 'st_fab'); add('tekrifle', 'st_replicator'); add('st_tekport', 'st_replicator'); add('saddle_arthro', 'saddle_scorp');
   for (const sl of ['head', 'chest', 'hands', 'legs', 'feet']) { add(`haz_${sl}`, `cloth_${sl}`); add(`tek_${sl}`, 'st_replicator', `flak_${sl}`); }
   add('saddle_giga', 'saddle_rex'); add('saddle_quetz', 'saddle_argent'); add('saddle_yuty', 'saddle_rex');
   const E = new Map(ENGRAMS.map(r => [r.out, r]));
