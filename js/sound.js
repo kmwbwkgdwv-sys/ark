@@ -76,7 +76,7 @@ export class Audio {
     try { if (L.positionX) { L.positionX.value = p[0]; L.positionY.value = p[1]; L.positionZ.value = p[2]; L.forwardX.value = f[0]; L.forwardY.value = f[1]; L.forwardZ.value = f[2]; L.upX.value = 0; L.upY.value = 1; L.upZ.value = 0; } else { L.setPosition(p[0], p[1], p[2]); L.setOrientation(f[0], f[1], f[2], 0, 1, 0); } } catch { }
   }
   play3d(k, x, y, z, v = 1, pitch = 1) {
-    if (!this.ctx || !G.player) return; const L = this.lp, d = Math.hypot(x - L.x, y - L.y, z - L.z), maxD = k === 'roar' ? 260 : k === 'stomp' ? 140 : k === 'flap' ? 120 : 90; if (d > maxD) return;
+    if (!this.ctx || !G.player) return; const L = this.lp, d = Math.hypot(x - L.x, y - L.y, z - L.z), maxD = k === 'roar' ? 260 : k === 'boom' ? 400 : k === 'stomp' ? 140 : k === 'flap' ? 120 : k === 'turret' ? 140 : 90; if (d > maxD) return;
     this.play(k, v, pitch, { pos: [x, y, z], maxD, d });
   }
   // ---- 効果音 ----
@@ -115,6 +115,13 @@ export class Audio {
       case 'whistle': this.osc('sine', 1700, t, 0.16, 0.16 * v, { wet: 0.25, rev: 'canyon', a: 0.02 }, 2300); this.osc('sine', 2300, t + 0.19, 0.28, 0.14 * v, { wet: 0.25, rev: 'canyon', a: 0.02 }, 1800); break;
       case 'thunder': { this.nz(BR, t, 3.2, 0.9 * v, 'lowpass', 160, 0.7, { wet: 0.6, rev: 'canyon', a: 0.02 }); this.nz(W, t + 0.03, 0.5, 0.35 * v, 'lowpass', 1400, 0.7, { wet: 0.5, rev: 'canyon' }, 300); this.osc('sine', 40, t, 2.2, 0.4 * v, { wet: 0.3, rev: 'canyon', a: 0.05 }, 26); break; }
       case 'gun': this.nz(W, t, 0.35, 0.8, 'lowpass', 3500, 0.6, { wet: 0.5, rev: 'canyon' }, 400); this.osc('sine', 70, t, 0.25, 0.6, { wet: 0.3, rev: 'canyon' }, 35); break;
+      // v11：爆発・ショットガン・TEKライフル・口笛（遠くの恐竜を呼ぶ）
+      case 'boom': { this.nz(BR, t, 2.6, 1.0 * v, 'lowpass', 220, 0.7, { ...P, wet: 0.6, rev: 'canyon', a: 0.005 }); this.nz(W, t, 0.45, 0.8 * v, 'lowpass', 2600, 0.7, { ...P, wet: 0.5, rev: 'canyon' }, 300); this.osc('sine', 48, t, 1.6, 0.7 * v, { ...P, wet: 0.3, rev: 'canyon', a: 0.01 }, 24); for (let i = 0; i < 6; i++) this.nz(PK, t + 0.2 + i * rnd(0.05, 0.15), 0.12, 0.12 * v, 'bandpass', rnd(900, 2400), 2, { ...P, wet: 0.2 }); break; }
+      case 'shotgun': this.nz(W, t, 0.5, 0.95, 'lowpass', 2600, 0.6, { ...P, wet: 0.55, rev: 'canyon' }, 300); this.osc('sine', 60, t, 0.35, 0.75, { ...P, wet: 0.3, rev: 'canyon' }, 30); this.metal(t + 0.35, 0.1, 1400); this.metal(t + 0.5, 0.1, 1100); break;
+      case 'tek': this.osc('sawtooth', 1800, t, 0.18, 0.18 * v, { ...P, wet: 0.3, rev: 'canyon', a: 0.003 }, 300); this.osc('sine', 3200, t, 0.12, 0.12 * v, { ...P, wet: 0.2 }, 900); this.nz(W, t, 0.12, 0.2 * v, 'highpass', 3000, 0.7, { ...P, wet: 0.2 }); break;
+      case 'turret': this.nz(W, t, 0.18, 0.45 * v, 'lowpass', 4200, 0.6, { ...P, wet: 0.35, rev: 'canyon' }, 600); this.osc('sine', 90, t, 0.1, 0.35 * v, { ...P, wet: 0.2 }, 45); break;
+      case 'whistle2': { const f0 = 1500 * pitch; this.osc('sine', f0, t, 0.14, 0.2 * v, { wet: 0.3, rev: 'canyon', a: 0.015 }, f0 * 1.45); this.osc('sine', f0 * 1.45, t + 0.16, 0.12, 0.18 * v, { wet: 0.3, rev: 'canyon', a: 0.01 }, f0 * 1.1); this.osc('sine', f0 * 1.2, t + 0.3, 0.32, 0.2 * v, { wet: 0.35, rev: 'canyon', a: 0.01 }, f0 * 1.6); break; }
+      case 'beep': this.osc('square', 1900, t, 0.06, 0.08 * v, { ...P, wet: 0.05 }); break;
       case 'bow': this.osc('triangle', 220, t, 0.12, 0.18, { wet: 0.04 }, 120); this.nz(PK, t, 0.2, 0.12, 'bandpass', 1500, 1, { wet: 0.03, a: 0.01 }, 600); break;
       case 'reload': this.metal(t, 0.12, 2200); this.metal(t + 0.13, 0.1, 1700); break;
       case 'door': this.nz(PK, t, 0.35, 0.18, 'bandpass', 300, 4, { wet: 0.08, a: 0.05 }, 220); this.chopCore(t + 0.32, 0.3); break;

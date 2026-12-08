@@ -4,13 +4,16 @@ import { ABIL, crWeight, spdMul, riderSpecial, shoulderInsul } from './abilities
 import { ITEMS, item, RECIPES, SLOTS, STARTER_ENGRAMS, ENGRAMS, PREREQ } from './data/items.js';
 import { SPECIES, calcStats, speeds, weightMul } from './data/species.js';
 import { clamp, lerp, rnd, rndi, angDiff, pick } from './engine/math.js';
-import { SEA, NODE, B, biomeKey, inAbyssW } from './world.js';
+import { SEA, NODE, B, biomeKey, inAbyssW, BOUND } from './world.js';
 import * as Inv from './inventory.js';
 export const INV_SLOTS = 80; // v10：所持品の枠の数
 
 export const xpNeed = (L) => Math.round(8 * Math.pow(L, 1.7) + 20);
 export const epFor = (L) => 8 + Math.floor(L / 10) * 4;
-export const MAX_LV = 105;
+export const MAX_LV = 150;
+// v11：ダウン（瀕死）。出血で死ぬまでの秒数・仲間の蘇生にかかる秒数・その場で即死する原因
+export const DOWN_T = 60, REV_T = 4.5;
+const INSTANT = new Set(['溶岩', '落下', '溺れ', '水圧', '飢え', '脱水', '寒さ', '暑さ']); // v11：150まで
 export const PSTAT = { hp: ['体力', 10], st: ['スタミナ', 10], o2: ['酸素', 20], fd: ['食料', 10], wa: ['水分', 10], wt: ['重量', 10], me: ['近接攻撃', 5], sp: ['移動速度', 2], fo: ['不屈', 2], cr: ['クラフトスキル', 10] };
 
 const YIELD = {
@@ -80,7 +83,12 @@ export class Player {
     if (this.ep < r.ep) { G.ui.notify('エングラムポイントが足りません'); return false; }
     this.ep -= r.ep; this.eng.add(out); G.ui.notify(`「${item(out).n}」の設計図を習得した`); G.audio && G.audio.play('unlock'); G.game && G.game.saveSoon(); return true;
   }
-  knows(r) { return r.ep === 0 && (r.st === 'campfire' || r.st === 'forge') ? true : this.eng.has(r.out); }
+  // v11：ハザードスーツの数・TEK防具（壊れていない・欠片がある）
+  toggleNV() { if (!this.tekOn('head')) { G.ui.notify(this.tekOn('head', true) ? 'エレメントの欠片がありません' : 'TEKの兜を装備すると暗視が使えます'); this.nvOn = false; return; } this.nvOn = !this.nvOn; G.audio && G.audio.play('beep'); G.ui.notify(this.nvOn ? '👁️ 暗視オン' : '👁️ 暗視オフ'); }
+  hazN() { let n = 0; for (const sl of SLOTS) { const e = this.eq[sl]; if (e && e.d > 0 && item(e.id).haz) n++; } return n; }
+  tekOn(sl, noCost = false) { const e = this.eq[sl]; return !!(e && e.d > 0 && item(e.id).tek && (noCost || Inv.count(this.inv, 'eshard') > 0)); }
+  tekUse(k) { this.tekAcc = (this.tekAcc || 0) + k; if (this.tekAcc >= 1) { if (Inv.count(this.inv, 'eshard') <= 0) { if (!this.tekWarn || G.t - this.tekWarn > 10) { this.tekWarn = G.t; G.ui.notify('TEK防具の動力（エレメントの欠片）がありません'); } return false; } this.tekAcc -= 1; Inv.removeItem(this.inv, 'eshard', 1); } return true; }
+  knows(r) { return r.ep === 0 && (r.st === 'campfire' || r.st === 'forge' || r.st === 'replicator') ? true : this.eng.has(r.out); }
 
   // ---------- アイテム ----------
   // v10：持てるのは「80枠」かつ「重量の上限の2倍」まで。採取・クラフト・拾った物で入りきらない分は、足元のドロップバッグへ自動で落とす
@@ -125,7 +133,7 @@ export class Player {
     const W = G.world; if (this.zone || this.dead || !inAbyssW(this.pos.x, this.pos.z)) { this.sporeT = 0; this.acid = false; return; }
     const eqm = SLOTS.map(s => this.eq[s] && this.eq[s].d > 0 ? this.eq[s].id.split('_')[0] : null), asc = eqm.filter(m => m === 'asc').length, hard = eqm.filter(m => m === 'flak' || m === 'chitin' || m === 'asc').length;
     const wx = G.weather && G.weather.abyss; this.acid = wx === 'acid' && !this.mount && !this.under;
-    if (this.acid) { const res = Math.min(0.92, asc * 0.17 + hard * 0.08 + this.armor / 400); this.hurt(2.4 * (1 - res) * dt, 0, '酸性雨', true); }
+    if (this.acid) { const res = Math.min(0.92, asc * 0.17 + hard * 0.08 + this.armor / 400 + this.hazN() * 0.15); this.hurt(2.4 * (1 - res) * dt, 0, '酸性雨', true); }
     const jungle = W.biomeAt(this.pos.x, this.pos.z) === B.FOREST, mask = ['flak', 'chitin', 'asc'].includes(eqm[0]);
     if (jungle && !mask) { this.sporeT = (this.sporeT || 0) + dt; if (this.sporeT > 6) { this.sporeT = 0; this.tor = Math.min(this.maxTor * 1.2, this.tor + 9); this.hurt(3, 0, '有毒な胞子', true); } } else this.sporeT = 0;
   }
@@ -151,11 +159,11 @@ export class Player {
 
   // ---------- クラフト ----------
   canCraft(r, src, n = 1) { return Inv.hasAll(src, r.req, n); }
-  craft(r, n = 1, src = this.inv, dest = 'p') {
+  craft(r, n = 1, src = this.inv, dest = 'p', spd = 1) {
     if (!this.knows(r)) return false; let made = 0;
     for (let k = 0; k < n; k++) { if (!Inv.hasAll(src, r.req)) break; for (const [id, q] of Object.entries(r.req)) Inv.removeItem(src, id, q); made++; }
     if (!made) { G.ui.notify('素材が足りません'); return false; }
-    for (let k = 0; k < made; k++) this.queue.push({ r, left: r.t / this.craftMul, dest });
+    for (let k = 0; k < made; k++) this.queue.push({ r, left: r.t / this.craftMul / spd, dest });
     return made;
   }
   updateCraft(dt) {
@@ -170,6 +178,7 @@ export class Player {
   // ---------- 被ダメージ ----------
   hurt(amt, tor = 0, src = null, raw = false, o = null) {
     if (this.dead) return;
+    if (this.downed) { if (INSTANT.has(src) && raw) { this.downed = null; this.die(src); return; } if (!raw && this.ifrU > G.t) return; if (!raw) { amt *= 100 / (100 + this.armor * 1.4); this.ifrU = G.t + 0.5; } this.downHurt(amt, src); return; }
     if (!raw && this.ifrU > G.t) return; // v9：被弾直後の短い無敵時間（連続ヒットで一瞬で溶けない）
     if (this.courageT > G.t) amt *= 0.8; // 勇気の咆哮
     if (!raw) { const a = this.armor; amt *= 100 / (100 + a * 1.4); /* v9：防具の防御力で大きく軽減（布の一式で約2割、フラックで約6割カット） */ for (const s of SLOTS) { const e = this.eq[s]; if (e && e.d > 0) { e.d = Math.max(0, e.d - amt / (item(e.id).dur * 20)); if (e.d <= 0) G.ui.notify(`${item(e.id).n} が壊れた`); } } }
@@ -180,10 +189,30 @@ export class Player {
       if (o && o.from && !this.mount && !this.swim) { const dx = this.pos.x - o.from[0], dz = this.pos.z - o.from[1], l = Math.hypot(dx, dz) || 1, k = 5 + Math.min(4, (o.sz || 1) * 1.3); this.vel.x = dx / l * k; this.vel.z = dz / l * k; if (this.onGround) this.vel.y = Math.max(this.vel.y, 3.2); this.kbU = G.t + 0.28; } }
     this.hurtT = 0.4; G.ui.hurtFlash(); G.audio && G.audio.play('hurt');
     if (src && amt > 2 && !raw) G.fx.blood({ x: this.pos.x, y: this.pos.y + 1.15, z: this.pos.z }, null, 6 + Math.min(10, amt / 4), 0.7);
-    if (this.hp <= 0) this.die(src);
+    if (this.hp <= 0) { if (this.canGoDown(src)) this.goDown(src); else this.die(src); }
+  }
+  // ===== v11：ダウン（瀕死）と蘇生 =====
+  // 仲間がオンラインの時だけ。溶岩・高い所からの落下・溺れなどの環境による死は、その場で死亡
+  canGoDown(src) { if (this.downed || this.dead) return false; if (!G.net.room || !G.remote.size) return false; if (INSTANT.has(src)) return false; if (this.zone && this.zone.kind === 'arena' && G.game.boss && G.game.boss.done) return false; return true; }
+  goDown(src) {
+    if (this.mount) this.dismount(true); this.ride2 = null; this.scope = 0; this.nvOn = false;
+    this.hp = 1; this.downed = { t: DOWN_T, pool: this.maxHp * 0.4, src, t0: G.t, prog: 0, revs: {} }; this.sprint = false; this.ko = false; this.tor = 0;
+    G.ui.close && G.ui.open && G.ui.open.kind === 'inv' && G.ui.close();
+    G.ui.notify(`🩸 ダウンした！ ${DOWN_T}秒以内に仲間に蘇生してもらおう（その場でダメージを受けすぎると死亡）`, 'death'); G.audio && G.audio.play('heart', 1.2);
+    G.game.tribeLog('down', `🆘 ${this.name} がダウン！（${src || '何者か'}）`); G.game.saveSoon();
+  }
+  downHurt(amt, src) { const d = this.downed; d.pool -= amt; this.hurtT = 0.4; G.ui.hurtFlash(); if (d.pool <= 0) { this.downed = null; this.die(src || '追い打ち'); } }
+  giveUp() { if (!this.downed) return; const src = this.downed.src; this.downed = null; this.die(src ? `${src}（あきらめた）` : null); }
+  // 仲間からの蘇生の合図（0.3秒ごと）。2人なら1.5倍の速さ
+  onRevivePing(from, med) { const d = this.downed; if (!d) return; d.revs[from] = { t: G.t, med: !!med }; }
+  tickDowned(dt) {
+    const d = this.downed; if (!d) return; let n = 0, med = null; for (const [k, r] of Object.entries(d.revs)) { if (G.t - r.t > 1.6) { delete d.revs[k]; continue; } /* 通信の遅れで合図が途切れても、すぐには止めない */ n++; if (r.med && !med) med = k; }
+    if (n) { d.prog += dt / REV_T * (n >= 2 ? 1.5 : 1); if (d.prog >= 1) { const by = Object.keys(d.revs); this.downed = null; this.hp = this.maxHp * (med ? 0.5 : 0.3); this.ifrU = G.t + 2; G.audio && G.audio.play('level'); G.fx.burst({ x: this.pos.x, y: this.pos.y + 1, z: this.pos.z }, [0.6, 1, 0.6], 18, 2);
+      const nm = by.map(k => G.game.nameOf(k)).join('・'); G.ui.notify(`💚 ${nm} に蘇生してもらった！（体力${med ? 50 : 30}%）`, 'lv'); for (const k of by) G.game.sendTo(k, { t: 'revived', by: G.code, med: k === med }); G.game.tribeLog('revive', `💚 ${nm} が ${this.name} を蘇生した`); G.game.saveSoon(); return; } }
+    else { d.t -= dt; d.prog = Math.max(0, d.prog - dt * 0.15); if (d.t <= 0) { this.downed = null; this.die(d.src ? `${d.src}（出血）` : '出血'); } }
   }
   die(src) {
-    if (this.dead) return; this.dead = true; this.hp = 0;
+    if (this.dead) return; this.dead = true; this.hp = 0; this.downed = null;
     if (this.mount) this.dismount(true);
     const items = [...this.inv]; for (const s of SLOTS) if (this.eq[s]) { items.push(this.eq[s]); this.eq[s] = null; }
     if (items.length) G.build.dropItems(this.pos.x, this.pos.y, this.pos.z, items, 'bag', this.name, G.code);
@@ -214,14 +243,18 @@ export class Player {
       const f = G.cr.get(this.carriedBy); if (!f || f.dead) this.carriedBy = null;
       else { const cp = G.cr.clawPos(f); this.pos.x = cp.x; this.pos.z = cp.z; this.pos.y = Math.max(G.world.groundH(cp.x, cp.z), cp.y - 1.75); this.vel.x = this.vel.y = this.vel.z = 0; this.moving = 0; this.onGround = false; this.zone = G.world.zoneAt(this.pos.x, this.pos.z); }
     }
-    if (this.carriedBy) { } else if (this.mount) this.updateMount(dt, I); else this.updateWalk(dt, I);
+    if (this.ride2) { // v11：ケツァルのプラットフォームサドルに同乗（Eで降りる）
+      const c = G.cr.get(this.ride2); if (!c || c.dead || !c.tamed || I.interactPressed || this.ko || this.downed) { this.ride2 = null; this.vel.x = this.vel.z = 0; this.vel.y = 0; if (c) G.ui.notify('背中から降りた'); I.interactPressed = false; }
+      else { const sp = G.cr.seatPos(c), k = this.ride2k || 1, sn = Math.sin(c.ry), co = Math.cos(c.ry); this.pos.x = sp.x + co * 1.1 * k - sn * 1.2; this.pos.z = sp.z - sn * 1.1 * k - co * 1.2; this.pos.y = sp.y + 0.15; this.vel.x = this.vel.y = this.vel.z = 0; this.moving = 0; this.onGround = true; this.zone = null; }
+    }
+    if (this.carriedBy || this.ride2) { } else if (this.mount) this.updateMount(dt, I); else this.updateWalk(dt, I);
     if (this.mount && I.grabPressed) { const c = G.cr.get(this.mount); if (c && G.cr.canCarry(c)) G.cr.toggleGrab(c); }
     this.updateStats(dt);
-    if (!this.ko) this.updateActions(dt, I);
+    if (this.downed) { this.tickDowned(dt); if (I.ui && I.ui.giveup) this.giveUp(); } else if (!this.ko) this.updateActions(dt, I);
   }
   updateWalk(dt, I) {
     const W = G.world, p = this.pos, v = this.vel;
-    const wcap = this.weight / this.maxWt; let mult = this.speedMul * (wcap > 1 ? 0 : wcap > 0.8 ? lerp(1, 0.55, (wcap - 0.8) / 0.2) : 1);
+    const wcap = this.weight / this.maxWt; let mult = this.speedMul * (wcap > 1 ? lerp(0.55, 0.2, clamp(wcap - 1, 0, 1)) : wcap > 0.8 ? lerp(1, 0.55, (wcap - 0.8) / 0.2) : 1); /* v11：重量オーバー（上限の2倍まで）はとても遅く歩ける */
     if (this.ko || this.bolaT > 0 || this.pinT > G.t) mult = 0;
     const ground0 = this.groundAt(p.x, p.z, p.y);
     const wdepth = this.zone ? 0 : SEA - W.terrainH(p.x, p.z);
@@ -231,8 +264,11 @@ export class Player {
     // ARK式スタミナ：使い切ると息切れ（25%回復するまで走れない・少し遅くなる）
     if (this.st <= 0.5 && !this.exh) { this.exh = true; G.ui.notify('😮‍💨 スタミナ切れ！ 少し休むまで走れない'); }
     if (this.exh && this.st >= this.maxSt * 0.25) this.exh = false;
-    this.sprint = I.sprint && !this.exh && this.st > 1 && !this.crouch && I.mz > 0.3 && mult > 0.5 && !this.swim;
-    let spd = this.swim ? (I.sprint && !this.exh ? 4.2 : 2.8) : this.crouch ? 1.8 : this.sprint ? 7.7 : this.exh ? 3.0 : 4.3; // v9：ダッシュは序盤の肉食恐竜の「全力疾走」より少し遅く、「息切れ中」より速い spd *= mult;
+    this.sprint = I.sprint && !this.exh && this.st > 1 && !this.crouch && I.mz > 0.3 && mult > 0.5 && !this.swim && !this.downed && wcap <= 1;
+    if (this.downed) { mult = Math.min(mult, 0.5); this.crouch = true; } // v11：ダウン中は這うだけ（ジャンプ・ダッシュ不可）
+    let spd = this.swim ? (I.sprint && !this.exh ? 4.2 : 2.8) : this.crouch ? 1.8 : this.sprint ? 7.7 : this.exh ? 3.0 : 4.3;
+    /* v11：TEKの脚甲＝ダッシュがさらに速い（欠片を少し使う） */ if (this.sprint && this.tekOn('legs') && this.tekUse(dt / 12)) { spd *= 1.55; if (Math.random() < dt * 20) G.fx.p(p.x, p.y + 0.2, p.z, rnd(-0.5, 0.5), rnd(0.2, 0.6), rnd(-0.5, 0.5), 0.3, [0.4, 0.95, 1], 0.7, 0.12, true); }
+    this.jetting = !this.swim && !this.onGround && I.jump && this.tekOn('chest') && mult > 0.3 && this.tekUse(dt / 7); if (this.jetting) spd *= 1.45; spd *= mult; // v9：ダッシュは序盤の肉食恐竜の「全力疾走」より少し遅く、「息切れ中」より速い（v11：重量オーバー・ボーラなどの減速がコメントに飲まれていたのを修正）
     if (this.swim && I.sprint && !this.exh && this.moving > 0.5) { this.st -= 6 * dt; this.stamDelay = 1; }
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     let dx = I.mx * -c + I.mz * s, dz = I.mx * s + I.mz * c; const dl = Math.hypot(dx, dz); if (dl > 1) { dx /= dl; dz /= dl; }
@@ -246,15 +282,16 @@ export class Player {
       v.y += (vy - v.y) * Math.min(1, 5 * dt);
     } else {
       v.y -= 22 * dt;
-      if (I.jumpPressed && this.onGround && this.st > 6 && !this.exh && mult > 0.3) { v.y = 7.2; this.st -= 6; this.stamDelay = 1; this.onGround = false; }
+      if (I.jumpPressed && this.onGround && this.st > 6 && !this.exh && mult > 0.3 && !this.downed) { v.y = 7.2; this.st -= 6; this.stamDelay = 1; this.onGround = false; }
+      if (this.jetting) { v.y = Math.min(6.5, v.y + 38 * dt); for (let k = 0; k < 2; k++) G.fx.p(p.x - Math.sin(this.yaw) * 0.25, p.y + 1.1, p.z - Math.cos(this.yaw) * 0.25, rnd(-0.4, 0.4), rnd(-5, -3), rnd(-0.4, 0.4), 0.25, Math.random() < 0.5 ? [0.4, 0.95, 1] : [1, 1, 1], 0.8, rnd(0.1, 0.22), true); if (Math.random() < dt * 12) G.audio && G.audio.play('swoosh', 0.25, 1.6); } /* v11：TEKの胸当て＝ジェット */
     }
     p.x += v.x * dt; p.z += v.z * dt; p.y += v.y * dt;
     // 衝突
     W.collide(p, 0.35); G.build.collide(p, 0.35, p.y + 0.3, p.y + 1.8); G.cr.pushOut(p, 0.4);
     const gr = this.groundAt(p.x, p.z, p.y);
-    if (p.y <= gr) { if (v.y < -15) this.hurt((-v.y - 15) * 6, 0, '落下', true); p.y = gr; v.y = 0; this.onGround = true; }
+    if (p.y <= gr) { if (v.y < -15 && !this.tekOn('chest', true)) this.hurt((-v.y - 15) * 6, 0, '落下', true); p.y = gr; v.y = 0; this.onGround = true; }
     else this.onGround = gr > p.y - 0.15 && v.y <= 0;
-    if (Math.abs(p.x) > 1200 && !this.zone) { p.x = clamp(p.x, -1200, 1200); } if (Math.abs(p.z) > 1200 && !this.zone) p.z = clamp(p.z, -1200, 1200);
+    if (!this.zone) { p.x = clamp(p.x, BOUND.x0, BOUND.x1); p.z = clamp(p.z, BOUND.z0, BOUND.z1); } // v11：広くなった地図の端（以前の±1200mの見えない壁は撤去）
     this.walkPh += this.moving * dt * 1.6;
     // 足音（地面の材質ごと）と、走る時の装備のこすれ
     if (this.onGround && !this.swim && this.moving > 0.8) { this.stepAcc = (this.stepAcc || 0) + this.moving * dt; if (this.stepAcc > (this.sprint ? 1.9 : this.crouch ? 0.9 : 1.45)) { this.stepAcc = 0; G.audio && G.audio.step && G.audio.step(this); } }
@@ -279,7 +316,8 @@ export class Player {
     if (this.bleedT > 0) { this.bleedT -= dt; this.hurt(1.3 * dt, 0, '出血', true); if (Math.random() < dt * 3) G.fx && G.fx.blood && G.fx.blood({ x: this.pos.x, y: this.pos.y + 1, z: this.pos.z }, [0, -1, 0], 2, 0.4); }
     { const depth = SEA - this.pos.y, m = this.mount && G.cr.get(this.mount), deepOk = m && ABIL[m.sp] && ABIL[m.sp].deep; // 深海の水圧（v8）：バシロサウルス・モササウルスなら平気
       if (!this.zone && this.under && depth > 55 && !deepOk) { this.hurt((depth - 50) * 0.18 * dt, 0, '水圧', true); if (!this.prN || G.t - this.prN > 8) { this.prN = G.t; G.ui.notify('深海の水圧で体が締めつけられる！（深海はバシロサウルスかモササウルスで）'); } } }
-    if (this.poisonT > 0) { this.poisonT -= dt; this.hurt(1.6 * dt, 0, '毒', true); } if (this.burnT > 0) { this.burnT -= dt; this.hurt(2.6 * dt, 0, 'やけど', true); } if (this.shockT > 0) this.shockT -= dt;
+    if (this.poisonT > 0) { this.poisonT -= dt; this.hurt(1.6 * dt * (1 - 0.15 * this.hazN()), 0, '毒', true); } if (this.burnT > 0) { this.burnT -= dt; this.hurt(2.6 * dt, 0, 'やけど', true); } if (this.shockT > 0) this.shockT -= dt;
+    if (this.nvOn) { if (!this.tekOn('head') || !this.tekUse(dt / 60)) { this.nvOn = false; G.ui.notify('👁️ 暗視が切れた'); } } /* v11：TEKの兜＝暗視（1分ごとに欠片1つ） */
     this.abyssHT = (this.abyssHT || 0) + dt; if (this.abyssHT > 0.5) { this.abyssHazard(this.abyssHT); this.abyssHT = 0; }
     let fdr = 0.055 * (1 + this.cold * 0.08), war = 0.085 * (1 + this.heat * 0.12);
     if (this.sprint) { fdr += 0.04; war += 0.05; }
@@ -303,6 +341,7 @@ export class Player {
   // ---------- 行動 ----------
   updateActions(dt, I) {
     if (I.hotPressed != null && I.hotPressed !== this.sel) { this.sel = I.hotPressed; this.reloadT = 0; }
+    if (this.scope) { const hi = this.heldItem(); if (!hi || hi.cat !== 'optic' || this.mount) this.scope = 0; }
     if (I.interactPressed) this.interact();
     if (I.reloadPressed) this.cycleAmmo();
     const held = this.held(), it = held ? item(held.id) : null;
@@ -318,6 +357,11 @@ export class Player {
     if (it.cat === 'food') { this.cd = 0.5; this.consume(held); return; }
     if (it.cat === 'water') { this.cd = 0.6; if (held.d > 0.05) { held.d = Math.max(0, held.d - 0.25); this.wa = Math.min(this.maxWa, this.wa + 25); G.audio && G.audio.play('drink'); } else G.ui.notify('水袋が空です。水辺でEで補給'); return; }
     if (it.cat === 'struct') { this.cd = 0.35; G.build.placeGhost(this, held, it); return; }
+    // v11：望遠鏡・双眼鏡（のぞく／戻る）、GPS、C4と起爆装置、クライオポッド
+    if (it.cat === 'optic') { this.cd = 0.25; this.scope = this.scope ? 0 : it.zoom; G.audio && G.audio.play('equip'); return; }
+    if (it.cat === 'gadget') { this.cd = 0.5; if (it.det) G.game.detonate(); else if (it.gps) G.ui.notify(G.ui.gpsText()); return; }
+    if (it.cat === 'c4') { this.cd = 0.8; G.game.placeC4(held); return; }
+    if (it.cat === 'cryo') { this.cd = 1; G.game.useCryo(held); return; }
     if (it.cat === 'armor') { this.equip(held.u); this.cd = 0.3; return; }
   }
   aimRay() { return G.game.aimRay(); }
@@ -367,7 +411,15 @@ export class Player {
     const ammo = item(held.at); held.am--; this.cd = it.cd; this.atkT = 0.3;
     const ray = this.aimRay(); const hand = { x: this.pos.x + Math.cos(this.yaw) * -0.3, y: this.pos.y + 1.45, z: this.pos.z + Math.sin(this.yaw) * 0.3 };
     const tp = G.game.aimPoint(ray, 300); let dx = tp.x - hand.x, dy = tp.y - hand.y, dz = tp.z - hand.z; const l = Math.hypot(dx, dy, dz) || 1;
-    const sp = it.rng || 60; const spread = it.auto ? 0.012 : 0.004;
+    const sp = it.rng || 60; const spread = it.spread || (it.auto ? 0.012 : 0.004);
+    if (it.pellets || it.boom || it.tek) { // v11：ショットガン（散弾）・ロケット弾（爆発）・TEKライフル（光線）
+      const n = it.pellets || 1; dx /= l; dy /= l; dz /= l;
+      for (let k = 0; k < n; k++) { const ex = dx + rnd(-spread, spread), ey = dy + rnd(-spread, spread), ez = dz + rnd(-spread, spread);
+        G.fx.projectile({ x: hand.x, y: hand.y, z: hand.z, vx: ex * sp, vy: ey * sp, vz: ez * sp, g: it.boom ? 1.5 : it.tek ? 0 : 2, dmg: ammo.dmg * it.dmg, tor: 0, owner: G.code, kind: it.boom ? 'rocket' : it.tek ? 'tek' : 'pellet', boom: it.boom || 0 }); }
+      if (it.boom || it.tek) G.game.netFx('tekshot', hand, [+(dx * sp).toFixed(1), +(dy * sp).toFixed(1), +(dz * sp).toFixed(1), it.boom ? 1 : 0], true);
+      G.audio && G.audio.play(it.pellets ? 'shotgun' : it.tek ? 'tek' : 'gun'); if (it.boom) G.game.shake = Math.max(G.game.shake || 0, 0.25);
+      held.d -= 1 / it.dur; if (held.d <= 0) { Inv.removeStack(this.inv, held.u); G.ui.notify(`${it.n} が壊れた`); } return;
+    }
     dx = dx / l + rnd(-spread, spread); dy = dy / l + rnd(-spread, spread); dz = dz / l + rnd(-spread, spread);
     const isStone = held.at === 'stone';
     G.fx.projectile({ x: hand.x, y: hand.y, z: hand.z, vx: dx * sp, vy: dy * sp, vz: dz * sp, g: it.gun ? 2 : 9.8, dmg: (isStone ? it.dmg : ammo.dmg * it.dmg) * (it.gun ? 1 : 1), tor: (isStone ? it.tor : ammo.tor || 0), owner: G.code, kind: it.gun ? (held.at === 'dart_t' ? 'dart' : 'bullet') : isStone ? 'stoneProj' : 'arrow', drop: held.at === 'arrow_s' || held.at === 'arrow_t' ? held.at : null });
@@ -383,6 +435,7 @@ export class Player {
   }
   // ---------- インタラクト ----------
   interact() {
+    if (G.game.revTgt) return; // v11：蘇生中（長押し）は他の物を調べない
     if (this.mount) { this.dismount(); return; }
     const t = G.game.target; if (!t) { if (this.nearWater()) this.drinkWater(); return; }
     G.game.doInteract(t);
@@ -429,7 +482,7 @@ export class Player {
       c.vx = (c.vx || 0) + (fx * tv - (c.vx || 0)) * k; c.vz = (c.vz || 0) + (fz * tv - (c.vz || 0)) * k; }
     else { c.vx = (c.vx || 0) + (fx * spd * move - (c.vx || 0)) * Math.min(1, dt * 4 / heavy); c.vz = (c.vz || 0) + (fz * spd * move - (c.vz || 0)) * Math.min(1, dt * 4 / heavy); }
     if (this.mountDash) { const md = this.mountDash; md.t -= dt; c.vx = fx * md.spd; c.vz = fz * md.spd; if (md.t <= 0) this.mountDash = null; } // 飛びかかり・突進
-    c.x += c.vx * dt; c.z += c.vz * dt; c.spdNow = Math.hypot(c.vx, c.vz);
+    c.x += c.vx * dt; c.z += c.vz * dt; c.spdNow = Math.hypot(c.vx, c.vz); if (!this.zone) { c.x = clamp(c.x, BOUND.x0, BOUND.x1); c.z = clamp(c.z, BOUND.z0, BOUND.z1); } // v11：地図の端
     const gnd = Math.max(W.groundH(c.x, c.z), G.build.groundAt(c.x, c.z, c.y));
     if (sp.fly) {
       // 離陸：脚で地面を蹴り、翼を大きく広げて上昇（最初の2〜3回は激しく羽ばたく：アニメーション側）

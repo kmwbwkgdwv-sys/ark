@@ -2,14 +2,14 @@
 import { G } from './state.js';
 import { openLookEditor } from './charEditor.js';
 const WEATHER_IC = { cloudy: '☁️', rain: '🌧️', storm: '⛈️', fog: '🌫️' };
-import { ITEMS, item, RECIPES, ENGRAMS, PREREQ, SLOTS, SLOT_N, STATIONS } from './data/items.js';
+import { ITEMS, item, RECIPES, ENGRAMS, PREREQ, SLOTS, SLOT_N, STATIONS, STATION_SPEED, stationMatch } from './data/items.js';
 import { SPECIES, calcStats, STAT_KEYS, STAT_N, tameFoodValue, canEat, MAX_TAME_LV, tameXpNeed, speeds, statMul, canLevel, GW, GT, growthStage, incubRange } from './data/species.js';
 import { eggTime } from './creatures.js';
 import { NOTES } from './data/notes.js';
 import { xpNeed, PSTAT, MAX_LV, INV_SLOTS } from './player.js';
 import { BOSS_REQ } from './game.js';
-import { partOf, structName, CONTAINER } from './building.js';
-import { BIOME_N, HALF, SEA } from './world.js';
+import { partOf, structName, CONTAINER, ELEC, NEEDPOW } from './building.js';
+import { BIOME_N, HALF, SEA, MAIN_HALF, OUTER, WS } from './world.js';
 import { fmtCode } from './net.js';
 import * as Inv from './inventory.js';
 import { pict, PICT } from './pict.js';
@@ -99,6 +99,34 @@ export class UI {
     return false;
   }
   // v9：急降下の速度線（騎乗中の本人の画面だけ）
+  // v11：望遠鏡・双眼鏡でのぞいている時：丸い視界と、ねらった生き物の情報（種類・性別・レベル・体力・気絶値）
+  scopeHud(p) {
+    const o = $('#scopeO'); if (!o) return; const on = !!p.scope && !p.mount; o.classList.toggle('on', on); document.body.classList.toggle('scoped', on); if (!on) return;
+    const it = p.heldItem(), rng = (it && it.orng) || 300, ray = G.game.aimRay(); let best = null, bt = 1e9;
+    for (const c of G.cr.list.values()) { if (c.dead || c.rider === G.code) continue; const s = SPECIES[c.sp], sc = G.cr.scaleOf(c), cy = c.y + s.h * sc * 0.5, r = Math.max(s.r, s.h * 0.45) * sc * 1.15;
+      const ox = c.x - ray.o[0], oy = cy - ray.o[1], oz = c.z - ray.o[2], t = ox * ray.d[0] + oy * ray.d[1] + oz * ray.d[2]; if (t < 0 || t > rng + G.game.camDist) continue; const px = ox - ray.d[0] * t, py = oy - ray.d[1] * t, pz = oz - ray.d[2] * t; if (px * px + py * py + pz * pz > r * r) continue; if (t < bt) { bt = t; best = c; } }
+    const el = $('#scopeInfo'); if (!best) { el.innerHTML = `<span class="dim">${it ? esc(it.n) : ''}　×${p.scope}　（${rng}mまで）</span>`; return; }
+    const c = best, s = SPECIES[c.sp], st = calcStats(c), hp = G.isHost ? c.hp / st.hp : (c.hpPct ?? 1), tor = G.isHost ? c.tor / st.tor : (c.torPct ?? 0), d = Math.round(bt - G.game.camDist);
+    const tag = c.tamed ? `<b class="tm">${esc(G.game.nameOf(c.owner))}の${esc(c.name || s.n)}</b>` : c.alpha ? '<b class="al">アルファ</b>' : c.elite ? '<b class="el">✨エリート</b>' : '野生';
+    el.innerHTML = `<div class="sn">${esc(s.n)} ${c.sex === 'M' ? '<span class="m">♂</span>' : '<span class="f">♀</span>'} <b>Lv${c.lv}</b> <small>${tag}・${d}m</small></div><div class="sb"><label>体力</label><i><u style="width:${Math.round(clamp(hp, 0, 1) * 100)}%"></u></i><span>${Math.round(hp * st.hp)} / ${Math.round(st.hp)}</span></div><div class="sb tor"><label>気絶値</label><i><u style="width:${Math.round(clamp(tor, 0, 1) * 100)}%"></u></i><span>${Math.round(tor * st.tor)} / ${Math.round(st.tor)}</span></div>`;
+  }
+  // v11：ダウン中の画面（残り秒数・蘇生の進み・あきらめるボタン）と、仲間を蘇生する時の表示
+  downHud(p) {
+    let o = $('#downO'); if (!o) { o = document.createElement('div'); o.id = 'downO'; o.innerHTML = `<div class="dt"></div><div class="dsub"></div><div class="dbar"><i></i></div><div class="dbtns"><button class="gu">🏳️ あきらめる（長押し）<i></i></button><span class="gc"><b>本当にあきらめますか？</b><button class="yes">あきらめる</button><button class="no">やめる</button></span></div>`; $('#hud') ? $('#hud').appendChild(o) : document.body.appendChild(o);
+      const gu = o.querySelector('.gu'), gc = o.querySelector('.gc'); let t0 = 0, raf = 0, moved = false;
+      const stop = () => { cancelAnimationFrame(raf); raf = 0; gu.querySelector('i').style.width = '0'; };
+      const step = () => { const k = (performance.now() - t0) / 1500; gu.querySelector('i').style.width = Math.min(100, k * 100) + '%'; if (k >= 1) { stop(); G.player.giveUp(); return; } raf = requestAnimationFrame(step); };
+      gu.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); t0 = performance.now(); moved = false; stop(); raf = requestAnimationFrame(step); });
+      gu.addEventListener('pointerup', (e) => { e.stopPropagation(); const short = performance.now() - t0 < 400; stop(); if (short) gc.classList.add('on'); });
+      gu.addEventListener('pointerleave', stop); gu.addEventListener('pointercancel', stop);
+      o.querySelector('.yes').addEventListener('click', (e) => { e.stopPropagation(); gc.classList.remove('on'); G.player.giveUp(); });
+      o.querySelector('.no').addEventListener('click', (e) => { e.stopPropagation(); gc.classList.remove('on'); }); }
+    const d = p.downed; o.classList.toggle('on', !!d); document.body.classList.toggle('downed', !!d); if (!d) { o.querySelector('.gc').classList.remove('on'); }
+    if (d) { const n = Object.keys(d.revs).length; o.querySelector('.dt').textContent = `🩸 ダウン中　残り ${Math.max(0, Math.ceil(d.t))} 秒`; o.querySelector('.dsub').textContent = n ? `💚 ${Object.keys(d.revs).map(k => G.game.nameOf(k)).join('・')} が蘇生中…${n >= 2 ? '（2人で1.5倍）' : ''}` : 'はって移動できる。仲間がそばで✋（E）長押しで蘇生（その間タイマー停止）'; o.querySelector('.dbar i').style.width = Math.round(d.prog * 100) + '%'; }
+    const rt = G.game.revTgt, rp = $('#revP') || (() => { const e = document.createElement('div'); e.id = 'revP'; e.innerHTML = '<span></span><div class="dbar"><i></i></div>'; ($('#hud') || document.body).appendChild(e); return e; })();
+    rp.classList.toggle('on', !!rt); if (rt) { const pr = rt.dn ? rt.dn[1] : 0; rp.querySelector('span').textContent = `💚 ${rt.name || ''} を蘇生：✋（E）を長押し${p.inv.some(q => q.id === 'medbrew') ? '（医療用ブリューで体力50%）' : ''}`; rp.querySelector('.dbar i').style.width = pr + '%'; }
+  }
+  gpsHud(p) { const el = $('#gpsHud'); if (!el) return; const on = Inv.count(p.inv, 'gps') > 0; el.style.display = on ? '' : 'none'; if (on) el.textContent = G.game.gpsText(); }
   speedFx(k) { const el = this._sfx || (this._sfx = $('#speedfx')); if (!el) return; const v = k < 0.05 ? 0 : Math.min(1, k); if (Math.abs((this._sfxV || 0) - v) < 0.03) return; this._sfxV = v; el.style.opacity = v.toFixed(2); }
   // ---------- v9：スポットピン ----------
   showPinMenu(at = null, fromMap = false) {
@@ -135,12 +163,13 @@ export class UI {
     if (k.map) { if (this.open && this.open.kind === 'map') this.close(); else this.openPanel('map'); }
     if (k.journal) { if (this.open && this.open.kind === 'journal') this.close(); else this.openPanel('journal'); }
     if (k.party) { if (this.open && this.open.kind === 'party') this.close(); else this.openPanel('party'); }
-    if (!this.open && this.modal.classList.contains('hidden')) { if (k.whistle) this.showWhistle(); if (k.wFollow) G.game.whistle('follow'); if (k.wStay) G.game.whistle('stay'); if (k.wAttack) G.game.whistle('attack'); }
+    if (!this.open && this.modal.classList.contains('hidden')) { if (k.whistle) this.showWhistle(); if (k.nv) G.player.toggleNV(); if (k.wStay) G.game.whistle('stay'); if (k.wAttack) G.game.whistle('attack'); }
     if (k.skills) { if (this.open && this.open.kind === 'inv' && (this.tab === 'eng' || this.tab === 'stat')) this.close(); else this.openPanel('inv', { tab: G.player.pts > 0 ? 'stat' : 'eng' }); }
     if (k.chat && !this.open) { if (this.chatOpen) this.closeChatHud(); else this.openChatHud(); } // v9：画面の左下のチャット窓
     if (k.pin && this.modal.classList.contains('hidden')) { if (this.open && this.open.kind === 'map') { this.notify('地図の上をタップすると、その場所にピンを置けます'); } else if (!this.open) this.showPinMenu(); }
   }
   openPanel(kind, data = {}) {
+    if (G.player && G.player.downed && ['inv', 'creature'].includes(kind)) { this.notify('ダウン中は持ち物を開けません'); return; } // v11
     this._wasOpen = !!this.open; this.open = { kind, ...data }; document.body.classList.add('panelOpen'); if (!this._hist) { try { history.pushState({ p: 1 }, ''); this._hist = true; } catch { } } this.sel = null; if (kind === 'inv' && !data.keepTab) this.tab = data.tab || 'inv';
     this.panel.classList.remove('hidden'); G.input.uiBlock = true; if (document.pointerLockElement) document.exitPointerLock();
     this.render(); G.audio && G.audio.play(this._wasOpen ? 'tab' : 'uiOpen');
@@ -172,7 +201,17 @@ export class UI {
   showWhistle() {
     const B = [['follow', 'follow', 'ついてこい'], ['stay', 'stay', '待機'], ['attack', 'attack', '攻撃しろ'], ['wander', 'wander', 'うろつけ'], ['aggressive', 'aggressive', '攻撃的'], ['neutral', 'neutral', '中立'], ['passive', 'passive', '受動']];
     const h = this.wheelHtml('口笛', '近く45mの仲間全員', B.map(([c, ic, n]) => ({ ic, n, attr: `data-a="whistle" data-c="${c}"` })));
-    this.modalHtml(`<div class="arkWheelBox">${h}<p class="sub">PC：T＝ついてこい／H＝待機／U＝攻撃（見ている1体だけに命令）／X＝このホイール</p><button data-a="modalClose" class="mini">閉じる</button></div>`); this.modal.firstChild.classList.add('wheelModal');
+    this.modalHtml(`<div class="arkWheelBox">${h}<p class="sub">T／📣を短く押す＝ねらった1体を呼び戻す（野生をねらえば仲間が攻撃）・長押し＝その1体の命令ホイール／PC：H＝待機／U＝攻撃／X＝このホイール</p><button data-a="modalClose" class="mini">閉じる</button></div>`); this.modal.firstChild.classList.add('wheelModal');
+  }
+  // v11：遠くの1体への個別の命令ホイール（T／📣の長押し）
+  showRemoteWheel(c) {
+    const s = SPECIES[c.sp]; const o = (ic, n, c2, v, on) => ({ ic, n, on, attr: `data-a="wh1" data-rm="1" data-id="${c.id}" data-c="${c2}"${v != null ? ` data-v="${v}"` : ''}` });
+    const L = [o('follow', 'ついてこい', 'follow', null, c.cmd === 'follow'), o('stay', 'ここで待て', 'stay', null, c.cmd === 'stay'), o('wander', 'うろつく', 'wander', null, c.cmd === 'wander')];
+    if (!c.baby) L.push(o('attack', '近くの敵を攻撃', 'atkNear'));
+    L.push(o('passive', '受動', 'aggr', 'passive', c.aggr === 'passive'), o('neutral', '中立', 'aggr', 'neutral', c.aggr === 'neutral'), o('aggressive', '攻撃的', 'aggr', 'aggressive', c.aggr === 'aggressive'));
+    const d = Math.round(Math.hypot(c.x - G.player.pos.x, c.z - G.player.pos.z));
+    const h = this.wheelHtml(`📣 ${esc(c.name || s.n)}`, `${s.n} Lv${c.lv}<br>${d}m先`, L);
+    this.modalHtml(`<div class="arkWheelBox">${h}<p class="sub">ねらった1体だけに命令（T／📣：短く押す＝呼び戻す・長押し＝このホイール）</p><button data-a="modalClose" class="mini">閉じる</button></div>`); this.modal.firstChild.classList.add('wheelModal');
   }
   // 自分の恐竜を調べたとき：ARKの長押しメニューのような命令ホイール
   showDinoWheel(c) {
@@ -209,16 +248,18 @@ export class UI {
     h += `</div></div>${first ? '<p class="sub">★が多いほど危険です。最初は「やさしい」海岸がおすすめ。素手で木を叩いて「わら」と「木材」、茂みでEを押して「繊維」と「ベリー」を集めよう。</p>' : '<p class="sub">持ち物は倒れた場所のバッグ（緑の光）に残っています。</p>'}`;
     this.modalHtml(h); this.spawnMarks = marks; this.spawnHi = null;
     const box = this.modal.querySelector('.spawnList'); if (box) { const hi = (e) => { const b = e.target.closest('[data-mk]'); this.spawnHi = b ? b.dataset.mk : null; this.drawSpawnMap(); }; box.addEventListener('pointerover', hi); box.addEventListener('focusin', hi); box.addEventListener('touchstart', hi, { passive: true }); }
-    const cv = this.modal.querySelector('#spawnC'); if (cv) cv.addEventListener('click', (e) => { const r = cv.getBoundingClientRect(), S = cv.width, sc = S / (HALF * 2), mx = (e.clientX - r.left) / r.width * S, my = (e.clientY - r.top) / r.height * S; let best = null, bd = 26;
-      for (const m of this.spawnMarks) { const d = Math.hypot((m.x + HALF) * sc - mx, (m.z + HALF) * sc - my); if (d < bd) { bd = d; best = m; } }
+    const cv = this.modal.querySelector('#spawnC'); if (cv) cv.addEventListener('click', (e) => { const SH = this.spawnSH(), r = cv.getBoundingClientRect(), S = cv.width, sc = S / (SH * 2), mx = (e.clientX - r.left) / r.width * S, my = (e.clientY - r.top) / r.height * S; let best = null, bd = 26;
+      for (const m of this.spawnMarks) { const d = Math.hypot((m.x + SH) * sc - mx, (m.z + SH) * sc - my); if (d < bd) { bd = d; best = m; } }
       if (best) { this.spawnHi = best.key; this.drawSpawnMap(); const b = this.modal.querySelector(`[data-mk="${best.key}"]`); if (b) { b.scrollIntoView({ block: 'nearest' }); b.classList.add('pick'); setTimeout(() => b.classList.remove('pick'), 900); } } });
     const step = () => { if (!this.modal.querySelector('#spawnC')) return; const more = this.mapBlocks == null || this.mapBlocks.length > 0; this.mapCanvas(); this.drawSpawnMap(); if (more) requestAnimationFrame(step); }; step(); // 地図は少しずつ描き上がる
   }
+  // v11：目覚める場所の地図は、外側の島にベッドがなければ本島のまわりだけを大きく映す
+  spawnSH() { const M = MAIN_HALF * 1.12; return (this.spawnMarks || []).some(m => Math.abs(m.x) > M * 0.95 || Math.abs(m.z) > M * 0.95) ? HALF : M; }
   drawSpawnMap() {
-    const cv = this.modal.querySelector('#spawnC'); if (!cv || !this.spawnMarks) return; const ctx = cv.getContext('2d'), S = cv.width, sc = S / (HALF * 2);
-    if (this.mapCv) ctx.drawImage(this.mapCv, 0, 0, S, S);
+    const cv = this.modal.querySelector('#spawnC'); if (!cv || !this.spawnMarks) return; const ctx = cv.getContext('2d'), S = cv.width, SH = this.spawnSH(), sc = S / (SH * 2);
+    if (this.mapCv) { const ms = this.mapCv.width, k = ms / (HALF * 2), sx0 = (HALF - SH) * k, sw = SH * 2 * k; ctx.drawImage(this.mapCv, sx0, sx0, sw, sw, 0, 0, S, S); }
     ctx.font = 'bold 15px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    for (const m of this.spawnMarks) { const x = (m.x + HALF) * sc, y = (m.z + HALF) * sc, hi = m.key === this.spawnHi, r = hi ? 22 : 16;
+    for (const m of this.spawnMarks) { const x = (m.x + SH) * sc, y = (m.z + SH) * sc, hi = m.key === this.spawnHi, r = hi ? 22 : 16;
       if (hi) { ctx.beginPath(); ctx.arc(x, y, r + 7, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2; ctx.stroke(); }
       ctx.beginPath(); if (m.bed) ctx.rect(x - r, y - r, r * 2, r * 2); else ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = m.col; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#0b1a20'; ctx.stroke();
       ctx.fillStyle = '#0b1a20'; ctx.font = `bold ${m.n.length > 1 ? 15 : 20}px sans-serif`; ctx.fillText(m.n, x, y + 1); }
@@ -234,12 +275,12 @@ export class UI {
     if (cell && !b) { const src = cell.dataset.src; this.sel && this.sel.u === cell.dataset.u && this.sel.src === src ? (this.itemSnd(), this.quickMove()) : (this.sel = { u: cell.dataset.u, src }, this.itemSnd(0.6)); this.render(); return; }
     if (!b) { if (e.target === this.modal || (e.target.classList && e.target.classList.contains('arkWheelBox'))) { if (this.modal.querySelector('.wheel')) { this.modal.classList.add('hidden'); if (!this.open) G.input.uiBlock = false; } } return; }
     const a = b.dataset.a, d = b.dataset, p = G.player, o = this.open;
-    if (['move', 'moveAll', 'takeAll', 'hot', 'drop', 'unequip', 'use', 'feed', 'feedId', 'sort'].includes(a)) this.itemSnd(); else if (a === 'tab') G.audio && G.audio.play('tab'); else if (a !== 'close' && a !== 'craft') G.audio && G.audio.play('click');
+    if (['move', 'moveAll', 'takeAll', 'takeType', 'moveN', 'hot', 'drop', 'unequip', 'use', 'feed', 'feedId', 'sort'].includes(a)) this.itemSnd(); else if (a === 'tab') G.audio && G.audio.play('tab'); else if (a !== 'close' && a !== 'craft') G.audio && G.audio.play('click');
     const cont = o && o.cont;
     switch (a) {
       case 'close': this.close(); return;
       case 'modalClose': this.modal.classList.add('hidden'); if (!this.open) G.input.uiBlock = false; return;
-      case 'wh1': { const c = G.cr.get(d.id); this.modal.classList.add('hidden'); if (!this.open) G.input.uiBlock = false; if (!c) return;
+      case 'wh1': { const c = G.cr.get(d.id); this.modal.classList.add('hidden'); if (!this.open) G.input.uiBlock = false; if (!c) return; if (d.rm) G.game.cmdFx(c, { follow: 'ついてこい', stay: '待て', wander: 'うろつけ', atkNear: '攻撃！', aggr: { passive: '受動', neutral: '中立', aggressive: '攻撃的' }[d.v] }[d.c] || '');
         if (d.c === 'ride') G.cr.tryMount(c); else if (d.c === 'inv') this.openPanel('inv', { cont: { k: 'dino', id: c.id }, tab: 'cont' }); else if (d.c === 'stat') this.openCreature(c);
         else if (d.c === 'name') { const n = prompt('名前を入力', c.name); if (n != null) G.cr.command(c, 'name', n); }
         else if (d.c === 'care') { this.careBaby(c); return; }
@@ -256,7 +297,8 @@ export class UI {
       case 'tab': this.tab = d.t; this.sel = null; break;
       case 'goPanel': this.openPanel(d.k); return;
       case 'engF': this.engF = d.f; break;
-      case 'engOnly': this.engOnly = !this.engOnly; break;
+      case 'engOnly': this.engTab = this.engTab === 'can' ? 'all' : 'can'; break;
+      case 'engTab': this.engTab = d.t; break;
       case 'use': { const s = this.selStack(); if (!s) break; const it = item(s.id), bp = it.bp || (s.x && s.x.bp); if (bp) { for (const o of bp) p.eng.add(o); Inv.removeStack(p.inv, s.u, 1); this.notify(`設計図を使った：${bp.map(o => item(o).n).join('・')}を作れるようになった`, 'lv'); G.audio && G.audio.play('unlock'); } else if (it.cat === 'armor') p.equip(s.u); else if (it.cat === 'food') p.consume(s); else if (it.cat === 'water') { if (s.d > 0.05) { s.d = Math.max(0, s.d - 0.25); p.wa = Math.min(p.maxWa, p.wa + 25); } } break; }
       case 'hot': { const s = this.selStack(); if (s && this.sel.src === 'p') p.setHot(+d.i, s.u); this.renderHotbar(true); break; }
       case 'drop': { const s = this.selStack(); if (s && this.sel.src === 'p') { p.drop(s.u, d.all ? null : 1); if (!p.inv.find(x => x.u === s.u)) this.sel = null; } break; }
@@ -264,12 +306,14 @@ export class UI {
       case 'move': this.quickMove(d.all ? null : 1); break;
       case 'moveAll': this.moveAll(); break;
       case 'takeAll': this.takeAll(); break;
+      case 'takeType': this.moveType(d.id || (this.selStack() || {}).id, d.dir === 'in' ? 'in' : 'out'); break; /* v11：1つの種類だけ出し入れ */
+      case 'moveN': this.quickMove(+d.n); break;
       case 'sort': Inv.sortInv(p.inv); break;
-      case 'craft': { const r = RECIPES[+d.r]; const n = d.n === 'max' ? 999 : +d.n; if (cont && cont.k === 'st') { const s = G.build.st.get(cont.id); if (!s) break; if (['cookpot', 'fab'].includes(s.t) && !s.on) { this.notify('火を点けて（電源を入れて）ください'); break; } const made = p.craft(r, n, s.inv, cont.id); if (made) G.game.netStructUpdate(cont.id, { inv: Inv.serialize(s.inv) }); } else p.craft(r, n); break; }
+      case 'craft': { const r = RECIPES[+d.r]; const n = d.n === 'max' ? 999 : +d.n; if (cont && cont.k === 'st') { const s = G.build.st.get(cont.id); if (!s) break; if (['cookpot', 'fab', 'iforge'].includes(s.t) && !s.on) { this.notify('火を点けて（電源を入れて）ください'); break; } if (s.t === 'chem' && !G.build.powered(s)) { this.notify('⚡ 化学実験台には電気が必要です（30m以内に動いている発電機）'); break; } const made = p.craft(r, n, s.inv, cont.id, STATION_SPEED[s.t] || 1); if (made) G.game.netStructUpdate(cont.id, { inv: Inv.serialize(s.inv) }); } else p.craft(r, n); break; }
       case 'learn': if (p.learn(d.o)) { this.engFx = d.o; this.engSel = d.o; } break;
       case 'engSel': if (this.engSel === d.o && this._engTap && performance.now() - this._engTap < 380 && this.engState(ENGRAMS.find(r => r.out === d.o) || {}) === 'c') { if (p.learn(d.o)) this.engFx = d.o; } this.engSel = d.o; this.engHover = null; this._engTap = performance.now(); break;
       case 'stat': p.levelStat(d.k); break;
-      case 'toggleOn': { const s = G.build.st.get(cont ? cont.id : o.id); if (!s) break; if (!s.on && !G.build.hasFuel(s)) { this.notify('燃料がありません（' + (s.t === 'fab' ? 'ガソリン' : '木材・わら・スパークパウダー') + '）'); break; } G.game.netStructUpdate(cont ? cont.id : o.id, { on: !s.on }); break; }
+      case 'toggleOn': { const s = G.build.st.get(cont ? cont.id : o.id); if (!s) break; const pwd = G.build.powered(s); if (!s.on && NEEDPOW.has(s.t) && !pwd) this.notify('⚡ 電気が来ていません（30m以内に動いている発電機が必要）。電気が来たら動きます'); if (!s.on && !NEEDPOW.has(s.t) && !pwd && !G.build.hasFuel(s)) { this.notify('燃料がありません（' + (['fab', 'fridge', 'gen', 'iforge', 'igrill'].includes(s.t) ? 'ガソリン' : '木材・わら・スパークパウダー') + '）'); break; } G.game.netStructUpdate(cont ? cont.id : o.id, { on: !s.on }); break; }
       case 'demolish': if (confirm('取り壊しますか？（素材の半分が戻ります）')) { G.build.demolish(cont ? cont.id : o.id); this.close(); return; } break;
       case 'feed': { const c = G.cr.get(cont.id); const s = this.selStack(); if (c && s && this.sel.src === 'p') { const n = d.all ? s.q : 1; G.cr.feed(c, [{ ...s, q: n, u: s.u }]); } break; }
       case 'feedId': { const c = G.cr.get(cont.id); const st = p.inv.find(x => x.id === d.id); if (c && st) G.cr.feed(c, [{ ...st, q: d.all ? st.q : 1 }]); break; }
@@ -327,6 +371,23 @@ export class UI {
     else if (c.k === 'drop') { const dr = G.build.drops.get(c.id); for (const s of [...dr.items]) p.giveStack(s); G.game.netDropUpdate(c.id, []); this.close(); }
     else { const cr = G.cr.get(c.id); if (cr) for (let i = inv.length - 1; i >= 0; i--) G.cr.take(cr, i, inv[i].q); }
   }
+  // v11：同じ種類のアイテムだけを、まとめて取り出す（out）／入れる（in）
+  moveType(id, dir = 'out') {
+    const c = this.open && this.open.cont; if (!c || !id) return; const p = G.player; let n = 0;
+    if (dir === 'out') {
+      const inv = this.contInv(); if (!inv) return;
+      if (c.k === 'st') { const st = G.build.st.get(c.id); if (!st) return; for (const s of st.inv.filter(x => x.id === id)) { const m = Inv.removeStack(st.inv, s.u); if (m) { n += m.q; p.giveStack(m); } } G.game.netStructUpdate(c.id, { inv: Inv.serialize(st.inv) }); }
+      else if (c.k === 'drop') { const dr = G.build.drops.get(c.id); if (!dr) return; for (const s of dr.items.filter(x => x.id === id)) { const m = Inv.removeStack(dr.items, s.u); if (m) { n += m.q; p.giveStack(m); } } G.game.netDropUpdate(c.id, dr.items); if (!dr.items.length) { this.close(); } }
+      else { const cr = G.cr.get(c.id); if (cr) for (let i = inv.length - 1; i >= 0; i--) if (inv[i].id === id) { n += inv[i].q; G.cr.take(cr, i, inv[i].q); } }
+    } else {
+      const list = p.inv.filter(x => x.id === id); if (!list.length) return;
+      if (c.k === 'st') { const st = G.build.st.get(c.id); if (!st) return; for (const s of list) { if (st.inv.length >= CONTAINER[st.t] && !st.inv.some(x => x.id === s.id)) { this.notify('いっぱいです'); break; } const m = Inv.removeStack(p.inv, s.u); if (m) { n += m.q; Inv.addStack(st.inv, m); } } G.game.netStructUpdate(c.id, { inv: Inv.serialize(st.inv) }); }
+      else if (c.k === 'dino') { const cr = G.cr.get(c.id); if (cr) { n = list.reduce((a, s) => a + s.q, 0); G.cr.feed(cr, list.map(s => ({ ...s }))); } }
+      else if (c.k === 'drop') { const dr = G.build.drops.get(c.id); if (!dr) return; for (const s of list) { const m = Inv.removeStack(p.inv, s.u); if (m) { n += m.q; dr.items.push(m); } } G.game.netDropUpdate(c.id, dr.items); }
+    }
+    if (n) this.notify(`${item(id).n} ×${n} を${dir === 'out' ? '取り出した' : '入れた'}`);
+    this.sel = null;
+  }
   moveAll() {
     const c = this.open && this.open.cont; if (!c) return; const p = G.player;
     const movable = p.inv.filter(s => !p.hot.includes(s.u)); if (!movable.length) return;
@@ -354,19 +415,19 @@ export class UI {
     const spoil = s.s != null && it.sp ? `<i class="spoil" style="width:${(s.s / it.sp * 100).toFixed(0)}%"></i>` : '';
     return `<div class="cell${sel ? ' sel' : ''}" data-u="${s.u}" data-src="${src}" title="${esc(stackName(s))}"><span class="ic">${iconHTML(s.id)}</span>${s.q > 1 ? `<span class="q">${s.q}</span>` : ''}${s.am ? `<span class="am">${s.am}</span>` : ''}${hot >= 0 ? `<span class="hk">${(hot + 1) % 10}</span>` : ''}${dur}${spoil}</div>`;
   }
-  // インベントリ：左＝所持品（検索）／中央＝3Dキャラクターと装備・ステータス／右＝収納箱・恐竜の持ち物 or クラフト
+  // インベントリ：左＝所持品（検索）／右＝収納箱・恐竜の持ち物 or クラフト（装備はステータス画面）
   rInv() {
     const p = G.player, o = this.open, cont = o.cont; const W = p.weight, MW = p.maxWt;
     const tabs = cont ? [['cont', this.contTitle()], ['craft', 'クラフト']] : [['inv', 'インベントリ'], ['eng', `スキルボード${G.player.learnableCount() ? ' ●' : ''}`], ['stat', `ステータス${G.player.pts ? ' +' + G.player.pts : ''}`]];
-    if (cont && cont.k !== 'st') tabs.pop(); if (cont && cont.k === 'st') { const st = G.build.st.get(cont.id); if (!st || !RECIPES.some(r => r.st === st.t && r.ep >= 0 && st.t !== 'campfire' && st.t !== 'forge')) tabs.pop(); }
+    if (cont && cont.k !== 'st') tabs.pop(); if (cont && cont.k === 'st') { const st = G.build.st.get(cont.id); if (!st || st.t === 'campfire' || st.t === 'forge' || st.t === 'igrill' || !RECIPES.some(r => stationMatch(st.t, r) && r.ep >= 0)) tabs.pop(); }
     if (this.tab === 'craft' && !cont) this.tab = 'inv';
     if (!tabs.some(t => t[0] === this.tab)) this.tab = tabs[0][0];
     const q = (this.q || '').trim().toLowerCase(), three = this.tab !== 'eng' && this.tab !== 'stat';
     let h = `<div class="phead">${tabs.map(([k, n]) => `<button data-a="tab" data-t="${k}" class="${this.tab === k ? 'on' : ''}">${n}</button>`).join('')}${three ? `<input id="invSearch" class="isearch" placeholder="🔍 検索" value="${esc(this.q || '')}" autocomplete="off">` : ''}${cont && (cont.k === 'dino') ? '<button data-a="back">◀ 戻る</button>' : ''}<button data-a="close" class="x">✕</button></div>`;
     if (!three) { h += `<div class="pbody ${this.tab === 'eng' ? 'engFull' : 'two'}">`; if (this.tab === 'stat') h += `<div class="col">${this.rCharCol()}</div><div class="col right scrollKeep2">${this.rStats()}</div>`; else h += this.rEng(); return h + `</div>`; }
     const inv = q ? p.inv.filter(s => item(s.id).n.toLowerCase().includes(q)) : p.inv;
-    h += `<div class="pbody three"><div class="col c3l"><div class="ctitle">所持品 <span class="${W > MW ? 'bad' : ''}">${W.toFixed(1)} / ${MW} kg</span><span class="dim" title="80枠・重量の上限の2倍を超えた分は足元のバッグへ"> ${p.inv.length}/${INV_SLOTS}枠</span><button data-a="sort" class="mini">整理</button></div><div class="grid scrollKeep">${inv.map(s => this.cell(s, 'p')).join('') || `<div class="empty">${q ? '見つかりません' : '空っぽ'}</div>`}</div>${this.actionBar()}</div>`;
-    h += `<div class="col c3m">${this.rCharCol()}</div>`;
+    /* v11：装備欄はステータス画面だけに表示（インベントリは所持品＋クラフト/収納の2列） */
+    h += `<div class="pbody three inv2"><div class="col c3l"><div class="ctitle">所持品 <span class="${W > MW ? 'bad' : ''}">${W.toFixed(1)} / ${MW} kg</span><span class="dim" title="80枠・重量の上限の2倍を超えた分は足元のバッグへ"> ${p.inv.length}/${INV_SLOTS}枠</span><button data-a="sort" class="mini">整理</button></div><div class="grid scrollKeep">${inv.map(s => this.cell(s, 'p')).join('') || `<div class="empty">${q ? '見つかりません' : '空っぽ'}</div>`}</div>${this.actionBar()}</div>`;
     h += `<div class="col c3r scrollKeep2">${cont ? (this.tab === 'craft' ? this.rCraft() : this.rCont()) : this.rCraft()}</div></div>`;
     return h;
   }
@@ -387,13 +448,13 @@ export class UI {
     const p = G.player, it = item(s.id), src = this.sel.src, cont = this.open.cont; let h = `<div class="abar"><div class="iname">${iconHTML(s.id)} ${esc(stackName(s))}${s.d != null && it.cat !== 'water' ? ` <small>耐久${Math.round(s.d * 100)}%</small>` : ''}${s.q > 1 ? ' ×' + s.q : ''} <small>${it.w ? (it.w * s.q).toFixed(1) + 'kg' : ''}${it.arm ? ` 防御${it.arm}` : ''}${it.hypo ? ` 耐寒${it.hypo}` : ''}${it.hyper ? ` 耐暑${it.hyper}` : ''}${it.dmg && it.cat === 'tool' ? ` 攻撃${it.dmg}` : ''}${it.fd ? ` 食料+${it.fd}` : ''}${s.s != null && it.sp ? ` 腐敗まで${fmtT(s.s)}` : ''}</small></div>`;
     if (src === 'p') {
       const bpx = it.bp || (s.x && s.x.bp); if (['food', 'armor', 'water'].includes(it.cat) || bpx) h += `<button data-a="use">${bpx ? '設計図を使う' : it.cat === 'armor' ? '装備' : it.cat === 'water' ? '飲む' : '食べる'}</button>`;
-      if (cont) { if (cont.k === 'tame') h += `<button data-a="feed">1個入れる</button><button data-a="feed" data-all="1">全部入れる</button>`; else h += `<button data-a="move" data-all="1">移す</button>${s.q > 1 ? '<button data-a="move">1個移す</button>' : ''}`; }
+      if (cont) { if (cont.k === 'tame') h += `<button data-a="feed">1個入れる</button><button data-a="feed" data-all="1">全部入れる</button>`; else { const tot = Inv.count(p.inv, s.id); h += `<button data-a="move" data-all="1">移す</button>${s.q > 1 ? '<button data-a="move">1個移す</button>' : ''}${s.q > 10 ? '<button data-a="moveN" data-n="10">10個移す</button>' : ''}${tot > s.q ? `<button data-a="takeType" data-dir="in" data-id="${s.id}">この種類を全部（${tot}）</button>` : ''}`; } }
       // v7.1：ホットバーの10マスをそのまま並べ、タップした所に入れる（入っている物のアイコンも見える）
       h += `<div class="hotsel"><span class="hl">ホットバーに入れる（マスをタップ）</span><div class="hrow">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((n, i) => { const hu = p.hot[i], hs = hu ? p.inv.find(x => x.u === hu) || Object.values(p.eq).find(x => x && x.u === hu) : null;
         return `<button data-a="hot" data-i="${i}" class="hsl${hu && hu === s.u ? ' on' : ''}"><small>${n}</small>${hs ? iconHTML(hs.id) : ''}</button>`; }).join('')}</div></div>`;
       if (it.cat === 'food' || it.cat === 'water') h += `<div class="ahint">${it.cat === 'food' ? '食べ物' : '飲み物'}はここの「${it.cat === 'water' ? '飲む' : '食べる'}」か、ホットバーに入れて選び、攻撃ボタン（右下の大きいボタン）を押しても${it.cat === 'water' ? '飲め' : '食べられ'}ます${it.cookTo ? '。生のままより、たき火で焼くと回復が多く腐りにくい' : ''}</div>`;
       h += `<button data-a="drop" class="mini">1個捨てる</button><button data-a="drop" data-all="1" class="mini">全部捨てる</button>`;
-    } else h += `<button data-a="move" data-all="1">取る</button>${s.q > 1 ? '<button data-a="move">1個取る</button>' : ''}`;
+    } else { const tot = Inv.count(this.contInv() || [], s.id); h += `<button data-a="move" data-all="1">この山を取る</button>${s.q > 1 ? '<button data-a="move">1個取る</button>' : ''}${s.q > 10 ? '<button data-a="moveN" data-n="10">10個</button>' : ''}${s.q > 3 ? `<button data-a="moveN" data-n="${Math.floor(s.q / 2)}">半分</button>` : ''}${tot > s.q ? `<button data-a="takeType" data-id="${s.id}">この種類を全部（${tot}）</button>` : ''}`; }
     return h + '</div>';
   }
   rEquip() {
@@ -406,7 +467,7 @@ export class UI {
   rCraft() {
     const p = G.player, cont = this.open.cont; let st = null, src = p.inv, stType = null;
     if (cont && cont.k === 'st') { st = G.build.st.get(cont.id); src = st ? st.inv : []; stType = st ? st.t : null; }
-    const q = (this.q || '').trim().toLowerCase(); let list = RECIPES.map((r, i) => ({ r, i })).filter(({ r }) => (stType ? r.st === stType : !r.st) && p.knows(r) && (!q || item(r.out).n.toLowerCase().includes(q)));
+    const q = (this.q || '').trim().toLowerCase(); let list = RECIPES.map((r, i) => ({ r, i })).filter(({ r }) => stationMatch(stType, r) && p.knows(r) && (!q || item(r.out).n.toLowerCase().includes(q)));
     const seen = new Set(); list = list.filter(({ r }) => { const k = r.out + JSON.stringify(r.req); if (seen.has(k)) return false; seen.add(k); return true; });
     let h = `<div class="ctitle">${stType ? STATIONS[stType] + 'で作る（この中の素材を使用）' : 'インベントリで作る'}</div>`;
     if (p.queue.length) h += `<div class="queue">作成中：${p.queue.slice(0, 6).map(q => iconHTML(q.r.out)).join(' ')} ${p.queue.length > 6 ? '…' : ''} <small>${p.queue[0].left.toFixed(1)}秒</small></div>`;
@@ -418,20 +479,20 @@ export class UI {
     return h;
   }
   // ---- スキルボード（エングラム）：上部にレベル・EP・検索・分類、中央にレベル別のグリッド、右に詳細と「習得」 ----
-  engCat(r) { const it = item(r.out), id = r.out; if (it.cat === 'saddle') return 'saddle'; if (it.cat === 'armor') return 'armor'; if (['spear', 'club', 'sword'].includes(id) || ['melee', 'ranged', 'throw', 'ammo'].includes(it.cat)) return 'weapon'; if (it.cat === 'tool' || it.cat === 'water') return 'tool'; if (it.cat === 'food') return 'cook'; if (it.cat === 'struct') return /^st_(thatch|wood|stone|metal)_/.test(id) ? 'build' : 'station'; return 'misc'; }
+  engCat(r) { const it = item(r.out), id = r.out; if (it.cat === 'saddle') return 'saddle'; if (it.cat === 'armor') return 'armor'; if (['spear', 'club', 'sword', 'det'].includes(id) || ['melee', 'ranged', 'throw', 'ammo', 'c4'].includes(it.cat)) return 'weapon'; if (['tool', 'water', 'optic', 'gadget', 'cryo'].includes(it.cat)) return 'tool'; if (it.cat === 'food') return 'cook'; if (it.cat === 'struct') return /^st_(thatch|wood|stone|metal)_/.test(id) ? 'build' : 'station'; return 'misc'; }
   engState(r) { const p = G.player; if (p.eng.has(r.out)) return 'k'; if (p.lvl < r.lv) return 'l'; if ((PREREQ[r.out] || []).some(q => !p.eng.has(q))) return 'q'; return p.ep >= r.ep ? 'c' : 'p'; }
   rEng() {
-    const p = G.player, f = this.engF || 'all', only = !!this.engOnly, q = (this.engQ || '').trim().toLowerCase();
+    const p = G.player, f = this.engF || 'all', tab = this.engTab || 'all', q = (this.engQ || '').trim().toLowerCase();
     const CATS = [['all', 'すべて', 'c_all'], ['tool', '道具', 'c_tool'], ['weapon', '武器', 'c_weapon'], ['armor', '防具', 'c_armor'], ['build', '建築', 'c_build'], ['station', '設備', 'c_station'], ['saddle', 'サドル', 'c_saddle'], ['cook', '料理・薬', 'c_cook'], ['misc', '素材', 'c_misc']];
     const all = [...ENGRAMS].sort((a, b) => a.lv - b.lv || a.ep - b.ep);
     const canN = all.filter(r => this.engState(r) === 'c').length;
     let h = `<div class="egHead"><div class="egNum"><small>LEVEL</small><b>${p.lvl}</b></div><div class="egNum ep"><small>ENGRAM POINTS</small><b>${p.ep}</b><i>EP</i></div>${canN ? `<div class="egCanN">習得可能 <b>${canN}</b></div>` : ''}
       <div class="egTools"><label class="egSearch">${pict('c_search')}<input id="engSearch" placeholder="設計図を検索" value="${esc(this.engQ || '')}" autocomplete="off"></label>
-      <div class="egCats">${CATS.map(([k, n, ic]) => `<button data-a="engF" data-f="${k}" class="${f === k ? 'on' : ''}" title="${n}">${pict(ic)}<span>${n}</span></button>`).join('')}<button data-a="engOnly" class="only${only ? ' on' : ''}" title="習得できるものだけ表示">${pict('c_can')}<span>習得可能</span></button></div></div></div>`;
+      <div class="egCats">${CATS.map(([k, n, ic]) => `<button data-a="engF" data-f="${k}" class="${f === k ? 'on' : ''}" title="${n}">${pict(ic)}<span>${n}</span></button>`).join('')}</div></div><div class="egTabs">${[['known', '習得済み', all.filter(r => p.eng.has(r.out)).length], ['can', '習得可能', canN], ['all', 'すべて', all.length]].map(([k, n, c]) => `<button data-a="engTab" data-t="${k}" class="${tab === k ? 'on' : ''}">${n}<small>${c}</small></button>`).join('')}</div></div>`;
     let rows = '', curLv = -1, tiles = ''; const vis = [];
     const flush = () => { if (tiles) rows += `<div class="egRow"><div class="egRl"><small>Lv.</small>${curLv}</div><div class="egTiles">${tiles}</div></div>`; tiles = ''; };
     for (const r of all) {
-      if (f !== 'all' && this.engCat(r) !== f) continue; if (q && !item(r.out).n.toLowerCase().includes(q)) continue; const st = this.engState(r); if (only && st !== 'c') continue; vis.push(r);
+      if (f !== 'all' && this.engCat(r) !== f) continue; if (q && !item(r.out).n.toLowerCase().includes(q)) continue; const st = this.engState(r); if (tab === 'can' && st !== 'c') continue; if (tab === 'known' && st !== 'k') continue; vis.push(r);
       if (r.lv !== curLv) { flush(); curLv = r.lv; }
       const badge = st === 'k' ? '' : st === 'l' ? `<div class="egLock">${pict('c_lock')}<span>Lv.${r.lv}で解放</span></div>` : st === 'q' ? `<em class="egEp bad">${pict('c_link')}</em>` : `<em class="egEp${st === 'p' ? ' bad' : ''}">${r.ep} EP</em>`;
       tiles += `<div class="egT s${st}${this.engSel === r.out ? ' sel' : ''}${this.engFx === r.out ? ' fx' : ''}" data-a="engSel" data-o="${r.out}" title="${esc(item(r.out).n)}"><div class="egI">${iconHTML(r.out)}</div><div class="egN">${esc(item(r.out).n)}</div>${badge}</div>`;
@@ -510,13 +571,21 @@ export class UI {
     else if (c.k === 'st') {
       const s = G.build.st.get(c.id); if (!s) return '<div class="empty">—</div>';
       h += `<div class="ctitle">${structName(s.t)} <small>${s.inv.length}/${CONTAINER[s.t]}枠</small></div>`;
-      if (G.build.canLight(s)) h += `<div class="sumline"><button data-a="toggleOn" class="${s.on ? 'on' : ''}">${s.on ? (s.t === 'fridge' || s.t === 'fab' ? '⏻ 電源オフ' : '🔥 消す') : (s.t === 'fab' || s.t === 'fridge' ? '⚡ 電源オン' : '🔥 火を点ける')}</button> ${s.t === 'campfire' ? '生肉を入れると焼ける。木材は木炭になる' : s.t === 'forge' ? '金属鉱石→インゴット／原油3+皮6→ガソリン' : s.t === 'fab' ? '燃料：ガソリン' : s.t === 'fridge' ? '燃料：ガソリン（1つで約20分）' : '燃料：木材・わら'}</div>`;
+      const elec = ELEC.has(s.t) || s.t === 'gen', pwd = G.build.powered(s);
+      if (G.build.canLight(s)) h += `<div class="sumline"><button data-a="toggleOn" class="${s.on ? 'on' : ''}">${s.on ? (elec ? '⏻ 電源オフ' : '🔥 消す') : (elec ? '⚡ 電源オン' : '🔥 火を点ける')}</button> ${s.t === 'campfire' ? '生肉を入れると焼ける。木材は木炭になる' : s.t === 'forge' ? '金属鉱石→インゴット／原油3+皮6→ガソリン' : s.t === 'iforge' ? '精錬炉の5倍の速さ（金属鉱石→インゴット／原油3+皮6→ガソリン）' : s.t === 'igrill' ? '生肉・極上の生肉を4倍の速さでまとめて焼く' : s.t === 'gen' ? 'ガソリン1つで約10分。まわり30mの電気機器に自動で配線' : s.t === 'turret' ? '高度なライフル弾を入れておくと、40m以内の敵を自動で撃つ' : s.t === 'chem' ? 'すり鉢のレシピを3倍の速さで作れる' : s.t === 'fab' ? '燃料：ガソリン' : s.t === 'fridge' ? '燃料：ガソリン（1つで約20分）' : '燃料：木材・わら'}</div>`;
+      if (ELEC.has(s.t)) h += `<div class="sumline">${pwd ? '⚡ 発電機から電気が来ています（燃料いらず）' : NEEDPOW.has(s.t) ? '⚠️ 電気が来ていません（30m以内に動いている発電機が必要）' : '🔌 発電機の近く（30m以内）に置くと、ガソリンなしで動きます'}</div>`;
       // v9：腐敗の速さと、時間で進む加工の説明
-      const SPN = { bin: '🧂 中の食べ物は腐りにくい（1/4の速さ）。焼いた肉＋保存塩＋繊維を入れておくと、40秒ごとに干し肉ができる', fridge: s.on && (s.fuelT || 0) > 0 ? '❄️ 冷えています：中の食べ物はほとんど腐らない（1/16の速さ）' : '⚠️ 電源が入っていない（ガソリンを入れて電源オン）。今は普通の速さで腐る', compost: '♻️ 腐った肉2＋わら4 → 約45秒で肥料1つ', trough: '🥣 幼年（成長10%）以上の恐竜は、まわり25mからここの食べ物を自分で食べにくる（ベビーは持ち物へ手渡しのみ）。肉食は肉・干し肉、草食はベリー、キブルはどちらも', crop: `🌱 肥料1つでベリーが4回とれる（約1分ごと）${s.fz > 0 ? `　残り${s.fz}回` : ''}`, box_s: '中の食べ物は普通の速さで腐る（恐竜の持ち物は1/2、冷蔵庫は1/16）', box_l: '中の食べ物は普通の速さで腐る（恐竜の持ち物は1/2、冷蔵庫は1/16）' };
+      const SPN = { bin: '🧂 中の食べ物は腐りにくい（1/4の速さ）。焼いた肉＋保存塩＋繊維を入れておくと、40秒ごとに干し肉ができる', fridge: s.on && ((s.fuelT || 0) > 0 || pwd) ? '❄️ 冷えています：中の食べ物はほとんど腐らない（1/16の速さ）' : '⚠️ 電源が入っていない（ガソリンを入れて電源オン）。今は普通の速さで腐る', compost: '♻️ 腐った肉2＋わら4 → 約45秒で肥料1つ', trough: '🥣 幼年（成長10%）以上の恐竜は、まわり25mからここの食べ物を自分で食べにくる（ベビーは持ち物へ手渡しのみ）。肉食は肉・干し肉、草食はベリー、キブルはどちらも', crop: `🌱 肥料1つでベリーが4回とれる（約1分ごと）${s.fz > 0 ? `　残り${s.fz}回` : ''}`, box_s: '中の食べ物は普通の速さで腐る（恐竜の持ち物は1/2、冷蔵庫は1/16）', box_l: '中の食べ物は普通の速さで腐る（恐竜の持ち物は1/2、冷蔵庫は1/16）' };
       if (SPN[s.t]) h += `<div class="sumline">${SPN[s.t]}</div>`;
     } else if (c.k === 'drop') { const d = G.build.drops.get(c.id); h += `<div class="ctitle">${d && d.kind === 'supply' ? '📦 補給物資' : d && d.kind === 'bag' ? '💀 遺体バッグ' : d && d.kind === 'loot' ? `💰 ${esc(d.name || '')}の戦利品` : '👜 アイテム'}</div>`; }
     const inv = this.contInv() || [];
-    h += `<div class="grid">${inv.map(s => this.cell(s, 'c')).join('') || '<div class="empty">空っぽ</div>'}</div><div class="rb"><button data-a="takeAll">すべて取る</button>${c.k === 'st' || c.k === 'dino' ? '<button data-a="moveAll">すべて移す（ホットバー以外）</button>' : ''}${c.k === 'st' ? '<button data-a="demolish" class="danger mini">取り壊す</button>' : ''}</div>`;
+    /* v11：種類ごとの一覧。「取る」で、その種類だけを全部取り出せる */
+    const kinds = new Map(); if (c.k !== 'tame') for (const s of inv) kinds.set(s.id, (kinds.get(s.id) || 0) + s.q);
+    const ksel = this.sel && this.sel.src === 'c' ? this.selStack() : null;
+    h += `<div class="grid">${inv.map(s => this.cell(s, 'c')).join('') || '<div class="empty">空っぽ</div>'}</div>`;
+    if (ksel) h += `<div class="cbar">${iconHTML(ksel.id)} <b>${esc(stackName(ksel))}</b>${ksel.q > 1 ? ' ×' + ksel.q : ''} <button data-a="move" data-all="1">取る</button>${ksel.q > 1 ? '<button data-a="move" class="mini">1個</button>' : ''}${ksel.q > 10 ? '<button data-a="moveN" data-n="10" class="mini">10個</button>' : ''}${ksel.q > 3 ? `<button data-a="moveN" data-n="${Math.floor(ksel.q / 2)}" class="mini">半分</button>` : ''}</div>`;
+    if (kinds.size > 1) h += `<div class="ctitle small">種類ごとに取り出す</div><div class="kinds">${[...kinds].map(([id, q]) => `<button data-a="takeType" data-id="${id}" class="kind" title="${esc(item(id).n)}をすべて取る">${iconHTML(id)}<span>${esc(item(id).n)}</span><b>×${q}</b></button>`).join('')}</div>`;
+    h += `<div class="rb-sep"></div><div class="rb"><button data-a="takeAll">すべて取る</button>${c.k === 'st' || c.k === 'dino' ? '<button data-a="moveAll">すべて移す（ホットバー以外）</button>' : ''}${c.k === 'st' ? '<button data-a="demolish" class="danger mini">取り壊す</button>' : ''}</div>`;
     return h;
   }
   rCreature() {
@@ -560,6 +629,8 @@ export class UI {
     const mat = s.t.split('_')[0]; h += `<div class="sumline">耐久 ${Math.round(s.hp)}</div>`;
     if (s.t === 'bed' || s.t === 'bag') h += `<div class="sumline">死亡時にここからリスポーンできます${s.t === 'bag' ? '（寝袋は1回で消える）' : ''}</div>`;
     if (s.t === 'torchstand') h += `<button data-a="toggleOn">${s.on ? '消す' : '点ける'}</button>`;
+    if (s.t === 'lamp') h += `<div class="sumline">${G.build.powered(s) ? '⚡ 電気が来ています' : '⚠️ 電気が来ていません（30m以内に動いている発電機が必要）'}</div><button data-a="toggleOn">${s.on ? '💡 消す' : '💡 点ける'}</button>`;
+    if (s.t === 'c4') h += `<div class="sumline">🧨 起爆装置を持って攻撃ボタンで爆発。取り壊すとC4が戻ります</div>`;
     h += `<div class="rb"><button data-a="demolish" class="danger">取り壊す（素材50%返却）</button></div></div>`; return h;
   }
   rObelisk() {
@@ -573,11 +644,11 @@ export class UI {
   rMap() { return `<div class="phead"><b>🗺️ 地図</b><span class="dim">${G.day}日目</span><button data-a="close" class="x">✕</button></div><div class="mapWrap"><canvas id="mapC" width="600" height="600"></canvas><div class="legend">🟡あなた 🔵仲間 🟢恐竜 🛏️ベッド 🗿オベリスク 🕳️洞窟 📜ノート 📦補給　<b>地図をタップするとピンを置けます</b></div></div>`; }
   // 島の地図画像（陰影つき）を少しずつ生成
   mapCanvas() {
-    if (!this.mapCv) { const S = 768; this.mapCv = document.createElement('canvas'); this.mapCv.width = this.mapCv.height = S; this.mapCtx = this.mapCv.getContext('2d'); this.mapCtx.fillStyle = '#123848'; this.mapCtx.fillRect(0, 0, S, S); this.mapS = S; this.mapBlocks = Array.from({ length: S / 64 }, (_, i) => i * 64); }
+    if (!this.mapCv) { const S = 1280; /* v11：地図が広くなったので解像度を上げ、1回に描く行を減らす */ this.mapCv = document.createElement('canvas'); this.mapCv.width = this.mapCv.height = S; this.mapCtx = this.mapCv.getContext('2d'); this.mapCtx.fillStyle = '#123848'; this.mapCtx.fillRect(0, 0, S, S); this.mapS = S; this.mapBlocks = Array.from({ length: S / 32 }, (_, i) => i * 32); }
     if (this.mapBlocks.length) {
       const S = this.mapS, W = G.world, sc = S / (HALF * 2), pr = G.player ? (G.player.pos.z + HALF) * sc : S / 2;
-      this.mapBlocks.sort((a, b) => Math.abs(a + 32 - pr) - Math.abs(b + 32 - pr)); this.mapRow = this.mapBlocks.shift();
-      const rows = 64; const img = this.mapCtx.createImageData(S, rows);
+      this.mapBlocks.sort((a, b) => Math.abs(a + 16 - pr) - Math.abs(b + 16 - pr)); this.mapRow = this.mapBlocks.shift();
+      const rows = 32; const img = this.mapCtx.createImageData(S, rows);
       const BC = { 1: [222, 204, 150], 2: [96, 142, 62], 3: [58, 102, 46], 4: [88, 98, 62], 5: [236, 240, 244], 6: [92, 70, 60], 7: [140, 132, 118] };
       for (let yy = 0; yy < rows; yy++) {
         const y = this.mapRow + yy, wz = -HALF + (y + 0.5) / sc;
@@ -616,6 +687,9 @@ export class UI {
   drawMap() {
     const cv = $('#mapC'); if (!cv) return; const ctx = cv.getContext('2d'), S = 600, sc = S / (HALF * 2);
     ctx.imageSmoothingEnabled = true; ctx.drawImage(this.mapCanvas(), 0, 0, S, S);
+    // v11：外側の島の名前と危険度（★の数）
+    ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const I of OUTER) { const x = clamp((I.x * WS + HALF) * sc, 60, S - 60), y = (I.z * WS + HALF) * sc - I.r * WS * sc - 8; const t = `${I.n} ${'★'.repeat(I.rank)}`; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(t, x, y); ctx.fillStyle = ['#fff', '#bfffbf', '#e8ff9a', '#ffd27a', '#ff9a6a', '#ff6a6a'][I.rank]; ctx.fillText(t, x, y); }
     this.mapMarkers(ctx, (x, z) => [(x + HALF) * sc, (z + HALF) * sc], 1, S);
   }
   drawMinimap() {
@@ -763,6 +837,7 @@ export class UI {
     { const sb = $('[data-btn="special"]'); if (sb) { const m = p.mount && G.cr.get(p.mount), S = m && specialOf(m.sp); sb.classList.toggle('show', !!S); if (S) { sb.classList.toggle('cd', (m.mySpCd || 0) > G.t); if (sb.dataset.k !== m.sp) { sb.dataset.k = m.sp; sb.innerHTML = pict('b_special') + `<small style="position:absolute;bottom:-14px;left:50%;transform:translateX(-50%);font-size:9px;white-space:nowrap;text-shadow:0 1px 2px #000">${S.n}</small>`; } } } }
     { const gb = $('[data-btn="grab"]'); if (gb) { const m = p.mount && G.cr.get(p.mount); const can = !!(m && G.cr.canCarry(m)); gb.classList.toggle('hidden', !can); if (can) { const k = m.carry ? 'b_drop' : 'b_grab'; if (gb.dataset.k !== k) { gb.dataset.k = k; gb.innerHTML = pict(k); } } } }
     const mb = $('#mountbar'); if (p.mount) { const c = G.cr.get(p.mount); if (c) { const st = calcStats(c); mb.style.display = ''; const hpv = G.isHost ? c.hp : (c.hpPct ?? 1) * st.hp; mb.innerHTML = `<b>${esc(c.name)}</b> Lv${c.lv}<div class="mb"><i style="width:${pct(hpv, st.hp)};background:#e55"></i></div><div class="mb${p.mexh ? ' exh' : ''}"><i style="width:${pct(p.mst ?? st.st, st.st)};background:#5c5"></i></div><small>${SPECIES[c.sp].fly ? 'ジャンプ:離陸・上昇 しゃがみ:下降 カメラを下に向けて前進:急降下' : ''}${G.cr.canCarry(c) ? ' F/🦅:つかむ・放す' : ''} E/✋:降りる</small>`; } } else mb.style.display = 'none';
+    this.downHud(p); this.scopeHud(p); this.gpsHud(p); { const nb = $('[data-btn="nv"]'); if (nb) { nb.classList.toggle('show', p.tekOn('head', true)); nb.classList.toggle('on', !!p.nvOn); } const nf = $('#nvfx'); if (nf) nf.classList.toggle('on', !!p.nvOn); }
     // ターゲット
     const t = G.game.target, tg = $('#target'), pr = $('#prompt');
     if (t) {
@@ -802,7 +877,11 @@ export class UI {
       const al = c.alpha && !c.tamed && !c.dead; if (!c.tamed && !c.ko && !c.boss && !al) continue; const d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z); if (d > (al ? 90 : 45) || c.rider === G.code) continue;
       const s = SPECIES[c.sp], sc = G.cr.scaleOf(c); const sp = R.project(c.x, c.y + s.h * sc + 0.6, c.z); if (!sp) continue; out.push([sp, al && !c.ko ? `☠️ アルファ・${s.n} Lv${c.lv}` : `${c.tamed ? '🐾' : '💤'}${c.tamed ? c.name : (c.alpha ? 'アルファ・' : '') + s.n} Lv${c.lv}`, al && !c.ko ? 'a' : c.tamed ? 't' : 'k']);
     }
-    for (const r of G.remote.values()) { if (r.dead) continue; const d = Math.hypot(r.x - p.pos.x, r.z - p.pos.z); if (d > 120) continue; const sp = R.project(r.x, r.y + 2.2, r.z); if (sp) out.push([sp, `${r.name || ''} Lv${r.lvl || '?'}`, 'p']); }
+    for (const r of G.remote.values()) { if (r.dead) continue; const d = Math.hypot(r.x - p.pos.x, r.z - p.pos.z);
+      if (r.downed && !p.zone) { // v11：ダウンした仲間の赤いSOS（壁ごしでも・遠くからでも距離と残り秒数。画面の外なら端に矢印）
+        let sp = R.project(r.x, r.y + Math.min(20, 1.6 + d * 0.03), r.z), arrow = ''; if (!sp || sp[0] < 0 || sp[0] > innerWidth) { const rel = Math.atan2(r.x - p.pos.x, r.z - p.pos.z) - (G.input.I.camYaw || 0), sr = Math.sin(rel); sp = [innerWidth / 2 + sr * (innerWidth / 2 - 80), innerHeight * 0.36, 0]; arrow = Math.cos(rel) < 0 ? (sr >= 0 ? ' ↘' : ' ↙') : sr >= 0 ? ' →' : ' ←'; }
+        sp[0] = clamp(sp[0], 80, innerWidth - 80); sp[1] = clamp(sp[1], 60, innerHeight - 20); const [t, pr] = r.dn || [60, 0]; out.push([sp, `🆘 ${r.name || ''} ダウン ${t}秒 ${Math.round(d)}m${arrow}${pr > 0 ? ` 💚${pr}%` : ''}`, 'sos', 1 - t / 60]); continue; }
+      if (d > 120) continue; const sp = R.project(r.x, r.y + 2.2, r.z); if (sp) out.push([sp, `${r.name || ''} Lv${r.lvl || '?'}`, 'p']); }
     // 自分の遺体バッグは遠くからでも距離つきで表示
     for (const d of G.build.drops.values()) { if (d.kind !== 'bag' || (d.own && d.own !== G.code) || (!d.own && d.name !== p.name)) continue; const dd = Math.hypot(d.x - p.pos.x, d.z - p.pos.z); if (dd > 2500 || p.zone) continue; let sp = R.project(d.x, d.y + Math.min(30, 2 + dd * 0.05), d.z), arrow = '';
       if (!sp || sp[0] < 0 || sp[0] > innerWidth) { const rel = Math.atan2(d.x - p.pos.x, d.z - p.pos.z) - (G.input.I.camYaw || 0), sr = Math.sin(rel); sp = [innerWidth / 2 + sr * (innerWidth / 2 - 70), innerHeight * 0.3, 0]; arrow = Math.cos(rel) < 0 ? (sr >= 0 ? ' ↘' : ' ↙') : sr >= 0 ? ' →' : ' ←'; if (Math.cos(rel) < 0 && Math.abs(sr) < 0.3) { sp[1] = innerHeight - 110; arrow = ' ↓'; } }
@@ -810,6 +889,9 @@ export class UI {
     // v10：近くの受精卵：孵化の進み具合と温度（適温か）
     for (const e of G.cr.eggs.values()) { const dd = Math.hypot(e.x - p.pos.x, e.z - p.pos.z); if (dd > 14) continue; const sp = R.project(e.x, e.y + 0.9, e.z); if (!sp) continue; const [lo, hi] = incubRange(e.sp), T = e.temp, ok = T != null && T >= lo && T <= hi;
       out.push([sp, `🥚 ${Math.floor((e.inc || 0) * 100)}%${T != null ? ` ${T}℃${ok ? '✅' : T < lo ? '❄️' : '🔥'}` : ''}${(e.hp ?? 1) < 0.99 ? ` 💔${Math.round((e.hp ?? 1) * 100)}%` : ''}`, ok ? 't' : 'k']); }
+    // v11：照準の先の自分の恐竜（遠くでも）と、命令を受けた恐竜の頭上アイコン
+    { const tc = G.game.cmdTgt; if (tc && !tc.dead) { const s = SPECIES[tc.sp], sp = R.project(tc.x, tc.y + s.h * G.cr.scaleOf(tc) + 1.0, tc.z); if (sp) out.push([sp, `[ターゲット中] ${tc.name || s.n}(Lv${tc.lv}) ${Math.round(Math.hypot(tc.x - p.pos.x, tc.z - p.pos.z))}m`, 'tgt']); } }
+    for (const c of G.cr.list.values()) { if (!c.cmdIcon || c.cmdIcon.t < G.t || c.dead) continue; const s = SPECIES[c.sp], sp = R.project(c.x, c.y + s.h * G.cr.scaleOf(c) + 1.6, c.z); if (sp) out.push([sp, `📣 ${c.cmdIcon.txt}`, 'cmdi']); }
     // 赤ちゃんのおねだり（頭の上に表示）
     for (const c of G.cr.list.values()) { if (!c.tamed || !c.baby || !c.baby.want || c.dead) continue; const dd = Math.hypot(c.x - p.pos.x, c.z - p.pos.z); if (dd > 30) continue; const s = SPECIES[c.sp], sp = R.project(c.x, c.y + s.h * G.cr.scaleOf(c) + 1.1, c.z); if (sp) out.push([sp, `🍼 ${this.babyWantText(c)}`, 'g']); }
     // v9：ピン（遠くからでも距離つき・画面の外なら端に矢印）
@@ -817,7 +899,7 @@ export class UI {
       if (!sp || sp[0] < 0 || sp[0] > innerWidth) { const rel = Math.atan2(v.x - p.pos.x, v.z - p.pos.z) - (G.input.I.camYaw || 0), sr = Math.sin(rel); sp = [innerWidth / 2 + sr * (innerWidth / 2 - 80), innerHeight * 0.24, 0]; arrow = Math.cos(rel) < 0 ? (sr >= 0 ? ' ↘' : ' ↙') : sr >= 0 ? ' →' : ' ←'; if (Math.cos(rel) < 0 && Math.abs(sr) < 0.3) { sp[1] = innerHeight - 130; arrow = ' ↓'; } }
       sp[0] = clamp(sp[0], 80, innerWidth - 80); sp[1] = clamp(sp[1], 60, innerHeight - 20); out.push([sp, `${P.ic} ${P.n}${v.by !== G.code ? '・' + (v.n || '') : ''} ${Math.round(dd)}m${arrow}`, 'pin pin_' + v.k]); }
     while (box.children.length < out.length) { const d = document.createElement('div'); d.className = 'lbl'; box.appendChild(d); }
-    for (let i = 0; i < box.children.length; i++) { const el = box.children[i]; if (i >= out.length) { el.style.display = 'none'; continue; } const [s, txt, k] = out[i]; el.style.display = ''; if (el.textContent !== txt) el.textContent = txt; el.className = 'lbl ' + k; el.style.transform = `translate(${s[0]}px,${s[1]}px) translate(-50%,-100%)`; }
+    for (let i = 0; i < box.children.length; i++) { const el = box.children[i]; if (i >= out.length) { el.style.display = 'none'; continue; } const [s, txt, k, g] = out[i]; el.style.display = ''; if (el.textContent !== txt) el.textContent = txt; el.className = 'lbl ' + k; if (g != null) el.style.setProperty('--g', (g * 100).toFixed(0) + '%'); el.style.transform = `translate(${s[0]}px,${s[1]}px) translate(-50%,-100%)`; }
   }
 }
 
@@ -834,4 +916,4 @@ const HELP = `<div class="help"><h2>❓ 遊び方</h2>
 <p><b>ボス</b>：洞窟の奥のアーティファクト＋強い恐竜の戦利品をオベリスクに捧げると守護者戦（最大20体の恐竜と転送）。</p>
 <h3>操作（PC）</h3><p>WASD移動 / マウス視点 / 左クリック攻撃・使用 / E アクション / Space ジャンプ / Shift ダッシュ / C しゃがみ / 1〜0 ホットバー / R 弾薬切替 / Q 建築回転 / G 手持ちを捨てる / I インベントリ / M 地図 / J ノート / P パーティー / Enter チャット / V 一人称切替 / B・中クリック ピン（地図をクリックでも） / Enter チャット / Esc メニュー</p>
 <h3>操作（スマホ・横画面）</h3><p>左側ドラッグ：移動（奥まで倒すとダッシュ） / 右側ドラッグ：視点 / ⚔️攻撃・使用（押しながらドラッグで照準） / ✋アクション / ⤴️ジャンプ / 🏃ダッシュ切替 / 🧎しゃがみ / 🎒インベントリ / 💬チャット / 📍ピン（照準の先や地図の場所に、仲間と共有する光の柱を立てる）</p>
-<button data-a="modalClose">閉じる</button></div>`;
+<button data-a="modalClose">閉じる</button><p><b>v11の新要素</b>：仲間がいる時は体力0で<b>ダウン</b>（60秒以内に仲間がそばで✋/Eを長押しで蘇生）。<b>T／📣</b>を短く押すと照準の先の自分の恐竜を呼び戻し、長押しでその1体の命令ホイール。望遠鏡・双眼鏡で生き物のレベルや体力をのぞける。収納箱は3段まで積めて、種類ごとに取り出せる。地図の外の海には8つの新しい島（★の数が危険度）。</p></div>`;

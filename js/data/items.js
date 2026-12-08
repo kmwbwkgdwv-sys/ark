@@ -26,6 +26,7 @@ def('elec', { n: '電子部品', ic: '🔌', w: 0.1, cat: 'res' });
 def('abyssite', { n: '深淵鉱石', ic: '', w: 1, cat: 'res', desc: '深淵の島でしか採れない、紫に光る黒い鉱石。アセンダント装備の素材' });
 def('salt', { n: '保存塩', ic: '', w: 0.05, st: 100, cat: 'res', desc: '海岸の岩から採れる塩。保存箱に入れると、ワイバーンミルクが長持ちする' });
 def('gas', { n: 'ガソリン', ic: '⛽', w: 0.1, cat: 'res', fuel: 300, gasFuel: true });
+def('element', { n: 'エレメント', ic: '', w: 0.5, st: 100, cat: 'res', desc: 'ボス・エリート（Lv160以上）・アルファのワイバーンなどが落とす、青白く光る不思議な物質。TEK装備の素材。TEKレプリケーターで欠片20個に分けられる' });
 
 // ---- 食料 ---- fd:食料 wt:水分 hp:回復 tor:気絶値 sp:腐敗秒/個 to:腐敗後
 const berry = (id, n, ic, o = {}) => def(id, { n, ic, w: 0.01, cat: 'food', fd: 4, wt: 1, sp: 900, berry: true, ...o });
@@ -83,6 +84,16 @@ tool('pistol', { n: '簡易ピストル', ic: '🔫', cat: 'ranged', ammo: ['bul
 tool('rifle', { n: 'ロングネックライフル', ic: '🔭', cat: 'ranged', ammo: ['bullet_r', 'dart_t'], dmg: 1, rng: 300, cd: 1.6, dur: 300, mdl: 'rifle', mag: 1, gun: true, w: 5, scope: true });
 tool('ar', { n: '突撃銃', ic: '🔫', cat: 'ranged', ammo: ['bullet_a'], dmg: 1, rng: 260, cd: 0.11, dur: 600, mdl: 'ar', mag: 30, gun: true, auto: true, w: 6 });
 tool('bola', { n: 'ボーラ', ic: '🪀', cat: 'throw', st: 10, dmg: 2, rng: 30, cd: 1.2, dur: 1, mdl: 'bola', bola: true, w: 1 });
+// v11：新しい道具・武器（スコープ・GPS・ショットガン・ロケットランチャー・C4・TEKライフル・クライオポッド）
+tool('spyglass', { n: '望遠鏡', ic: '🔭', cat: 'optic', zoom: 4, orng: 300, dur: 400, mdl: 'spyglass', w: 0.5, desc: '持って攻撃ボタンでのぞく（もう一度で戻る）。300m先の生き物の種類・性別・レベル・体力・気絶値がわかる' });
+tool('binoc', { n: '双眼鏡', ic: '', cat: 'optic', zoom: 7, orng: 500, dur: 600, mdl: 'binoc', w: 0.8, desc: '望遠鏡より遠くまで（500m）・大きく見える。生き物の種類・性別・レベル・体力・気絶値がわかる' });
+tool('gps', { n: 'GPS', ic: '🛰️', cat: 'gadget', gps: true, dur: 9999, mdl: 'gps', w: 0.3, desc: '持ち物にあると、画面に現在地の座標と方角が出る。地図にも正確な位置と座標が出る' });
+tool('det', { n: 'C4の起爆装置', ic: '', cat: 'gadget', det: true, dur: 9999, mdl: 'det', w: 0.3, desc: '持って攻撃ボタン：自分が仕掛けたC4（300m以内）をすべて爆発させる' });
+tool('shotgun', { n: 'ポンプアクションショットガン', ic: '', cat: 'ranged', ammo: ['shell'], dmg: 1, rng: 140, cd: 0.95, dur: 300, mdl: 'shotgun', mag: 6, gun: true, pellets: 7, spread: 0.055, w: 5, desc: '散弾を7発まとめて撃つ。近いほど強い' });
+tool('rocketl', { n: 'ロケットランチャー', ic: '🚀', cat: 'ranged', ammo: ['rocket'], dmg: 1, rng: 75, cd: 1.6, dur: 120, mdl: 'rocketl', mag: 1, gun: true, boom: 6, w: 9, desc: '着弾すると半径6mが爆発。石や金属の建物も壊せる' });
+tool('tekrifle', { n: 'TEKライフル', ic: '', cat: 'ranged', ammo: ['eshard'], dmg: 1, rng: 420, cd: 0.32, dur: 900, mdl: 'tekrifle', mag: 25, gun: true, tek: true, w: 4, desc: 'エレメントの欠片で撃つ光線銃。弾がほぼまっすぐ飛ぶ' });
+def('c4', { n: 'C4爆薬', ic: '🧨', w: 1, st: 20, cat: 'c4', desc: '持って攻撃ボタンで、ねらった所（6m以内）に仕掛ける。起爆装置で爆発（半径7m・建物にも大ダメージ）' });
+def('cryopod', { n: 'クライオポッド', ic: '', w: 1, st: 1, cat: 'cryo', desc: '持って自分の恐竜をねらい攻撃ボタン：小さく冷凍して持ち運べる。入っている時にもう一度ねらった場所で攻撃ボタン：出す' });
 const ammo = (id, n, ic, o) => def(id, { n, ic, w: 0.1, st: 100, cat: 'ammo', ...o });
 ammo('arrow_s', '石の矢', '➹', { dmg: 22 });
 ammo('arrow_t', '麻酔矢', '💤', { dmg: 12, tor: 110 });
@@ -90,6 +101,9 @@ ammo('bullet_s', '簡易弾', '•', { dmg: 55 });
 ammo('bullet_r', '簡易ライフル弾', '▪️', { dmg: 95 });
 ammo('dart_t', '麻酔ダーツ', '🎯', { dmg: 25, tor: 260 });
 ammo('bullet_a', '高度なライフル弾', '🔸', { dmg: 38 });
+ammo('shell', 'ショットガンの散弾', '', { dmg: 24 });
+ammo('rocket', 'ロケット弾', '', { dmg: 520, w: 2 });
+ammo('eshard', 'エレメントの欠片', '', { dmg: 85, w: 0.02, desc: 'TEKライフルの弾。TEK防具（ジェット・ダッシュ・暗視）の動力にもなる' });
 
 // ---- 防具 (頭/胴/手/脚/足) ----
 export const SLOTS = ['head', 'chest', 'hands', 'legs', 'feet'];
@@ -102,17 +116,21 @@ const ARMOR = {
   flak: { n: 'フラック', arm: 22, hypo: 0, hyper: 0, dur: 120, col: 0x7b8790, w: 4 },
 };
 ARMOR.asc = { n: 'アセンダント', arm: 34, hypo: 24, hyper: 24, dur: 300, col: 0x2e333a, w: 4, acid: 0.85 };
+ARMOR.haz = { n: 'ハザードスーツ', arm: 8, hypo: 32, hyper: 32, dur: 140, col: 0xd8b830, w: 2, haz: 1 }; // v11：毒・酸・暑さ寒さに強い
+ARMOR.tek = { n: 'TEK', arm: 40, hypo: 40, hyper: 40, dur: 500, col: 0x1e242c, w: 3, tek: 1 }; // v11：胴＝ジェット／脚＝ダッシュ／頭＝暗視（エレメントの欠片を使う）
 const PIECE = { head: ['の帽子', '🧢'], chest: ['のシャツ', '👕'], hands: ['の手袋', '🧤'], legs: ['のズボン', '👖'], feet: ['のブーツ', '🥾'] };
 for (const [mat, a] of Object.entries(ARMOR)) for (const s of SLOTS) {
-  const nm = mat === 'chitin' || mat === 'flak' || mat === 'asc' ? { head: 'の兜', chest: 'の胸当て', hands: 'の籠手', legs: 'の脚甲', feet: 'のブーツ' }[s] : PIECE[s][0];
-  def(`${mat}_${s}`, { n: a.n + nm, ic: PIECE[s][1], st: 1, cat: 'armor', slot: s, arm: a.arm, hypo: a.hypo, hyper: a.hyper, dur: a.dur, col: a.col, w: a.w, mat });
+  const nm = mat === 'chitin' || mat === 'flak' || mat === 'asc' || mat === 'tek' ? { head: 'の兜', chest: 'の胸当て', hands: 'の籠手', legs: 'の脚甲', feet: 'のブーツ' }[s] : mat === 'haz' ? { head: 'のマスク', chest: 'の上着', hands: 'の手袋', legs: 'のズボン', feet: 'のブーツ' }[s] : PIECE[s][0];
+  const TEKD = { chest: '：ジャンプ長押しで空中を飛べる（ジェット）', legs: '：走ると更に速い（ダッシュ）', head: '：Nキー/👁️ボタンで暗視の切り替え' };
+  def(`${mat}_${s}`, { n: a.n + nm, ic: PIECE[s][1], st: 1, cat: 'armor', slot: s, arm: a.arm, hypo: a.hypo, hyper: a.hyper, dur: a.dur, col: a.col, w: a.w, mat, haz: a.haz, tek: a.tek, desc: a.tek && TEKD[s] ? `TEK防具${TEKD[s]}。エレメントの欠片を少しずつ使う` : a.haz ? '毒・酸・ガスのダメージを1つにつき15%減らす。暑さ寒さにも強い' : undefined });
 }
 
 // ---- 鞍 ----
 export const SADDLES = { parasaur: 'パラサウロロフス', raptor: 'ラプトル', trike: 'トリケラトプス', stego: 'ステゴサウルス', ptera: 'プテラノドン', ankylo: 'アンキロサウルス', carno: 'カルノタウルス', mammoth: 'マンモス', saber: 'サーベルタイガー', direwolf: 'ダイアウルフ', sarco: 'サルコスクス', scorp: 'プルモノスコルピウス', bronto: 'ブロントサウルス', mega: 'メガロドン', rex: 'ティラノサウルス', spino: 'スピノサウルス', galli: 'ガリミムス', pachy: 'パキケファロサウルス', megalo: 'メガロケロス', ichthy: 'イクチオサウルス', rhino: 'ケブカサイ', argent: 'アルゲンタヴィス', diplo: 'ディプロドクス', allo: 'アロサウルス', theri: 'テリジノサウルス', plesio: 'プレシオサウルス', mosa: 'モササウルス', giga: 'ギガノトサウルス',
   iguano: 'イグアノドン', equus: 'エクウス', pela: 'ペラゴルニス', castor: 'カストロイデス', tape: 'タペジャラ', kapro: 'カプロスクス', thyla: 'ティラコレオ', bary: 'バリオニクス', kentro: 'ケントロサウルス',
-  megalania: 'メガラニア', doed: 'ドエディクルス', daeodon: 'ダエオドン', megather: 'メガテリウム', dunkle: 'ダンクルオステウス', paracer: 'パラケラテリウム', yuty: 'ユウティラヌス', basilo: 'バシロサウルス', quetz: 'ケツァルコアトルス' };
+  megalania: 'メガラニア', doed: 'ドエディクルス', daeodon: 'ダエオドン', megather: 'メガテリウム', dunkle: 'ダンクルオステウス', paracer: 'パラケラテリウム', yuty: 'ユウティラヌス', basilo: 'バシロサウルス', quetz: 'ケツァルコアトルス', arthro: 'アースロプレウラ' };
 for (const [sp, n] of Object.entries(SADDLES)) def(`saddle_${sp}`, { n: `${n}の鞍`, ic: '🪑', st: 1, cat: 'saddle', sp, w: 4, arm: 25 });
+ITEMS.saddle_quetz.n = 'ケツァルコアトルスのプラットフォームサドル'; ITEMS.saddle_quetz.desc = '大きな台つきの鞍。仲間のプレイヤーが背中に乗って一緒に飛べる（最大2人）'; ITEMS.saddle_quetz.arm = 30;
 
 // ---- 構造物 ----
 export const MATS = { thatch: { n: 'わら', col: 0xc9a85a, hp: 300, tier: 0 }, wood: { n: '木', col: 0x8a5a32, hp: 4000, tier: 1 }, stone: { n: '石', col: 0x8d8d88, hp: 10000, tier: 2 }, metal: { n: '金属', col: 0x6d7880, hp: 25000, tier: 3 } };
@@ -137,6 +155,14 @@ obj('st_compost', 'compost', 'コンポスト箱', '🪣', { desc: '腐った肉
 obj('st_trough', 'trough', 'エサ箱', '🥣', { desc: '幼年（成長10%）以上の恐竜は、まわり25mからここの食べ物を自分で食べにくる' });
 obj('st_crop', 'crop', '小さな畑', '🌱', { desc: '肥料を入れるとベリーが育つ（約1分ごと・肥料1つで4回）' });
 obj('st_ac', 'ac', 'エアコン', '', { desc: 'まわりの温度を上げる（約+20℃）。ワイバーンの卵の孵化に。何台も並べられる' });
+// v11：電気と工業設備（発電機のまわり30mの電気機器は、配線が自動でつながってガソリンなしで動く）
+obj('st_igrill', 'igrill', '工業用グリル', '', { desc: '生肉をまとめて速く焼く（60枠）。ガソリンか発電機の電気で動く' });
+obj('st_gen', 'gen', '発電機', '', { desc: 'ガソリンで発電。まわり30mの電気機器（冷蔵庫・ファブリケーター・エアコン・照明・工業用精錬炉・化学実験台・自動タレット）に自動で配線される' });
+obj('st_lamp', 'lamp', '電灯', '💡', { w: 1, desc: '発電機の電気で光る明るい照明（まわり30mに発電機が必要）' });
+obj('st_iforge', 'iforge', '工業用精錬炉', '', { w: 8, desc: '精錬炉の5倍の速さ。精錬炉のレシピも作れる（100枠）。ガソリンか電気で動く' });
+obj('st_chem', 'chem', '化学実験台', '', { w: 6, desc: 'すり鉢のレシピ（火薬・スパークパウダー・麻酔薬など）を3倍の速さで作る。電気が必要' });
+obj('st_turret', 'turret', '自動タレット', '', { w: 6, desc: '電気が来ていると、40m以内の敵（襲ってくる野生の生き物）を高度なライフル弾で自動で撃つ' });
+obj('st_replicator', 'replicator', 'TEKレプリケーター', '', { w: 10, desc: 'TEK装備を作る最上位の作業台。ファブリケーターのレシピも作れる。電気いらず' });
 export const TROPHY_SP = { raptor: 'ラプトル', carno: 'カルノタウルス', rex: 'ティラノサウルス', allo: 'アロサウルス', spino: 'スピノサウルス', giga: 'ギガノトサウルス', saber: 'サーベルタイガー', direwolf: 'ダイアウルフ', sarco: 'サルコスクス', mega: 'メガロドン', mosa: 'モササウルス', thyla: 'ティラコレオ', bary: 'バリオニクス', yuty: 'ユウティラヌス', dunkle: 'ダンクルオステウス' };
 for (const [sp, n] of Object.entries(TROPHY_SP)) obj('st_trophy_' + sp, 'trophy_' + sp, `アルファ・${n}のトロフィー`, '🏆', { w: 5, trophy: sp });
 
@@ -284,8 +310,43 @@ R('saddle_yuty', 1, { hide: 480, fiber: 240, ingot: 90, paste: 40 }, 'smithy', 5
 R('saddle_basilo', 1, { hide: 500, fiber: 250, ingot: 100, paste: 50 }, 'smithy', 58, 25, 6, 38);
 R('saddle_quetz', 1, { hide: 550, fiber: 280, ingot: 120, paste: 60 }, 'smithy', 62, 28, 6, 42);
 R('saddle_giga', 1, { hide: 700, fiber: 350, ingot: 180, paste: 100, polymer: 30 }, 'fab', 78, 35, 8, 60);
+R('saddle_arthro', 1, { hide: 220, fiber: 100, chitin: 40, ingot: 15 }, 'smithy', 34, 14, 5, 18);
+// ---- v11：Lv40〜65 ----
+R('spyglass', 1, { ingot: 5, crystal: 4, hide: 6, fiber: 10 }, 'smithy', 40, 10, 3, 10);
+R('binoc', 1, { ingot: 12, crystal: 10, polymer: 4, hide: 10 }, 'fab', 60, 14, 4, 16);
+R('st_igrill', 1, { ingot: 120, paste: 30, crystal: 20, gas: 10 }, 'smithy', 60, 18, 6, 20);
+// ---- v11：Lv70〜95 ----
+for (const s of ['head', 'chest', 'hands', 'legs', 'feet']) R(`haz_${s}`, 1, { ingot: s === 'chest' ? 20 : 10, polymer: s === 'chest' ? 12 : 6, hide: 15, fiber: 20, gas: 2 }, 'fab', 70, 14, 4, 14);
+R('gps', 1, { ingot: 15, elec: 15, polymer: 10, crystal: 5 }, 'fab', 70, 14, 4, 14);
+R('shotgun', 1, { ingot: 80, polymer: 10, hide: 25, wood: 10 }, 'fab', 72, 22, 6, 30);
+R('shell', 3, { ingot: 1, gunpowder: 3, hide: 1 }, 'smithy', 72, 10, 1, 2);
+R('st_gen', 1, { ingot: 120, elec: 20, polymer: 15, crystal: 20, paste: 20 }, 'fab', 75, 22, 8, 30);
+R('st_lamp', 2, { ingot: 6, elec: 2, crystal: 4, polymer: 1 }, 'fab', 75, 8, 2, 4);
+R('st_iforge', 1, { ingot: 400, elec: 60, polymer: 30, crystal: 50, paste: 80 }, 'fab', 80, 30, 10, 50);
+R('st_chem', 1, { ingot: 120, elec: 30, polymer: 20, crystal: 20, paste: 50 }, 'fab', 82, 26, 8, 40);
+R('c4', 1, { gunpowder: 12, polymer: 1, spark: 5, elec: 1 }, 'fab', 85, 24, 3, 10);
+R('det', 1, { ingot: 10, elec: 6, polymer: 4, crystal: 6 }, 'fab', 85, 10, 3, 10);
+R('rocketl', 1, { ingot: 80, polymer: 30, elec: 20, crystal: 15, paste: 30 }, 'fab', 88, 30, 8, 50);
+R('rocket', 1, { ingot: 4, gunpowder: 20, polymer: 4, crystal: 2 }, 'fab', 88, 14, 3, 6);
+R('st_turret', 1, { ingot: 140, elec: 70, polymer: 50, crystal: 20, paste: 50 }, 'fab', 90, 32, 10, 60);
+// ---- v11：Lv100以上（TEK） ----
+R('cryopod', 1, { polymer: 15, crystal: 15, elec: 10, ingot: 20 }, 'fab', 100, 30, 6, 40);
+R('st_replicator', 1, { ingot: 500, elec: 150, polymer: 120, crystal: 120, element: 10, abyssite: 30 }, 'fab', 105, 40, 20, 120);
+R('eshard', 20, { element: 1 }, 'replicator', 105, 0, 4, 2);
+R('tekrifle', 1, { element: 5, ingot: 80, polymer: 40, crystal: 30 }, 'replicator', 110, 35, 10, 80);
+for (const [s, lv] of [['head', 112], ['hands', 112], ['feet', 114], ['legs', 116], ['chest', 120]]) R(`tek_${s}`, 1, { element: s === 'chest' ? 12 : 6, ingot: 40, polymer: 25, crystal: 20 }, 'replicator', lv, 25, 8, 60);
+// ---- v11：エングラムの段階（Lv40〜65／Lv70〜95／Lv100〜）に合わせて必要レベルを並べ直す ----
+{ const L = { xbow: 40, pick_m: 40, axe_m: 40, sickle: 42, rifle: 45, bullet_r: 45, dart_t: 46, st_fab: 55, st_ac: 58, saddle_argent: 42, saddle_thyla: 44, saddle_bary: 45, saddle_ankylo: 46, saddle_doed: 48,
+    ar: 78, bullet_a: 78, st_fridge: 72, saddle_rex: 75, saddle_spino: 76, saddle_yuty: 78, saddle_quetz: 85, saddle_giga: 105 };
+  for (const sl of ['head', 'chest', 'hands', 'legs', 'feet']) L[`flak_${sl}`] = 50;
+  for (const pt of Object.keys(PARTS)) { L[`st_stone_${pt}`] = pt === 'gate' || pt === 'gateway' ? 42 : 40; L[`st_metal_${pt}`] = pt === 'gate' || pt === 'gateway' ? 72 : 70; }
+  for (const r of RECIPES) if (L[r.out] != null && r.ep > 0) r.lv = L[r.out]; }
 
-export const STATIONS = { campfire: '焚き火', mortar: 'すり鉢', cookpot: '料理鍋', forge: '精錬炉', smithy: '鍛冶台', fab: 'ファブリケーター' };
+export const STATIONS = { campfire: '焚き火', mortar: 'すり鉢', cookpot: '料理鍋', forge: '精錬炉', smithy: '鍛冶台', fab: 'ファブリケーター', iforge: '工業用精錬炉', chem: '化学実験台', replicator: 'TEKレプリケーター', igrill: '工業用グリル' };
+// v11：上位の作業台は、下位の作業台のレシピも作れる（作る速さの倍率つき）
+export const STATION_ALIAS = { iforge: ['iforge', 'forge'], chem: ['chem', 'mortar'], replicator: ['replicator', 'fab'], igrill: ['igrill', 'campfire'] };
+export const STATION_SPEED = { iforge: 5, chem: 3, replicator: 2, igrill: 4 };
+export const stationMatch = (stType, r) => stType ? (STATION_ALIAS[stType] || [stType]).includes(r.st) : !r.st;
 // エングラム = EP を持つレシピ（重複出力は最初のもの）
 export const ENGRAMS = [];
 { const seen = new Set(); for (const r of RECIPES) { if (seen.has(r.out)) continue; seen.add(r.out); if (r.ep > 0 || r.lv === 1 && !r.st) ENGRAMS.push(r); } }
@@ -302,6 +363,11 @@ export const PREREQ = {};
   add('st_torch', 'torch'); add('st_mortar', 'st_campfire'); add('narcotic', 'st_mortar'); add('spark', 'st_mortar'); add('stimulant', 'st_mortar'); add('paste', 'st_mortar'); add('gunpowder', 'spark');
   add('st_forge', 'st_campfire'); add('st_smithy', 'st_forge'); add('st_cookpot', 'st_campfire'); add('kib_b', 'st_cookpot'); add('kib_q', 'kib_b'); add('kib_p', 'kib_q'); add('medbrew', 'st_cookpot');
   add('st_fab', 'st_smithy'); add('polymer', 'st_fab'); add('elec', 'st_fab'); add('st_box_l', 'st_box_s'); add('st_bin', 'st_box_s'); add('jerky', 'st_cookpot'); add('primejerky', 'jerky'); add('st_fridge', 'st_fab', 'st_bin'); add('st_crop', 'st_compost'); add('st_trough', 'st_box_s');
+  // v11
+  add('binoc', 'spyglass'); add('st_igrill', 'st_campfire'); add('shotgun', 'rifle'); add('shell', 'shotgun'); add('st_gen', 'st_fab'); add('st_lamp', 'st_gen'); add('st_fridge', 'st_gen'); add('st_iforge', 'st_forge', 'st_gen'); add('st_chem', 'st_mortar', 'st_gen'); add('c4', 'gunpowder'); add('det', 'c4');
+  add('rocketl', 'ar'); add('rocket', 'rocketl'); add('st_turret', 'st_gen', 'bullet_a'); add('gps', 'elec'); add('cryopod', 'st_fab'); add('st_replicator', 'st_fab'); add('tekrifle', 'st_replicator'); add('saddle_arthro', 'saddle_scorp');
+  for (const sl of ['head', 'chest', 'hands', 'legs', 'feet']) { add(`haz_${sl}`, `cloth_${sl}`); add(`tek_${sl}`, 'st_replicator', `flak_${sl}`); }
+  add('saddle_giga', 'saddle_rex'); add('saddle_quetz', 'saddle_argent'); add('saddle_yuty', 'saddle_rex');
   const E = new Map(ENGRAMS.map(r => [r.out, r]));
   for (const k of Object.keys(PREREQ)) { const r = E.get(k); PREREQ[k] = r ? [...new Set(PREREQ[k])].filter(q => E.has(q) && E.get(q).lv <= r.lv && q !== k) : []; if (!PREREQ[k].length) delete PREREQ[k]; } }
 

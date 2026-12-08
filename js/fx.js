@@ -3,7 +3,7 @@ import { G } from './state.js';
 import { SPECIES } from './data/species.js';
 import { buildMisc } from './models.js';
 import { Geo } from './engine/geom.js';
-import { m4, m4Compose, rnd, hexToRgb } from './engine/math.js';
+import { m4, m4Compose, rnd, hexToRgb, clamp } from './engine/math.js';
 import { SEA } from './world.js';
 
 export class FX {
@@ -31,6 +31,15 @@ export class FX {
   hearts(c) { const s = SPECIES[c.sp]; this.p(c.x, c.y + s.h * (c.sc || 1), c.z, rnd(-0.3, 0.3), 1, rnd(-0.3, 0.3), 1.5, [1, 0.3, 0.5], 1, 0.35, true); }
   dmgText(pos, v, col = '#ffd36a') { G.ui && G.ui.floatText(pos, Math.round(v), col); }
   projectile(o) { o.life = 6; o.age = 0; this.proj.push(o); }
+  // v11：爆発の見た目（火の玉・煙・破片・閃光）。ダメージは explode() で撃った人だけが計算する
+  boomFx(p, r = 6) {
+    for (let i = 0; i < 42; i++) { const a = Math.random() * 6.28, e = Math.random() * 1.4, sp = rnd(4, 11) * r / 6; this.p(p.x, p.y + 0.4, p.z, Math.cos(a) * Math.cos(e) * sp, Math.sin(e) * sp + 2, Math.sin(a) * Math.cos(e) * sp, rnd(0.4, 0.9), [1, rnd(0.35, 0.7), 0.08], 1, rnd(0.6, 1.4) * r / 6, true, -1); }
+    for (let i = 0; i < 24; i++) this.p(p.x + rnd(-r, r) * 0.4, p.y + rnd(0, r * 0.5), p.z + rnd(-r, r) * 0.4, rnd(-1.5, 1.5), rnd(1.5, 4), rnd(-1.5, 1.5), rnd(2.2, 4), [0.22, 0.2, 0.18], 0.55, rnd(1.4, 2.6) * r / 6, false, -0.4);
+    for (let i = 0; i < 18; i++) this.p(p.x, p.y + 0.3, p.z, rnd(-9, 9), rnd(4, 12), rnd(-9, 9), rnd(0.8, 1.6), [0.35, 0.3, 0.25], 0.9, rnd(0.06, 0.14), false, 14);
+    this.p(p.x, p.y + 1, p.z, 0, 0, 0, 0.18, [1, 0.95, 0.8], 1, r * 1.3, true);
+    G.audio && G.audio.play3d && G.audio.play3d('boom', p.x, p.y, p.z, 1);
+    if (G.player && G.game) { const d = Math.hypot(p.x - G.player.pos.x, p.z - G.player.pos.z); if (d < 60) G.game.shake = Math.max(G.game.shake || 0, (1 - d / 60) * 0.9); }
+  }
   remoteFx(k, p, d) {
     if (k === 'spit') this.projectile({ x: p.x, y: p.y, z: p.z, vx: d[0], vy: d[1], vz: d[2], g: 6, dmg: 0, tor: 0, owner: 'x', kind: 'spit', hostile: true, visual: true });
     else if (k === 'fire') { for (let i = 0; i < 6; i++) { const sp = rnd(10, 18); this.p(p.x, p.y, p.z, d[0] * sp + rnd(-2, 2), d[1] * sp + rnd(-1, 2), d[2] * sp + rnd(-2, 2), rnd(0.6, 1.2), [1, rnd(0.3, 0.6), 0.05], 0.9, rnd(0.8, 1.6), true); } }
@@ -42,6 +51,11 @@ export class FX {
     else if (k === 'bola') this.burst(p, [0.6, 0.4, 0.2], 10, 2);
     else if (k === 'bones') { G.game.addBones(p, d); this.burst(p, [0.85, 0.82, 0.74], 8, 1.5); }
     else if (k === 'hatch') { for (let i = 0; i < 18; i++) this.p(p.x, p.y + 0.3, p.z, rnd(-2.5, 2.5), rnd(1, 4), rnd(-2.5, 2.5), rnd(0.6, 1.1), d && d.length === 3 ? d : [0.92, 0.88, 0.76], 0.9, rnd(0.12, 0.25), false, 6); for (let i = 0; i < 14; i++) this.p(p.x + rnd(-0.4, 0.4), p.y + rnd(0.2, 0.9), p.z + rnd(-0.4, 0.4), rnd(-0.4, 0.4), rnd(0.5, 1.4), rnd(-0.4, 0.4), rnd(0.8, 1.5), [1, 0.92, 0.6], 0.8, rnd(0.15, 0.3), true, -0.3); G.audio && G.audio.play('craft', 0.7); } // v10：殻が割れて飛び散る＋きらめき
+    else if (k === 'tracer') { if (!d) return; const dx = d[0] - p.x, dy = d[1] - p.y, dz = d[2] - p.z; for (let i = 0; i < 10; i++) { const t = i / 10; this.p(p.x + dx * t, p.y + dy * t, p.z + dz * t, 0, 0, 0, 0.09, [1, 0.85, 0.4], 0.9, 0.07, true); } this.p(p.x, p.y, p.z, 0, 0, 0, 0.08, [1, 0.8, 0.3], 1, 0.4, true); this.burst({ x: d[0], y: d[1], z: d[2] }, [0.7, 0.1, 0.1], 4, 2); G.audio && G.audio.play3d && G.audio.play3d('turret', p.x, p.y, p.z, 0.9); }
+    else if (k === 'boom') this.boomFx(p, d && d[0] || 6);
+    else if (k === 'tekshot') { if (!d) return; this.projectile({ x: p.x, y: p.y, z: p.z, vx: d[0], vy: d[1], vz: d[2], g: 0, dmg: 0, tor: 0, owner: 'x', kind: d[3] ? 'rocket' : 'tek', visual: true, boomV: !!d[3] }); G.audio && G.audio.play3d && G.audio.play3d(d[3] ? 'gun' : 'tek', p.x, p.y, p.z, 0.8); }
+    else if (k === 'whistle') { G.audio && G.audio.play3d && G.audio.play3d('whistle2', p.x, p.y, p.z, 0.8); for (let i = 0; i < 6; i++) this.p(p.x, p.y + 1.7, p.z, rnd(-0.3, 0.3), rnd(0.6, 1.2), rnd(-0.3, 0.3), 0.8, [1, 1, 0.8], 0.6, 0.08, true); }
+    else if (k === 'cmdIcon') { const c = d && G.cr.get(d[0]); if (!c) return; c.cmdIcon = { t: G.t + 2.4, txt: d[1] || '' }; const S = SPECIES[c.sp], sz = S.r * G.cr.scaleOf(c); G.audio && G.audio.play3d && G.audio.play3d('roar', c.x, c.y, c.z, 0.28, clamp(2.2 / Math.sqrt(sz + 0.3), 0.8, 2.6)); for (let i = 0; i < 6; i++) this.p(c.x, c.y + S.h * G.cr.scaleOf(c) + 0.6, c.z, rnd(-0.6, 0.6), rnd(0.5, 1.3), rnd(-0.6, 0.6), 0.7, [0.5, 0.95, 1], 0.8, 0.1, true); }
     else if (k === 'level') for (let i = 0; i < 30; i++) this.p(p.x, p.y, p.z, rnd(-2, 2), rnd(2, 5), rnd(-2, 2), 1.2, [1, 0.9, 0.3], 1, 0.2, true, 3);
   }
   update(dt) {
@@ -56,10 +70,12 @@ export class FX {
     for (let k = 0; k < sub; k++) {
       o.vy -= o.g * h; o.x += o.vx * h; o.y += o.vy * h; o.z += o.vz * h;
       if (o.kind === 'spit' || o.kind === 'fireball') { if (Math.random() < 0.3) this.p(o.x, o.y, o.z, 0, 0, 0, 0.3, o.kind === 'spit' ? [0.5, 1, 0.3] : [1, 0.5, 0.1], 0.6, 0.15, true); }
-      const gnd = G.world.groundH(o.x, o.z); if (o.y <= gnd) { this.burst({ x: o.x, y: gnd + 0.1, z: o.z }, [0.5, 0.45, 0.35], 4, 1.5); return true; }
+      if (o.kind === 'rocket' && Math.random() < 0.6) { this.p(o.x, o.y, o.z, rnd(-0.3, 0.3), rnd(-0.3, 0.3), rnd(-0.3, 0.3), 0.25, [1, 0.6, 0.15], 0.9, 0.3, true); this.p(o.x, o.y, o.z, rnd(-0.3, 0.3), rnd(0.2, 0.6), rnd(-0.3, 0.3), 1.2, [0.5, 0.48, 0.45], 0.35, 0.5, false, -0.3); }
+      if (o.kind === 'tek' && Math.random() < 0.5) this.p(o.x, o.y, o.z, 0, 0, 0, 0.18, [0.4, 0.95, 1], 0.8, 0.12, true);
+      const gnd = G.world.groundH(o.x, o.z); if (o.y <= gnd) { if (o.boom) this.explodeAt(o, gnd); else if (!o.boomV) this.burst({ x: o.x, y: gnd + 0.1, z: o.z }, [0.5, 0.45, 0.35], 4, 1.5); return true; }
       if (o.y < SEA && !G.world.zoneAt(o.x, o.z)) { o.vx *= 0.9; o.vy *= 0.9; o.vz *= 0.9; }
       // 構造物
-      if (G.build.raycast(o.x, o.y, o.z, 0, 0, 0, 0)) return true;
+      if (G.build.raycast(o.x, o.y, o.z, 0, 0, 0, 0)) { if (o.boom) this.explodeAt(o, o.y); return true; }
       if (o.visual) continue;
       if (o.hostile) { // 生物の攻撃 → プレイヤー
         if (!G.isHost) continue;
@@ -71,6 +87,7 @@ export class FX {
         if (c.dead || c.rider === G.code) continue; const s = SPECIES[c.sp], sc = G.cr.scaleOf(c);
         const cy = c.y + s.h * sc * 0.5, rad = Math.max(s.r, s.h * 0.45) * sc;
         const dx = o.x - c.x, dy = o.y - cy, dz = o.z - c.z; if (dx * dx + dy * dy + dz * dz > rad * rad) continue;
+        if (o.boom) { this.explodeAt(o, o.y); return true; }
         if (c.tamed && !c.boss) return true;
         G.cr.hit(c.id, { dmg: o.dmg * (o.bola ? 0 : 1), tor: o.tor, from: G.code, fx: G.player.pos.x, fz: G.player.pos.z, bola: !!o.bola });
         if (o.bola || !(o.dmg > 0)) this.burst({ x: o.x, y: o.y, z: o.z }, [0.7, 0.1, 0.1], 8); else { const l = Math.hypot(o.vx, o.vz) || 1; this.blood({ x: o.x, y: o.y, z: o.z }, [o.vx / l, 0, o.vz / l], 10); } if (!o.bola) this.dmgText({ x: o.x, y: o.y, z: o.z }, o.dmg, o.tor ? '#7fd0ff' : '#ffd36a');
@@ -79,11 +96,12 @@ export class FX {
     }
     return false;
   }
+  explodeAt(o, y) { if (o.owner === G.code && G.game.explode) G.game.explode(o.x, y + 0.3, o.z, o.boom, o.dmg); }
   render(R, dt) {
     if (this.splats.length) { const m = this.splatMesh(); for (const S of this.splats) { const k = Math.min(1, S.t * 6); m4Compose(this.mat, S.x, S.y + 0.02, S.z, 0, S.ry, 0, S.r * (0.4 + 0.6 * k)); R.draw(m, this.mat, { alpha: 0.85 * Math.min(1, (S.life - S.t) / 4), spec: 0.9, noShadow: true }); } }
     for (const o of this.proj) {
       const yaw = Math.atan2(o.vx, o.vz), pitch = -Math.atan2(o.vy, Math.hypot(o.vx, o.vz));
-      m4Compose(this.mat, o.x, o.y, o.z, pitch, yaw, 0); R.draw(this.mesh(o.kind === 'bullet' ? 'bullet' : o.kind === 'dart' ? 'dart' : o.kind), this.mat);
+      m4Compose(this.mat, o.x, o.y, o.z, pitch, yaw, 0); R.draw(this.mesh(o.kind === 'bullet' ? 'bullet' : o.kind === 'dart' ? 'dart' : o.kind), this.mat, o.kind === 'tek' ? { add: true, alpha: 0.9 } : null);
     }
   }
   renderPoints(R) { R.drawPoints(this.parts, false); R.drawPoints(this.add, true); }

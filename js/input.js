@@ -12,7 +12,7 @@ export class Input {
     addEventListener('mouseup', e => { if (e.button === 0) this.I.attack = false; if (e.button === 2) this.aim = false; });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     document.addEventListener('pointerlockchange', () => { this.locked = document.pointerLockElement === canvas; });
-    addEventListener('mousemove', e => { if (!this.locked) return; const s = 0.0024 * G.settings.sens; this.I.camYaw -= e.movementX * s; this.I.camPitch = clamp(this.I.camPitch - e.movementY * s * (G.settings.invert ? -1 : 1), -1.45, 1.3); });
+    addEventListener('mousemove', e => { if (!this.locked) return; const s = 0.0024 * G.settings.sens * (G.lookMul || 1); this.I.camYaw -= e.movementX * s; this.I.camPitch = clamp(this.I.camPitch - e.movementY * s * (G.settings.invert ? -1 : 1), -1.45, 1.3); });
     addEventListener('wheel', e => { if (this.uiBlock || !G.started) return; const p = G.player; if (!p) return; this.I.hotPressed = ((p.sel + (e.deltaY > 0 ? 1 : -1)) + 10) % 10; }, { passive: true });
     if (this.touch) this.setupTouch();
     addEventListener('blur', () => { this.keys.clear(); this.I.attack = false; });
@@ -48,8 +48,8 @@ export class Input {
       if (!this.joy && !this.look && !(this.btnTouch && this.btnTouch.size)) return;
       for (const t of e.changedTouches) {
         if (this.joy && t.identifier === this.joy.id) { let dx = t.clientX - this.joy.x, dy = t.clientY - this.joy.y; const l = Math.hypot(dx, dy), m = 55 * (G.settings.joyScale || 1); if (l > m) { dx = dx / l * m; dy = dy / l * m; } jk.style.transform = `translate(${dx}px,${dy}px)`; this.I.mx = dx / m; this.I.mz = -dy / m; this.joySprint = false; }
-        else if (this.look && t.identifier === this.look.id) { const s = 0.0055 * G.settings.sens; this.I.camYaw -= (t.clientX - this.look.x) * s; this.I.camPitch = clamp(this.I.camPitch - (t.clientY - this.look.y) * s * (G.settings.invert ? -1 : 1), -1.45, 1.3); this.look.x = t.clientX; this.look.y = t.clientY; }
-        else if (this.btnTouch && this.btnTouch.get(t.identifier) === 'attack') { const s = 0.004 * G.settings.sens; const lp = this.atkLook || (this.atkLook = { x: t.clientX, y: t.clientY }); this.I.camYaw -= (t.clientX - lp.x) * s; this.I.camPitch = clamp(this.I.camPitch - (t.clientY - lp.y) * s, -1.45, 1.3); lp.x = t.clientX; lp.y = t.clientY; }
+        else if (this.look && t.identifier === this.look.id) { const s = 0.0055 * G.settings.sens * (G.lookMul || 1); this.I.camYaw -= (t.clientX - this.look.x) * s; this.I.camPitch = clamp(this.I.camPitch - (t.clientY - this.look.y) * s * (G.settings.invert ? -1 : 1), -1.45, 1.3); this.look.x = t.clientX; this.look.y = t.clientY; }
+        else if (this.btnTouch && this.btnTouch.get(t.identifier) === 'attack') { const s = 0.004 * G.settings.sens * (G.lookMul || 1); const lp = this.atkLook || (this.atkLook = { x: t.clientX, y: t.clientY }); this.I.camYaw -= (t.clientX - lp.x) * s; this.I.camPitch = clamp(this.I.camPitch - (t.clientY - lp.y) * s, -1.45, 1.3); lp.x = t.clientX; lp.y = t.clientY; }
       }
     };
     const te = (e) => {
@@ -83,10 +83,10 @@ export class Input {
     I.sprint = k.has('ShiftLeft') || k.has('ShiftRight') || this.sprintToggle; // スマホはダッシュボタンで切り替えた時だけ本気ダッシュ
     if (p.has('KeyC') || p.has('ControlLeft')) this.crouchToggle = !this.crouchToggle; I.crouch = this.crouchToggle;
     I.attackPressed = p.has('attack'); if (this.uiBlock) { I.attack = false; I.attackPressed = false; }
-    I.interactPressed = p.has('KeyE') || p.has('btn:use'); I.reloadPressed = p.has('KeyR') || p.has('btn:reload'); I.rotatePressed = p.has('KeyQ') || p.has('btn:rotate') || (p.has('KeyR') && G.player && G.player.heldItem() && G.player.heldItem().cat === 'struct');
+    I.interactPressed = p.has('KeyE') || p.has('btn:use'); I.useHeld = k.has('KeyE') || this.btnHeld.has('use'); I.tHeld = k.has('KeyT') || this.btnHeld.has('whistle'); // v11：T／📣の長押し＝個別の命令ホイール // v11：長押し（蘇生） I.reloadPressed = p.has('KeyR') || p.has('btn:reload'); I.rotatePressed = p.has('KeyQ') || p.has('btn:rotate') || (p.has('KeyR') && G.player && G.player.heldItem() && G.player.heldItem().cat === 'struct');
     I.hotPressed = I.hotPressed ?? null; for (let i = 0; i < 10; i++) if (p.has('Digit' + ((i + 1) % 10))) I.hotPressed = i;
     I.aim = this.aim;
-    const ui = { inv: p.has('KeyI') || p.has('Tab') || p.has('btn:inv'), map: p.has('KeyM') || p.has('btn:map'), journal: p.has('KeyJ'), skills: p.has('KeyK'), party: p.has('KeyP') || p.has('btn:party'), menu: p.has('Escape') || p.has('btn:menu'), chat: p.has('Enter') || p.has('btn:chat'), pin: p.has('KeyB') || p.has('mmb') || p.has('btn:pin'), cam: p.has('KeyV') || p.has('btn:cam'), drop: p.has('KeyG'), whistle: p.has('KeyX') || p.has('btn:whistle'), wFollow: p.has('KeyT'), wStay: p.has('KeyH'), wAttack: p.has('KeyU') };
+    const ui = { inv: p.has('KeyI') || p.has('Tab') || p.has('btn:inv'), map: p.has('KeyM') || p.has('btn:map'), journal: p.has('KeyJ'), skills: p.has('KeyK'), party: p.has('KeyP') || p.has('btn:party'), menu: p.has('Escape') || p.has('btn:menu'), chat: p.has('Enter') || p.has('btn:chat'), pin: p.has('KeyB') || p.has('mmb') || p.has('btn:pin'), cam: p.has('KeyV') || p.has('btn:cam'), drop: p.has('KeyG'), whistle: p.has('KeyX'), nv: p.has('KeyN') || p.has('btn:nv'), giveup: p.has('btn:giveup'), wStay: p.has('KeyH'), wAttack: p.has('KeyU') };
     I.grabPressed = p.has('KeyF') || p.has('btn:grab');
     I.specialPressed = p.has('KeyX') || p.has('btn:special'); // v8：騎乗中の特技
     p.clear(); const out = { ...I, ui }; I.hotPressed = null; return out;
