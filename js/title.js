@@ -99,7 +99,7 @@ export class TitleScene {
     // 空中のホコリ・光の粒
     this.dust = Array.from({ length: this.touch ? 110 : 200 }, () => ({ x: (rng() - 0.5) * 36, y: H0 + rng() * 10, z: -8 + rng() * 30, ph: rng() * 6.28, sp: 0.2 + rng() * 0.5, s: 0.05 + rng() * 0.08, r: 1, g: 0.93, b: 0.75, a: 0.35 }));
     // 生き物：翼竜の群れ・森の奥を歩く大型恐竜
-    this.fake = { scaleOf: (c) => c.sc || 1, stomp: () => { }, targetPos: () => null };
+    this.fake = { scaleOf: (c) => c.sc || 1, stomp: () => { }, targetPos: () => null, flightAnim: Creatures.prototype.flightAnim, flapEvent: () => { }, flightBurst: () => { }, windTrail: () => { } }; // v9：飛行のアニメーションも使う（音や砂煙はなし）
     const mk = (sp, x, y, z, ry, o = {}) => { const S0 = SPECIES[sp]; const m = creatureModel(R, sp, S0.col, false, this.touch ? 0.8 : 1.1); this.meshes.push(m.mesh); return { sp, x, y, z, ry, sc: o.sc || S0.sc || 1, spdNow: o.spd || 0, flying: !!o.fly, m, rig: new Rig(m.bones), anim: { ph: Math.random() * 6, bob: 0, graze: 0, sleep: 0, st: [] }, mat: new Float32Array(16), ...o }; };
     const pc = SPECIES.ptera ? 'ptera' : null; this.flock = [];
     if (pc) for (let k = 0; k < 6; k++) this.flock.push(mk(pc, 0, 0, 0, 0, { fly: true, spd: 14, off: [((k % 2) * 2 - 1) * (2 + k * 3.2), -k * 1.2, -k * 4.5] }));

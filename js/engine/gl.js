@@ -19,7 +19,7 @@ uniform mat4 uVP; uniform mat4 uModel; uniform float uTime; uniform float uWind;
 #ifdef SKIN
 uniform mat4 uBones[28];
 #endif
-out vec3 vW; out vec3 vN; out vec4 vC; out vec4 vSh; out vec3 vL; out vec3 vP; out float vMask; out float vVar;
+out vec3 vW; out vec3 vN; out vec4 vC; out vec4 vSh; out vec3 vL; out vec3 vP; out float vMask; out float vVar; out vec2 vFq;
 #ifdef GRASS
 ${NOISE}
 uniform sampler2D uHMap; uniform vec4 uHInfo;
@@ -27,13 +27,13 @@ float hAt(vec2 p){ vec2 uv = (p - uHInfo.xy)/uHInfo.z; uv = uv*((uHInfo.w-1.0)/u
 #endif
 float h1(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
 void main(){
-  mat4 M = uModel; vMask = 0.0; vVar = 0.5;
+  mat4 M = uModel; vMask = 0.0; vVar = 0.5; vFq = vec2(0.0);
 #ifdef INST
   M = M * mat4(aI0,aI1,aI2,aI3); vVar = h1(floor(aI3.xz*3.0));
 #endif
 #ifdef SKIN
   float bi = floor(aBone*0.5+0.01); vMask = aBone - bi*2.0;
-  mat4 B = uBones[int(bi)]; vL = (B*vec4(aPos,1.0)).xyz; M = M * B; vP = aPos + vec3(bi*7.13, bi*3.71, bi*5.29);
+  mat4 B = uBones[int(bi)]; vL = (B*vec4(aPos,1.0)).xyz; M = M * B; vP = aPos + vec3(bi*7.13, bi*3.71, bi*5.29); vFq = aI0.xy; // v10：羽の座標
   vec3 pos = aPos;
   if(vMask > 0.28 && vMask < 0.46 && uFlut > 0.0){ // 羽毛・毛先の揺れ（歩き・呼吸・風）
     float fl = (vMask - 0.3)/0.12, ph = uTime*(2.2 + uFlut*30.0) + aPos.x*41.0 + aPos.y*23.0 + aPos.z*37.0;
@@ -56,7 +56,7 @@ void main(){
   if(aCol.a < -0.6){
     // 敷物の草：1本ずつ地形の高さに合わせ、距離で背を低くして消す
     float gy = hAt(w.xz); float isc = length(aI1.xyz); float dd = length(w.xz - uCam.xz); float s2 = 1.0 - smoothstep(uGrassR*0.55, uGrassR, dd);
-    if(gy < 0.08) s2 = 0.0; w.y = gy - 0.02 + aPos.y*isc*s2;
+    if(gy < 0.08) s2 = 0.0; w.y = s2 < 0.02 ? -2000.0 : gy - 0.02 + aPos.y*isc*s2; // v10.1：見えないほど縮んだ草は地面のすぐ下に残さず遠くへ（遠くで地面と重なってちらついていた）
   } else {
     float dd = length(aI3.xz - uCam.xz); float s = 1.0 - smoothstep(uGrassR*0.65, uGrassR, dd);
     w.xyz = aI3.xyz + (w.xyz - aI3.xyz)*s;
@@ -75,7 +75,7 @@ void main(){
 
 const FS = `#version 300 es
 precision highp float;
-in vec3 vW; in vec3 vN; in vec4 vC; in vec4 vSh; in vec3 vL; in vec3 vP; in float vMask; in float vVar;
+in vec3 vW; in vec3 vN; in vec4 vC; in vec4 vSh; in vec3 vL; in vec3 vP; in float vMask; in float vVar; in vec2 vFq;
 uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uSky; uniform vec3 uGnd;
 uniform vec3 uFogCol; uniform vec2 uFog; uniform vec3 uCam; uniform vec4 uTint; uniform vec3 uEmit; uniform float uTime;
 uniform int uNL; uniform vec4 uLP[8]; uniform vec3 uLC[8];
@@ -96,6 +96,7 @@ float n3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); // 本�
 float vn3(vec3 p){ return n3(p); } // 曲面でも縞（モアレ）にならないよう本物の3Dノイズを使う
 vec3 bumpN(vec3 n, float h, float k){ vec3 dpx = dFdx(vW), dpy = dFdy(vW); float hx = dFdx(h), hy = dFdy(h); vec3 r1 = cross(dpy, n), r2 = cross(n, dpx); float det = dot(dpx, r1); if(abs(det) < 1e-10) return n; return normalize(n - (hx*r1 + hy*r2)/det*k); }
 float gEm = 0.0; float gSSS = 0.0; // 肌の皮下散乱（material で 1 にする）
+float gFea = 0.0, gFeaU = 0.0, gFeaV = 0.0; vec3 gFeaT = vec3(0.0, 1.0, 0.0); // v10：羽（羽軸に沿った向き＝異方性の艶）
 void material(float mat, float wear, inout vec3 base, inout vec3 n, inout float spec){
   vec3 p = vP; vec3 an = abs(normalize(vN)); float fw = length(fwidth(p)); float aa = 1.0 - smoothstep(0.02, 0.09, fw); float h = 0.0;
   if(mat < 4.5){ // 木（2=Z方向の木目 3=Y 4=X）
@@ -197,7 +198,24 @@ void main(){
 #ifdef SKIN
   // 毛・羽毛の1本1本（0.3〜0.42）：先端ほど細かく抜いて、毛先が透けるやわらかい輪郭にする
   float strand = (vMask > 0.28 && vMask < 0.46) ? clamp((vMask - 0.3)/0.12, 0.0, 1.0) : -1.0;
-  if(strand > 0.6){ float hs = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233)))*43758.5453); if(hs < (strand - 0.6)*1.15) discard; } // v7.1：抜く量を控えめに（スマホの低解像度で網目模様が重なって見えないように）
+  if(vFq.x > 0.5){ // ===== v10：羽のマイクロディテール（羽軸・羽枝の切れ込み・縁の毛羽立ち・擦れ・根元マット／先端の艶・色むら） =====
+    float u = clamp(vFq.x - 1.0, 0.0, 1.0), sv = vFq.y, av = abs(sv);
+    float dq = length(fwidth(vec2(u*46.0, av*16.0))), dfade = 1.0 - smoothstep(0.45, 1.25, dq); // 遠くでは細部をぼかす（ちらつき防止）
+    float rnd1 = fract(sin(dot(vec2(floor(u*70.0), floor(sv*9.0) + floor(vP.x*13.0)), vec2(12.9898, 78.233)))*43758.5453);
+    float edgeN = 0.84 + 0.12*rnd1 - 0.1*smoothstep(0.75, 1.0, u); // 縁の毛羽立ち（細かく不規則に抜く）
+    float notch = smoothstep(0.78, 0.86, n3(vec3(u*7.0, sign(sv)*3.0, vP.x*5.0 + vP.z*3.0)))*step(0.55, av); // 擦れて裂けた所
+    if(av > edgeN + 0.06*dfade - 0.08*(1.0 - dfade) || notch > 0.5) discard;
+    float rach = 1.0 - smoothstep(0.035, 0.07 + 0.08*(1.0 - dfade), av); // 羽軸
+    float barb = 0.5 + 0.5*sin((u*46.0 - av*16.0 + rnd1*0.15)*6.2832); barb = mix(0.55, barb, dfade); // 羽枝：羽軸から外・先へ斜めに走る筋
+    float vane = smoothstep(0.0, 0.25, av)*(1.0 - smoothstep(0.75, 1.0, av)); // 羽弁（羽軸と縁の間）
+    base *= mix(1.0, 0.8 + 0.32*barb, 0.85*(1.0 - rach)) * (0.92 + 0.16*n3(vec3(u*5.0, sv*2.0, vP.z*3.0 + vP.x*2.0))); // 色むら
+    base = mix(base, base*1.3 + vec3(0.06), rach*0.65); // 明るい羽軸
+    base *= mix(1.06, 0.82, u*u); base = mix(base, base*vec3(0.92, 0.88, 0.84), smoothstep(0.85, 1.0, av)*0.6); // 先ほど少し濃く、縁はわずかに擦れた色
+    n = bumpN(n, barb*0.7*vane + rach*0.9, 0.0022*dfade + 0.0006);
+    spec = mix(0.04, 0.36, u*u) * (0.55 + 0.45*barb); // 根元はマット、先の風切り羽は硬く艶がある
+    vec3 dpx = dFdx(vW), dpy = dFdy(vW); float ux = dFdx(u), uy = dFdy(u); vec3 T = dpx*ux + dpy*uy; float tl = length(T); if(tl > 1e-6) gFeaT = T/tl;
+    gFea = 1.0; gFeaU = u; gFeaV = av;
+  } else if(strand > 0.6){ float hs = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233)))*43758.5453); if(hs < (strand - 0.6)*1.15) discard; } // v7.1：抜く量を控えめに（スマホの低解像度で網目模様が重なって見えないように）
   if(uPat.x > 0.5 && vMask > 0.25){
     float k = 0.0; vec3 q = vL*uPat.y;
     if(uPat.x < 1.5) k = smoothstep(0.35,0.6, sin(q.z*6.0 + vnoise(q.xy*3.0)*2.5)*0.5+0.5) * smoothstep(-0.2,0.4,n.y+0.3);
@@ -208,7 +226,7 @@ void main(){
   }
   if(uPat.y > 0.0) base *= 0.9 + 0.2*vnoise(vL.xz*34.0 + vL.y*21.0);
   // 鱗（セル模様＋微分バンプ）と背側を濃くする保護色
-  if(vMask > 0.25){
+  if(vMask > 0.25 && gFea < 0.5){
     // vMask: 0.5＝毛・羽毛／1＝ウロコ（間は補間されて自然に移り変わる）
     float scl = smoothstep(0.62, 0.92, vMask), fur = 1.0 - scl;
     base *= mix(1.0, 0.84, smoothstep(0.35, 0.95, n.y)*step(0.5, uPat.y));
@@ -297,7 +315,14 @@ void main(){
   float sp2 = spec + uWet*0.4; col += spL*sp2*0.6;
   if(sp2 > 0.0){ vec3 hv = normalize(uSunDir+v); float nh = max(dot(n,hv),0.0); col += uSunCol*(gSSS > 0.5 ? pow(nh, 22.0)*0.45 + pow(nh, 70.0)*0.5 : pow(nh, 48.0))*sp2*sh*0.6; }
 #ifdef SKIN
-  col += c*(uSky*1.2+uSunCol*0.15)*pow(1.0-max(dot(n,v),0.0),3.0)*(gSSS > 0.5 ? 0.16 : 0.45);
+  col += c*(uSky*1.2+uSunCol*0.15)*pow(1.0-max(dot(n,v),0.0),3.0)*(gSSS > 0.5 ? 0.16 : gFea > 0.5 ? 0.25 : 0.45);
+  if(gFea > 0.5){ // v10：羽の光：逆光で薄い縁がほんのり透ける（表面下散乱）＋羽軸に沿った艶（異方性反射）＋角度でわずかに色が変わる
+    float thin = mix(0.35, 1.0, smoothstep(0.35, 1.0, gFeaV))*mix(0.55, 1.0, gFeaU);
+    float tr = pow(max(dot(-v, uSunDir), 0.0), 3.0)*0.85 + max(dot(-n, uSunDir), 0.0)*0.35;
+    col += c*uSunCol*tr*thin*(0.35 + 0.65*sh)*vec3(1.08, 0.94, 0.72)*0.85;
+    vec3 hv = normalize(uSunDir + v); float th = dot(gFeaT, hv); float an = pow(sqrt(max(0.0, 1.0 - th*th)), 70.0);
+    col += uSunCol*an*spec*sh*0.55*mix(vec3(1.0, 0.97, 0.9), vec3(0.85, 0.95, 1.1), pow(1.0 - max(dot(n, v), 0.0), 2.0));
+  }
   if(vMask > 0.28 && vMask < 0.7){ // 毛先のやわらかさ：縁がふわっと明るく、逆光で透ける
     float fr = pow(1.0-max(dot(n,v),0.0), 2.0); col += c*(uSunCol*0.22 + uSky*0.25)*fr*(strand >= 0.0 ? 0.4 + 0.6*strand : 0.4);
     col += c*uSunCol*max(dot(-v, uSunDir), 0.0)*0.18*fr; }
@@ -530,6 +555,7 @@ export class Renderer {
     const gl = this.gl; gl.bindVertexArray(null); const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
     const bufs = []; const buf = (data, loc, size, type = gl.FLOAT) => { const b = gl.createBuffer(); bufs.push(b); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, type, false, 0, 0); return b; };
     buf(new Float32Array(geo.p), 0, 3); buf(new Float32Array(geo.n), 1, 3); buf(new Float32Array(geo.c), 2, 4); buf(new Float32Array(geo.b), 3, 1);
+    if (geo.fq && geo.fq.length === geo.p.length / 3 * 2) buf(new Float32Array(geo.fq), 4, 2); // v10：羽の座標（骨つきメッシュでは使われていない場所4番を使う）
     const big = geo.p.length / 3 > 65535; const ib = gl.createBuffer(); bufs.push(ib); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, big ? new Uint32Array(geo.i) : new Uint16Array(geo.i), gl.STATIC_DRAW);
     gl.bindVertexArray(null);

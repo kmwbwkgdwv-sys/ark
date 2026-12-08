@@ -31,12 +31,13 @@
     <div id="hotbar" class="hud-click"></div>
     <div id="minimap" class="hud-click" title="地図を開く (M)"><canvas id="mmC" width="220" height="220"></canvas><div id="mmN">N</div></div>
     <div id="menuBtns" class="hud-click">
-      <button data-ui="inv" title="インベントリ (I)">🎒</button><button data-ui="skills" title="能力・スキルボード (K)" class="skb">⭐<span id="skBadge" style="display:none">!</span></button><button data-ui="map" title="地図 (M)">🗺️</button><button data-ui="journal" title="ノート (J)">📜</button><button data-ui="party" title="パーティー (P)">👥</button><button data-ui="cam" title="視点の切り替え" class="camb">👁</button><button data-ui="menu" title="メニュー (Esc)">⚙️</button>
+      <button data-ui="inv" title="インベントリ (I)">🎒</button><button data-ui="skills" title="能力・スキルボード (K)" class="skb">⭐<span id="skBadge" style="display:none">!</span></button><button data-ui="map" title="地図 (M)">🗺️</button><button data-ui="journal" title="ノート (J)">📜</button><button data-ui="party" title="パーティー (P)">👥</button><button data-ui="chat" title="チャット (Enter)">💬</button><button data-ui="pin" title="ピンを置く (B・中クリック)">📍</button><button data-ui="cam" title="視点の切り替え" class="camb">👁</button><button data-ui="menu" title="メニュー (Esc)">⚙️</button>
     </div>
     <div id="labels"></div>
+    <div id="chatBox"><div id="chatLines"></div><div id="chatBar" class="hud-click hidden"><input id="chatHud" maxlength="80" placeholder="メッセージ（Enterで送信・Escで閉じる）" autocomplete="off" enterkeyhint="send"><button id="chatSend">送信</button><button id="chatX">✕</button></div></div>
     <button id="mClose" class="hud-click">✕ 閉じる</button>
     <div id="floats"></div>
-    <div id="underwater"></div><div id="hurt"></div><div id="blur"></div><div id="koShade"></div><div id="fade"></div>
+    <div id="speedfx"></div><div id="underwater"></div><div id="hurt"></div><div id="blur"></div><div id="koShade"></div><div id="fade"></div>
   </div>
 
   <div id="touch">

@@ -144,6 +144,13 @@ export function buildStructure(t) {
     case 'smithy': g.box(2.2, 0.9, 1.0, 0x6a4a2e, { y: 0.45 }).box(0.7, 0.3, 0.35, 0x4a4e52, { x: 0.5, y: 1.05 }).box(0.25, 0.1, 0.5, 0x4a4e52, { x: 0.5, y: 1.25 }).box(0.06, 0.06, 0.5, 0x6a4a2e, { x: -0.5, y: 0.95, rx: 0.2 }); break;
     case 'fab': g.box(1.8, 1.6, 1.2, 0x5a6268, { y: 0.8 }).box(0.9, 0.5, 0.05, 0x40e0ff, { y: 1.1, z: 0.61 }, 0, 0.9).box(1.6, 0.1, 1.0, 0x30363a, { y: 1.65 }); break;
     case 'bin': g.box(1.0, 0.7, 0.8, 0x7a8a8a, { y: 0.35 }).box(1.04, 0.08, 0.84, 0x4a5a5a, { y: 0.72 }); break;
+    // v9：冷蔵庫・コンポスト箱・小さな畑
+    case 'fridge': { g.mat = M(MAT.METAL, 0.3); g.box(1.0, 1.85, 0.8, 0xe6eaec, { y: 0.93 }); g.box(0.98, 0.02, 0.02, 0x9aa2a8, { y: 1.22, z: 0.41 }); g.box(0.04, 0.5, 0.05, 0x8a9298, { x: 0.38, y: 1.55, z: 0.43 }); g.box(0.04, 0.38, 0.05, 0x8a9298, { x: 0.38, y: 0.85, z: 0.43 }); g.mat = 0; g.box(0.12, 0.05, 0.02, 0x40c8ff, { x: -0.3, y: 1.7, z: 0.41 }, 0, 0.9); break; }
+    case 'compost': { g.mat = M(MAT.WOODY, 0.3); for (let k = 0; k < 4; k++) { const a = k * PI / 2; for (let j = 0; j < 4; j++) g.box(1.2, 0.16, 0.06, j % 2 ? 0x7a5634 : 0x6a4a2a, { x: Math.sin(a) * 0.57, y: 0.12 + j * 0.22, z: Math.cos(a) * 0.57, ry: a }); } g.mat = 0; g.box(1.08, 0.1, 1.08, 0x3a2a1a, { y: 0.72 }); for (let k = 0; k < 7; k++) g.ellipsoid(0.14, 0.06, 0.1, k % 2 ? 0xc9a85a : 0x4a5a2a, { x: Math.sin(k * 2.3) * 0.35, y: 0.79, z: Math.cos(k * 1.7) * 0.35 }, 0, 5, 3); break; }
+    case 'trough': { g.mat = M(MAT.WOODY, 0.3); g.box(2.2, 0.1, 1.0, 0x6a4a2a, { y: 0.15 }); for (const sx of [-1, 1]) { g.box(2.2, 0.5, 0.08, 0x7a5634, { y: 0.4, z: sx * 0.46 }); g.box(0.08, 0.5, 1.0, 0x7a5634, { x: sx * 1.06, y: 0.4 }); g.box(0.12, 0.3, 0.12, 0x5a3a20, { x: sx * 0.95, y: 0.1, z: 0.4 }); g.box(0.12, 0.3, 0.12, 0x5a3a20, { x: sx * 0.95, y: 0.1, z: -0.4 }); } g.mat = 0;
+      for (let k = 0; k < 9; k++) g.ellipsoid(0.12, 0.06, 0.1, k % 3 ? 0xa02a2a : 0x3a4ab0, { x: -0.8 + k * 0.2, y: 0.24, z: Math.sin(k * 2.3) * 0.2 }, 0, 6, 3); break; } // v10：エサ箱
+    case 'crop': { g.mat = M(MAT.WOODY, 0.3); for (const [x, z, r] of [[0, 1.15, 0], [0, -1.15, 0], [1.15, 0, PI / 2], [-1.15, 0, PI / 2]]) g.box(2.4, 0.3, 0.12, 0x6a4a2a, { x, y: 0.15, z, ry: r }); g.mat = 0; g.box(2.2, 0.22, 2.2, 0x3a2818, { y: 0.11 });
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const x = i * 0.7, z = j * 0.7; g.cyl(0.03, 0.02, 0.35, 0x4a7a2a, { x, y: 0.22, z }, 0, 4); g.ellipsoid(0.22, 0.16, 0.22, 0x3f7a30, { x, y: 0.5, z }, 0, 6, 4); for (let b = 0; b < 3; b++) g.ellipsoid(0.04, 0.04, 0.04, [0x3050c8, 0xc02838, 0xe08a20][(i + j + b + 6) % 3], { x: x + Math.sin(b * 2.1) * 0.15, y: 0.52 + b * 0.04, z: z + Math.cos(b * 2.1) * 0.15 }, 0, 4, 3); } break; }
     case 'ac': { g.mat = M(MAT.METAL, 0.35); g.box(1.0, 1.1, 0.7, 0xb8bcc0, { y: 0.55 }); g.box(1.04, 0.06, 0.74, 0x6a6e72, { y: 1.12 }); for (let k = 0; k < 7; k++) g.box(0.8, 0.03, 0.02, 0x3a3e42, { y: 0.3 + k * 0.1, z: 0.36 }); g.cyl(0.28, 0.28, 0.03, 0x2a2e32, { y: 0.75, z: 0.36, rx: Math.PI / 2 }, 0, 16); g.mat = 0; g.box(0.08, 0.04, 0.01, 0x40ff80, { x: 0.38, y: 1.0, z: 0.36 }, 0, 1); break; }
   }
   return g;
@@ -229,6 +236,17 @@ export function buildMisc(type, color = 0xffffff, variant = 0) {
     case 'pedestal': g.cyl(0.8, 1.0, 1.2, 0x4a4e58, {}, 0, 6); g.cyl(0.9, 0.9, 0.1, color, { y: 1.2 }, 0, 6, 1); break;
     case 'artifact': g.ellipsoid(0.4, 0.6, 0.4, color, {}, 0, 4, 2, 0.9); break;
     case 'crate': g.box(1.4, 1.2, 1.4, 0x6a5a40, { y: 0.6 }); for (const y of [0.15, 1.05]) g.box(1.44, 0.12, 1.44, 0x8a8a80, { y }); g.box(1.44, 0.2, 0.2, color, { y: 0.6 }, 0, 1); break;
+    case 'wnest': { // v10：ワイバーンの巨大な巣（太い枝・獲物の骨・岩を組んだ輪＋わらの寝床）
+      const r = mulberry32(91); g.ellipsoid(1.9, 0.12, 1.9, 0x5a4630, { y: 0.06 }, 0, 12, 4);
+      for (let i = 0; i < 34; i++) { const a = i / 34 * Math.PI * 2 + r() * 0.15, rr = 1.75 + r() * 0.35; g.cyl(0.09 + r() * 0.05, 0.06, 1.6 + r() * 0.9, r() < 0.5 ? 0x4a3826 : 0x6a5236, { x: Math.cos(a) * rr, y: 0.2 + r() * 0.35, z: Math.sin(a) * rr, rz: Math.PI / 2, ry: -a + 0.4 + r() * 0.5, rx: (r() - 0.5) * 0.5 }, 0, 5); }
+      for (let i = 0; i < 9; i++) { const a = r() * Math.PI * 2, rr = 1.5 + r() * 0.8; g.ellipsoid(0.35 + r() * 0.3, 0.25 + r() * 0.2, 0.3 + r() * 0.3, r() < 0.5 ? 0x4a4642 : 0x5e5a54, { x: Math.cos(a) * rr, y: 0.15, z: Math.sin(a) * rr, ry: r() * 3 }, 0, 6, 4, 0, null, 0.08); }
+      for (let i = 0; i < 6; i++) { const a = r() * Math.PI * 2, rr = 1.3 + r() * 0.6, bx = Math.cos(a) * rr, bz = Math.sin(a) * rr; g.tube([[bx - 0.4, 0.2, bz], [bx, 0.75, bz + 0.1], [bx + 0.4, 0.25, bz]], [0.05, 0.045, 0.035], 0xd8d0b8, null, 0, 5, null, false); }
+      g.ellipsoid(0.32, 0.26, 0.4, 0xd8d0b8, { x: 1.4, y: 0.3, z: -0.9, ry: 0.7 }, 0, 7, 5); for (let i = 0; i < 16; i++) { const a = r() * Math.PI * 2, rr = r() * 1.3; g.cyl(0.01, 0.01, 0.6 + r() * 0.4, 0xc9a85a, { x: Math.cos(a) * rr, y: 0.16, z: Math.sin(a) * rr, rz: Math.PI / 2, ry: r() * 3 }, 0, 3); } break; }
+    case 'bones': { const B = 0xe4dcc6, B2 = 0xc8bea4; // v10：採り尽くした死体の骨（背骨・肋骨・頭骨）
+      g.tube([[0, 0.12, -1.1], [0, 0.18, -0.4], [0, 0.2, 0.3], [0, 0.16, 0.9]], [0.05, 0.06, 0.06, 0.04], B, null, 0, 6);
+      for (let k = 0; k < 7; k++) { const z = -0.5 + k * 0.16, r = 0.36 - Math.abs(k - 3) * 0.04; for (const sx of [-1, 1]) g.tube([[0, 0.2, z], [sx * r * 0.8, 0.28, z], [sx * r, 0.06, z + 0.05]], [0.022, 0.02, 0.016], k % 2 ? B : B2, null, 0, 4, null, false); }
+      g.ellipsoid(0.16, 0.13, 0.28, B, { y: 0.14, z: 1.15 }, 0, 8, 6); g.ellipsoid(0.04, 0.035, 0.05, 0x2a2420, { x: 0.09, y: 0.19, z: 1.25 }, 0, 5, 4); g.ellipsoid(0.04, 0.035, 0.05, 0x2a2420, { x: -0.09, y: 0.19, z: 1.25 }, 0, 5, 4);
+      for (const sx of [-1, 1]) g.cyl(0.03, 0.025, 0.55, B2, { x: sx * 0.3, y: 0.04, z: -0.7, rz: Math.PI / 2, ry: sx * 0.6 }, 0, 4); break; }
     case 'sack': g.ellipsoid(0.35, 0.4, 0.3, 0x6a5030, { y: 0.35 }).cyl(0.12, 0.08, 0.2, 0x5a4020, { y: 0.7 }); break;
     case 'egg': g.ellipsoid(0.22, 0.3, 0.22, color, { y: 0.3 }, 0, 8, 6); break;
     case 'arrow': g.box(0.03, 0.03, 0.8, 0x7a5232, { z: -0.3 }).cyl(0.04, 0, 0.12, 0x8d8d88, { z: 0.1, rx: H }, 0, 4); break;

@@ -2,10 +2,11 @@
 import { G } from './state.js';
 import { ABIL, crWeight, spdMul, riderSpecial, shoulderInsul } from './abilities.js';
 import { ITEMS, item, RECIPES, SLOTS, STARTER_ENGRAMS, ENGRAMS, PREREQ } from './data/items.js';
-import { SPECIES, calcStats } from './data/species.js';
+import { SPECIES, calcStats, speeds, weightMul } from './data/species.js';
 import { clamp, lerp, rnd, rndi, angDiff, pick } from './engine/math.js';
 import { SEA, NODE, B, biomeKey, inAbyssW } from './world.js';
 import * as Inv from './inventory.js';
+export const INV_SLOTS = 80; // v10：所持品の枠の数
 
 export const xpNeed = (L) => Math.round(8 * Math.pow(L, 1.7) + 20);
 export const epFor = (L) => 8 + Math.floor(L / 10) * 4;
@@ -82,11 +83,28 @@ export class Player {
   knows(r) { return r.ep === 0 && (r.st === 'campfire' || r.st === 'forge') ? true : this.eng.has(r.out); }
 
   // ---------- アイテム ----------
-  give(id, q, o = {}, silent = false) {
-    if (q <= 0) return; Inv.addItem(this.inv, id, q, o); if (!silent) G.ui.pickup(id, q);
-    const it = item(id); if (['tool', 'ranged', 'throw', 'water', 'struct'].includes(it.cat)) this.autoHot(id);
+  // v10：持てるのは「80枠」かつ「重量の上限の2倍」まで。採取・クラフト・拾った物で入りきらない分は、足元のドロップバッグへ自動で落とす
+  roomFor(id, q, solo = false) {
+    const it = item(id), w = it.w || 0; let n = q;
+    if (w > 0) n = Math.min(n, Math.floor((this.maxWt * 2 - this.weight) / w + 1e-6));
+    const st = solo ? 1 : it.st || 1; let cap = (INV_SLOTS - this.inv.length) * st; if (st > 1) for (const s of this.inv) if (s.id === id && !s.x && s.d == null) cap += Math.max(0, st - s.q);
+    return Math.max(0, Math.min(n, cap));
   }
-  giveStack(st) { Inv.addStack(this.inv, st); G.ui.pickup(st.id, st.q); const it = item(st.id); if (['tool', 'ranged', 'throw', 'water'].includes(it.cat)) this.autoHot(st.id); }
+  overflow(stacks) {
+    if (!stacks.length || !G.build) return; const x = this.pos.x, z = this.pos.z, ex = G.ui.open && G.ui.open.cont && G.ui.open.cont.k === 'drop' ? G.ui.open.cont.id : null;
+    if (!G.build.mergeDrop(x, z, stacks, G.code, ex)) G.build.dropItems(x, this.pos.y, z, stacks, 'item', '', G.code, { from: [x, this.pos.y + 1.1, z] });
+    if (!this.ovN || G.t - this.ovN > 4) { this.ovN = G.t; G.ui.notify('🎒 持ちきれない分を足元のバッグに落とした（重量の上限の2倍・80枠まで）'); }
+  }
+  give(id, q, o = {}, silent = false) {
+    if (q <= 0) return; const fit = o && o.x ? (this.roomFor(id, 1, true) >= 1 ? q : 0) : this.roomFor(id, q);
+    if (fit > 0) { Inv.addItem(this.inv, id, fit, o); if (!silent) G.ui.pickup(id, fit); const it = item(id); if (['tool', 'ranged', 'throw', 'water', 'struct'].includes(it.cat)) this.autoHot(id); }
+    if (q - fit > 0) this.overflow([Inv.newStack(id, q - fit, o || {})]);
+  }
+  giveStack(st) {
+    const it = item(st.id), solo = !!(st.x || st.d != null || (it.st || 1) <= 1), fit = this.roomFor(st.id, st.q, solo);
+    if (fit < st.q) { if (fit > 0 && !solo) this.giveStack({ ...st, q: fit }); else if (fit > 0) { Inv.addStack(this.inv, { ...st, q: fit }); G.ui.pickup(st.id, fit); } this.overflow([{ ...st, q: st.q - fit }]); return; }
+    Inv.addStack(this.inv, st); G.ui.pickup(st.id, st.q); if (['tool', 'ranged', 'throw', 'water'].includes(it.cat)) this.autoHot(st.id);
+  }
   autoHot(id) {
     const st = [...this.inv].reverse().find(s => s.id === id); if (!st) return;
     if (this.hot.includes(st.u)) return; if (this.hot.some(u => u && (this.inv.find(s => s.u === u) || {}).id === id) && item(id).st > 1) return;
@@ -124,7 +142,11 @@ export class Player {
   }
   drop(u, q) {
     const s = Inv.removeStack(this.inv, u, q); if (!s) return;
-    if (this.mount) return; G.build.dropItems(this.pos.x + Math.sin(this.yaw) * 1.2, this.pos.y, this.pos.z + Math.cos(this.yaw) * 1.2, [s], 'item');
+    if (this.mount) return;
+    // v9：向いている方向の約1m先に、手元から放り投げるように落とす。2m以内に自分が落としたバッグがあれば、そこにまとめる（バッグを増やさない）
+    const x = this.pos.x + Math.sin(this.yaw) * 1.0, z = this.pos.z + Math.cos(this.yaw) * 1.0;
+    if (G.build.mergeDrop(x, z, [s], G.code)) return;
+    G.build.dropItems(x, this.pos.y, z, [s], 'item', '', G.code, { from: [this.pos.x + Math.sin(this.yaw) * 0.4, this.pos.y + 1.2, this.pos.z + Math.cos(this.yaw) * 0.4] });
   }
 
   // ---------- クラフト ----------
@@ -146,11 +168,16 @@ export class Player {
   }
 
   // ---------- 被ダメージ ----------
-  hurt(amt, tor = 0, src = null, raw = false) {
+  hurt(amt, tor = 0, src = null, raw = false, o = null) {
     if (this.dead) return;
+    if (!raw && this.ifrU > G.t) return; // v9：被弾直後の短い無敵時間（連続ヒットで一瞬で溶けない）
     if (this.courageT > G.t) amt *= 0.8; // 勇気の咆哮
-    if (!raw) { const a = this.armor; amt *= 100 / (100 + a); for (const s of SLOTS) { const e = this.eq[s]; if (e && e.d > 0) { e.d = Math.max(0, e.d - amt / (item(e.id).dur * 20)); if (e.d <= 0) G.ui.notify(`${item(e.id).n} が壊れた`); } } }
+    if (!raw) { const a = this.armor; amt *= 100 / (100 + a * 1.4); /* v9：防具の防御力で大きく軽減（布の一式で約2割、フラックで約6割カット） */ for (const s of SLOTS) { const e = this.eq[s]; if (e && e.d > 0) { e.d = Math.max(0, e.d - amt / (item(e.id).dur * 20)); if (e.d <= 0) G.ui.notify(`${item(e.id).n} が壊れた`); } } }
+    // v9：根性ガード：体力が7割以上ある状態から一撃で倒されそうなときは、必ず少し（1〜10）残る（ボスや溶岩などの特殊な即死は除く）
+    if (!raw && !(o && o.boss) && this.hp >= this.maxHp * 0.7 && amt >= this.hp) { amt = Math.max(0, this.hp - rndi(1, 10)); G.ui.notify('💢 根性で踏みとどまった！ 今のうちに逃げろ'); }
     this.hp -= amt; this.tor = clamp(this.tor + tor * (1 - this.fort * 0.005), 0, this.maxTor * 1.2);
+    if (!raw) { this.ifrU = G.t + 0.5; // 無敵時間と軽いノックバック（体勢を立て直して逃げられる）
+      if (o && o.from && !this.mount && !this.swim) { const dx = this.pos.x - o.from[0], dz = this.pos.z - o.from[1], l = Math.hypot(dx, dz) || 1, k = 5 + Math.min(4, (o.sz || 1) * 1.3); this.vel.x = dx / l * k; this.vel.z = dz / l * k; if (this.onGround) this.vel.y = Math.max(this.vel.y, 3.2); this.kbU = G.t + 0.28; } }
     this.hurtT = 0.4; G.ui.hurtFlash(); G.audio && G.audio.play('hurt');
     if (src && amt > 2 && !raw) G.fx.blood({ x: this.pos.x, y: this.pos.y + 1.15, z: this.pos.z }, null, 6 + Math.min(10, amt / 4), 0.7);
     if (this.hp <= 0) this.die(src);
@@ -205,11 +232,11 @@ export class Player {
     if (this.st <= 0.5 && !this.exh) { this.exh = true; G.ui.notify('😮‍💨 スタミナ切れ！ 少し休むまで走れない'); }
     if (this.exh && this.st >= this.maxSt * 0.25) this.exh = false;
     this.sprint = I.sprint && !this.exh && this.st > 1 && !this.crouch && I.mz > 0.3 && mult > 0.5 && !this.swim;
-    let spd = this.swim ? (I.sprint && !this.exh ? 4.2 : 2.8) : this.crouch ? 1.8 : this.sprint ? 7.4 : this.exh ? 3.0 : 4.3; spd *= mult;
+    let spd = this.swim ? (I.sprint && !this.exh ? 4.2 : 2.8) : this.crouch ? 1.8 : this.sprint ? 7.7 : this.exh ? 3.0 : 4.3; // v9：ダッシュは序盤の肉食恐竜の「全力疾走」より少し遅く、「息切れ中」より速い spd *= mult;
     if (this.swim && I.sprint && !this.exh && this.moving > 0.5) { this.st -= 6 * dt; this.stamDelay = 1; }
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     let dx = I.mx * -c + I.mz * s, dz = I.mx * s + I.mz * c; const dl = Math.hypot(dx, dz); if (dl > 1) { dx /= dl; dz /= dl; }
-    const acc = this.onGround || this.swim ? 14 : 3;
+    const acc = (this.onGround || this.swim ? 14 : 3) * (this.kbU > G.t ? 0.1 : 1); // ノックバック中は少しだけ操作が効きにくい
     v.x += (dx * spd - v.x) * Math.min(1, acc * dt); v.z += (dz * spd - v.z) * Math.min(1, acc * dt);
     this.moving = Math.hypot(v.x, v.z);
     if (this.sprint && this.moving > 1) { this.st = Math.max(0, this.st - 9 * dt); this.stamDelay = 1; }
@@ -368,22 +395,25 @@ export class Player {
   }
   // ---------- 騎乗 ----------
   mountTo(c) { this.mount = c.id; c.rider = G.code; this.mst = c.st ?? calcStats(c).st; G.ui.notify(`${c.name || SPECIES[c.sp].n} に乗った`); G.game.refreshPlayerModel(); }
-  dismount(force = false) {
+  dismount(force = false) { G.ui.speedFx && G.ui.speedFx(0);
     const c = G.cr.get(this.mount); this.mount = null;
     if (c) { c.rider = null; const off = (c.r || 1) * (c.sc || 1) + 0.8; this.pos.x = c.x + Math.cos(c.ry) * off; this.pos.z = c.z - Math.sin(c.ry) * off; this.pos.y = Math.max(c.y, this.groundAt(this.pos.x, this.pos.z, c.y + 2)); G.cr.sendDismount(c, this.mst); }
     this.vel = { x: 0, y: 0, z: 0 };
   }
   updateMount(dt, I) {
     const c = G.cr.get(this.mount); if (!c || c.dead || c.ko) { this.mount = null; return; }
+    if (c.stunU > G.t) { G.ui.notify(`😵 ${c.name || SPECIES[c.sp].n} が疲れ果てて気を失った！（気絶値が限界）`); this.dismount(true); return; }
     const sp = SPECIES[c.sp], st = calcStats(c), W = G.world; const scale = c.sc || 1;
     // 騎乗中の恐竜のスタミナ（ダッシュ・飛行で減り、0になると息切れ：走れない／飛べずに着地）
     if (this.mst <= 0.5 && !this.mexh) { this.mexh = true; G.ui.notify(sp.fly && c.flying ? `😮‍💨 ${c.name || sp.n} のスタミナが切れた！ 地上に降ります` : `😮‍💨 ${c.name || sp.n} のスタミナが切れた！ 休ませると回復します`); }
     if (this.mexh && this.mst >= st.st * 0.3) this.mexh = false;
     const dash = I.sprint && !this.mexh && this.mst > 1;
-    let spd = (dash ? sp.spd[1] : sp.spd[0] * (this.mexh ? 1 : 1.3)) * st.sp * spdMul(c); if (c.baby) spd = 0;
-    const cw = crWeight(c); if (cw > st.wt) { spd = 0; if (!this.mowN || G.t - this.mowN > 6) { this.mowN = G.t; G.ui.notify(`🏋️ ${c.name || sp.n} は重量オーバーで動けない（${Math.round(cw)}/${Math.round(st.wt)}）`); } }
+    // v9：種族ごとの4つの基礎速度（歩き・走り・泳ぎ・飛行）× 移動速度の倍率（％）
+    const SPD = speeds(c.sp), air = sp.fly && c.flying, wet = !sp.swim && !sp.fly && c.swimming;
+    let spd = (air ? (dash ? SPD.fly * 1.35 : SPD.fly) : wet ? SPD.swim * (dash ? 1.25 : 1) : dash ? SPD.sprint : SPD.walk * (this.mexh ? 1 : 1.3)) * st.sp * spdMul(c); if (c.baby) spd = 0;
+    const cw = crWeight(c); spd *= weightMul(cw, st.wt); if (cw > st.wt) { spd = 0; if (!this.mowN || G.t - this.mowN > 6) { this.mowN = G.t; G.ui.notify(`🏋️ ${c.name || sp.n} は重量オーバーで動けない（${Math.round(cw)}/${Math.round(st.wt)}）`); } }
     const moving = Math.abs(I.mz) + Math.abs(I.mx) > 0.2, big = Math.sqrt(Math.max(1, sp.r * scale));
-    if (dash && moving) { this.mst = Math.max(0, this.mst - (st.st / 26) * dt); this.mrest = 1.2; }
+    if (dash && moving && !air) { this.mst = Math.max(0, this.mst - (st.st / 26) * dt); this.mrest = 1.2; }
     else if (!(sp.fly && c.flying)) { this.mrest = (this.mrest || 0) - dt; if (this.mrest <= 0) this.mst = Math.min(st.st, this.mst + (st.st / 16) * dt); }
     c.st = this.mst;
     const want = I.mz > 0.15 ? 1 : I.mz < -0.15 ? -0.5 : 0;
@@ -392,18 +422,34 @@ export class Player {
     if (Math.abs(I.mz) > 0.15 || Math.abs(I.mx) > 0.15) c.ry += angDiff(c.ry, targetYaw) * Math.min(1, dt * (3.5 / Math.sqrt(scale * (sp.r || 1))));
     const fx = Math.sin(c.ry), fz = Math.cos(c.ry); let move = want !== 0 ? want : (Math.abs(I.mx) > 0.15 ? 0.5 : 0);
     const heavy = Math.sqrt(Math.max(1, (sp.h || 2) * scale / 2.5)); // 大型ほど重くゆっくり加速
-    c.vx = (c.vx || 0) + (fx * spd * move - (c.vx || 0)) * Math.min(1, dt * 4 / heavy); c.vz = (c.vz || 0) + (fz * spd * move - (c.vz || 0)) * Math.min(1, dt * 4 / heavy);
+    // v9：空中は慣性が大きい（加速はゆっくり、減速はもっとゆっくり＝空気抵抗）。カメラを下に向けて前進すると急降下して加速する
+    const effP = (I.camPitch ?? -0.2) + 0.22, diving = air && want > 0 && !this.mexh && (effP < -0.38 || (I.crouch && moving));
+    c.diveK = (c.diveK || 0) + ((diving ? 1 : 0) - (c.diveK || 0)) * Math.min(1, dt * 1.5);
+    if (air) { const tv = spd * move * (1 + 0.75 * c.diveK), cur = Math.hypot(c.vx || 0, c.vz || 0), k = Math.min(1, dt * (tv > cur ? 1.7 : move ? 0.55 : 1.1) / heavy);
+      c.vx = (c.vx || 0) + (fx * tv - (c.vx || 0)) * k; c.vz = (c.vz || 0) + (fz * tv - (c.vz || 0)) * k; }
+    else { c.vx = (c.vx || 0) + (fx * spd * move - (c.vx || 0)) * Math.min(1, dt * 4 / heavy); c.vz = (c.vz || 0) + (fz * spd * move - (c.vz || 0)) * Math.min(1, dt * 4 / heavy); }
     if (this.mountDash) { const md = this.mountDash; md.t -= dt; c.vx = fx * md.spd; c.vz = fz * md.spd; if (md.t <= 0) this.mountDash = null; } // 飛びかかり・突進
     c.x += c.vx * dt; c.z += c.vz * dt; c.spdNow = Math.hypot(c.vx, c.vz);
     const gnd = Math.max(W.groundH(c.x, c.z), G.build.groundAt(c.x, c.z, c.y));
     if (sp.fly) {
-      c.flying = c.flying || (I.jump && !this.mexh); let vy = 0;
+      // 離陸：脚で地面を蹴り、翼を大きく広げて上昇（最初の2〜3回は激しく羽ばたく：アニメーション側）
+      if (!c.flying && I.jump && !this.mexh && this.mst > 5 && !c.baby) { c.flying = true; c.vy = 8.5 / Math.sqrt(heavy); this.mst = Math.max(0, this.mst - st.st * 0.03); }
       if (c.flying) {
-        if (this.mexh) vy = -7; else if (I.jump) vy = 8; else if (I.crouch) vy = -9; else vy = -0.6;
-        c.y += vy * dt; if (c.y <= gnd + 0.05) { c.y = gnd; if (!I.jump || this.mexh) c.flying = false; } c.y = Math.min(c.y, 320);
-        this.mst = Math.max(0, this.mst - (st.st / 70 + (I.jump ? st.st / 90 : 0)) * dt); // 飛んでいる間はずっと減る（羽ばたき）
-      }
-      else { c.y = gnd; }
+        const hsp = Math.hypot(c.vx, c.vz); let tvy;
+        if (this.mexh) tvy = -6.5; // スタミナ切れ：滑空しながら強制着陸
+        else if (I.jump) tvy = 7.5 / Math.sqrt(heavy); else if (I.crouch) tvy = -9 - 7 * c.diveK;
+        else if (want > 0 && Math.abs(effP) > 0.12) tvy = clamp(Math.sin(effP) * Math.max(hsp, 4) * 1.05, -24, 8); // カメラの上下の向きへ飛ぶ
+        else if (!moving) tvy = 0; else tvy = -0.35; // ホバリング／ゆるい滑空
+        c.vy = (c.vy || 0) + (tvy - (c.vy || 0)) * Math.min(1, dt * 2.2 / Math.sqrt(heavy));
+        const hg = c.y - gnd; if (hg < 3.5 && c.vy < -2.5 && c.diveK < 0.6 && !this.mexh) c.vy = Math.max(c.vy, -2.5 - hg * 0.8); /* 着地前は減速（ブレーキの羽ばたき） */ else if (hg < 2.5 && c.vy < -6) c.vy = -6; // 急降下のまま地面に近づいたら少しだけ引き起こす
+        c.y += c.vy * dt; c.y = Math.min(c.y, 320);
+        if (c.y <= gnd + 0.05) { c.y = gnd; if (!I.jump || this.mexh) { c.flying = false; c.vy = 0; c.diveK = 0; } else c.vy = Math.max(0, c.vy); }
+        // 飛んでいる間のスタミナ：上昇・ホバリングは多く、滑空は少なく、急降下はほぼ使わない
+        const drain = c.diveK > 0.5 ? st.st / 400 : I.jump ? st.st / 45 : !moving ? st.st / 55 : dash ? st.st / 28 : st.st / 140;
+        this.mst = Math.max(0, this.mst - drain * dt);
+        // 急降下：風切り音と速度線
+        const dk = c.diveK * clamp(hsp / 18, 0, 1); G.ui.speedFx && G.ui.speedFx(dk); if (dk > 0.35) { this.dwT = (this.dwT || 0) - dt; if (this.dwT <= 0) { this.dwT = 0.6; G.audio && G.audio.play('divewind', dk); } }
+      } else { c.y = gnd; c.vy = 0; G.ui.speedFx && G.ui.speedFx(0); }
     } else if (sp.swim) {
       const depth = SEA - W.terrainH(c.x, c.z); if (depth < 2.5 && !W.zoneAt(c.x, c.z)) { c.x -= c.vx * dt * 1.5; c.z -= c.vz * dt * 1.5; }
       c.y += ((I.crouch ? -6 : I.jump ? 0 : -1.5) + SEA - 1.5 - c.y) * Math.min(1, dt * 2); c.y = clamp(c.y, W.terrainH(c.x, c.z) + 1, SEA - 1.2);
@@ -420,6 +466,10 @@ export class Player {
   }
   mountAttack() {
     const c = G.cr.get(this.mount); if (!c) return; const sp = SPECIES[c.sp]; this.cd = sp.atk.cd * 0.9; this.atkT = 0.3;
+    // v9：攻撃でもスタミナを使う。0のまま無理に攻撃し続けると、恐竜の気絶値が上がる（限界で気を失い振り落とされる）
+    const st = calcStats(c), cost = Math.max(3, st.st * 0.035);
+    if (this.mst > 1) { this.mst = Math.max(0, this.mst - cost); this.mrest = Math.max(this.mrest || 0, 0.8); }
+    else { G.net.ev({ t: 'strain', id: c.id, from: G.code }, (e) => G.cr.applyStrain(e)); if (!this.strN || G.t - this.strN > 3) { this.strN = G.t; G.ui.notify(`😵‍💫 スタミナ切れで無理に攻撃している！ ${c.name || sp.n} の気絶値が上がっていく`); } }
     G.cr.riderAttack(c, this);
   }
   // ---------- セーブ ----------

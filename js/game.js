@@ -20,6 +20,7 @@ import { applySpecial } from './abilities.js';
 import { furCoat } from './anatomy.js';
 import { buildHeldItem } from './itemModels.js';
 import * as Inv from './inventory.js';
+import { Pins } from './pins.js';
 
 const HUMAN_PAT = [0, 0, 0, [0, 0, 0]];
 export const BOSS_REQ = {
@@ -49,7 +50,7 @@ export class Game {
     this.R = G.R = new Renderer(canvas, { pixelRatio: Math.min(devicePixelRatio || 1, lite ? 0.62 : q >= 2 ? 1.6 : q === 0 ? 0.8 : 1.15), shadow: this.shCfg[0], aa: !lite });
     this.world = G.world = new World(); this.world.buildMeshes(this.R);
     G.decor = new Decor(this.R); G.weather = new Weather(); G.life = new Life(this.R); this.shake = 0; this.R.skinDetail = q >= 1; this.maxPR = this.R.pixelRatio; this.adaptive = !/debug/.test(location.search);
-    G.cr = new Creatures(); G.build = new Build(); G.fx = new FX();
+    G.cr = new Creatures(); G.build = new Build(); G.fx = new FX(); G.pins = new Pins(); // v9：スポットピン
     this.mat = m4(); this.mat2 = m4(); this.camDist = 4.2; this.fp = G.settings.fpv !== false; this.target = null; this.night = 0; this.saveT = 4; this.netSaveT = 8; this.netT = 0; this.snapT = 0; this.metaT = 0; this.supplyT = 240; this.lastTime = 0; this.arts = {}; this.boss = null; this.tmT = 0; this.crateT = 30;
     this.pRig = new Rig(humanBones()); this.pModel = null; this.heldMesh = {}; this.remoteModels = new Map(); this.viewDist = G.settings.lite ? 210 : [260, 380, 520][G.settings.quality] || 380;
     this.farDist = G.settings.lite ? 430 : [620, 860, 1150][G.settings.quality] || 860; // 地形・遠景の描画距離（広い島を見渡せるように）
@@ -142,7 +143,7 @@ export class Game {
   // dissolve：島の持ち主が「解散」したとき（全員が自分の島へ戻る）
   async leaveParty(silent, dissolve = false) {
     if (!G.net.room) return; const inOwn = G.worldId === G.code; if (G.player.mount) G.player.dismount(true);
-    await G.net.leaveRoom(G.code, dissolve); G.remote.clear(); G.cr.pendingInfo.clear(); G.cr.tm.clear(); this.roomMeta = null;
+    await G.net.leaveRoom(G.code, dissolve); G.remote.clear(); G.cr.pendingInfo.clear(); G.cr.tm.clear(); this.roomMeta = null; G.pins.clear();
     if (!inOwn) { await this.enterWorld(G.code, true); if (!silent) G.ui.notify('自分の島に戻りました'); G.ui.showSpawn(false); }
     else { if (!G.isHost) { G.isHost = true; G.net.isHost = true; await this.enterWorld(G.code, true); } if (!silent) G.ui.notify(dissolve ? 'パーティーを解散しました' : 'パーティーを抜けました'); }
   }
@@ -234,7 +235,7 @@ export class Game {
     try {
       net.isHost = true; G.isHost = true; net.unsubRole(); this.subRole(true); this.subWorldData(true);
       await this.loadHostWorld();
-      for (const c of G.cr.list.values()) { if (c.tamed) continue; c.net = null; c.netPrev = null; const st = calcStats(c); c.hp = st.hp * (c.hpPct ?? 1); c.state = 'idle'; c.target = null; if (c.ko) { c.tor = st.tor * 0.6; if (!c.tame) c.tame = { prog: 0, eff: 1, eatT: 0, by: null }; } this.netCreatureInfo(c); }
+      for (const c of G.cr.list.values()) { if (c.tamed) continue; c.net = null; c.netPrev = null; const st = calcStats(c); c.hp = st.hp * (c.hpPct ?? 1); c.tor = st.tor * (c.torPct || 0); c.state = 'idle'; c.target = null; if (c.ko) { c.tor = st.tor * Math.max(0.35, c.torPct ?? 0.6); if (!c.tame) c.tame = { prog: 0, eff: 1, eatT: 0, by: null }; } this.netCreatureInfo(c); }
       G.cr.tm.clear(); G.cr.pendingInfo.clear(); G.cr.fillSpawn && G.cr.fillSpawn();
       this.netT = 0; this.snapT = 0; this.hbT = 0; this.metaT = 0;
       G.ui.notify(`👑 ${old && this.roomMeta.sim !== this.roomMeta.host ? 'ホスト' : old || 'ホスト'}の通信が途切れたため、あなたがホストを引き継ぎました（ゲームは続きます）`, 'lv');
@@ -250,7 +251,7 @@ export class Game {
     const net = G.net;
     if (host) net.subRole(net.rp('ev'), { add: (k, v) => { this.onEv(v); net.db.remove(net.rp('ev/' + k)); } });
     else {
-      net.subRole(net.rp('ci'), { add: (k, v) => G.cr.pendingInfo.set(k, { sp: v.sp, lv: v.lv, sex: v.sx, col: v.col, alpha: v.al, area: v.ar }), chg: (k, v) => G.cr.pendingInfo.set(k, { sp: v.sp, lv: v.lv, sex: v.sx, col: v.col, alpha: v.al, area: v.ar }), rem: (k) => { G.cr.pendingInfo.delete(k); const c = G.cr.get(k); if (c && !c.tamed) G.cr.list.delete(k); } });
+      net.subRole(net.rp('ci'), { add: (k, v) => G.cr.pendingInfo.set(k, { sp: v.sp, lv: v.lv, sex: v.sx, col: v.col, alpha: v.al, area: v.ar, w: v.w || undefined }), chg: (k, v) => { G.cr.pendingInfo.set(k, { sp: v.sp, lv: v.lv, sex: v.sx, col: v.col, alpha: v.al, area: v.ar, w: v.w || undefined }); const c = G.cr.get(k); if (c && !c.tamed && v.w) { c.w = v.w; c.lv = v.lv; } }, rem: (k) => { G.cr.pendingInfo.delete(k); const c = G.cr.get(k); if (c && !c.tamed) G.cr.list.delete(k); } });
       net.subRole(net.rp('cr'), { cb: (v) => v && !net.isHost && G.cr.applySnapshot(v.s || '', performance.now()) });
       net.subRole(net.rp('tm'), { add: (k, v) => G.cr.tm.set(k, v), chg: (k, v) => G.cr.tm.set(k, v), rem: (k) => G.cr.tm.delete(k) });
     }
@@ -260,7 +261,10 @@ export class Game {
     net.sub(net.rp('p'), { add: (k, v) => k !== me && this.remoteUpdate(k, v), chg: (k, v) => k !== me && this.remoteUpdate(k, v), rem: (k) => { G.remote.delete(k); const m = this.remoteModels.get(k); if (m) this.remoteModels.delete(k); for (const c of G.cr.list.values()) if (c.rider === k) { c.rider = null; c.remoteRide = false; } } });
     net.sub(net.rp('pi'), { add: (k, v) => this.remoteInfo(k, v), chg: (k, v) => this.remoteInfo(k, v) });
     net.sub(net.rp('mem'), { add: (k, v) => { this.members.set(k, v); if (k !== me && G.started) G.ui.notify(`👋 ${v.n} が参加しました`); this.wakeTames(k); G.ui.refreshParty(); }, chg: (k, v) => this.members.set(k, v), rem: (k, v) => { this.members.delete(k); if (k !== me) this.sleepTames(k); if (k !== me) G.ui.notify(`${(v && v.n) || 'プレイヤー'} が${this.roomMeta && this.roomMeta.sim === k ? '落ちました' : '退出しました'}`); G.ui.refreshParty(); } });
-    net.sub(net.rp('chat'), { add: (k, v) => G.ui.chatMsg(v) });
+    // v9：チャットは直近40件だけデータベースに残す（古いものはホストが消す）
+    this.chatKeys = []; G.ui.chat = [];
+    net.sub(net.rp('chat'), { add: (k, v) => { this.chatKeys.push(k); if (this.chatKeys.length > 40) { const old = this.chatKeys.shift(); if (G.net.isHost) net.db.remove(net.rp('chat/' + old)).catch(() => { }); } G.ui.chatMsg(v); } });
+    G.pins.sub(net);
     net.sub(net.rp('nd'), { add: (k, v) => this.nodeNet(k, v), chg: (k, v) => this.nodeNet(k, v) });
     net.sub(net.rp('fx'), { add: (k, v) => { if (v.by !== me) G.fx.remoteFx(v.k, v.p, v.d); } });
     net.sub(net.rp('to/' + me), { add: (k, v) => { this.onMsg(v); net.db.remove(net.rp('to/' + me + '/' + k)); } });
@@ -309,10 +313,11 @@ export class Game {
   onMsg(v) {
     const p = G.player;
     switch (v.t) {
-      case 'dmg': p.hurt(v.a, v.tor || 0, v.n); if (v.fx) p.addFx(v.fx); if (v.blur) G.ui.blur(); if (v.pin) { p.pinT = G.t + v.pin; G.ui.notify('押さえ込まれて動けない！'); } break;
+      case 'dmg': p.hurt(v.a, v.tor || 0, v.n, false, v.kb ? { from: v.kb, boss: !!v.bs, sz: v.sz || 1 } : null); if (v.fx) p.addFx(v.fx); if (v.blur) G.ui.blur(); if (v.pin) { p.pinT = G.t + v.pin; G.ui.notify('押さえ込まれて動けない！'); } break;
       case 'buff': if (v.k === 'courage') { p.courageT = G.t + v.d; G.ui.notify('勇気の咆哮：攻撃力アップ・受けるダメージダウン'); } break;
       case 'xp': p.addXp(v.n, false); break;
       case 'give': for (const s of Inv.deserialize(v.items)) p.giveStack(s); if (v.m) G.ui.notify(v.m); break;
+      case 'stun': { const c = G.cr.get(v.id); if (c) c.stunU = G.t + v.s; break; }
       case 'note': G.ui.notify(v.m, v.lv ? 'lv' : ''); break;
       case 'tp': this.teleport(v.x, v.y, v.z, v.m); break;
       case 'tamed': p.tames++; G.audio && G.audio.play('tame'); if (v.id) setTimeout(() => G.ui.showNameTame(v.id, SPECIES[v.sp] ? SPECIES[v.sp].n : ''), 600); break;
@@ -330,12 +335,12 @@ export class Game {
       case 'eggTheft': C.eggTheft(e, e.from); break;
       case 'hit': C.applyHit(e); break; case 'carcass': C.applyCarcass(e); break; case 'feed': C.applyFeed(e); break; case 'take': C.applyTake(e); break; case 'narc': C.applyNarc(e); break;
       case 'cmd': C.applyCmd(e); break; case 'mount': { const c = C.get(e.id); if (!c || (c.rider && c.rider !== e.from) || !C.hasSaddle(c)) this.sendTo(e.from, { t: 'mountFail' }); else C.applyMount(e); break; }
-      case 'dismount': C.applyDismount(e); break; case 'grab': C.applyGrab(e); break; case 'rideAtk': C.applyRideAtk(e); break; case 'special': applySpecial(e); break; case 'dinoGive': C.applyDinoGive(e); break;
+      case 'dismount': C.applyDismount(e); break; case 'grab': C.applyGrab(e); break; case 'rideAtk': C.applyRideAtk(e); break; case 'special': applySpecial(e); break; case 'dinoGive': C.applyDinoGive(e); break; case 'strain': C.applyStrain(e); break;
       case 'summon': this.startBoss(e.boss, e.ob, e.from); break;
       case 'egg': this.hostPlaceEgg(e.e); break; case 'takeEgg': this.hostTakeEgg(e.id, e.from); break;
     }
   }
-  netCreatureInfo(c) { if (!G.net.room || !G.net.isHost || c.tamed) return; G.net.db.set(G.net.rp('ci/' + c.id), { sp: c.sp, lv: c.lv, sx: c.sex, col: c.col, al: c.alpha ? 1 : 0, ar: c.area }); }
+  netCreatureInfo(c) { if (!G.net.room || !G.net.isHost || c.tamed) return; G.net.db.set(G.net.rp('ci/' + c.id), { sp: c.sp, lv: c.lv, sx: c.sex, col: c.col, al: c.alpha ? 1 : 0, ar: c.area, w: c.w }); } // v9：野生ポイントも送る（ホストが替わっても同じ能力値のまま）
   netCreatureGone(id) { if (G.net.room && G.net.isHost) G.net.db.remove(G.net.rp('ci/' + id)); }
   netTame(c, d) { if (!G.isHost) return; G.net.db.set(G.net.wp('tames/' + c.id), d); }
   netTameRemove(id) { if (!G.isHost) return; G.net.db.remove(G.net.wp('tames/' + id)); }
@@ -350,12 +355,13 @@ export class Game {
   hostPlaceEgg(d) { const id = 'e' + uid(8); const e = { ...d, id, inc: d.inc || 0, hp: d.hp ?? 1 }; G.cr.eggs.set(id, e); this.netEgg(e); }
   hostTakeEgg(id, from) { const e = G.cr.eggs.get(id); if (!e) return; G.cr.eggs.delete(id); this.netEgg(e, true); const data = { sp: e.sp, w: e.w, col: e.col, lv: e.lv, mut: e.mut, owner: e.owner, inc: e.inc, hp: e.hp, size: e.size }; this.giveTo(from, [{ id: 'fegg', q: 1, x: data }], `${SPECIES[e.sp].n}の受精卵を拾った`); }
   netFx(k, p, d) { if (G.net.room) { const key = G.net.db.push(G.net.rp('fx'), { k, p: { x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1) }, d: d || null, by: G.code }); setTimeout(() => G.net.db.remove(G.net.rp('fx/' + key)), 3000); } G.fx.remoteFx(k, p, d); }
+  addBones(p, d) { (this.bonePiles || (this.bonePiles = [])).push({ x: p.x, y: this.world.groundH(p.x, p.z), z: p.z, s: Math.max(0.5, (d && d[0]) || 1), ry: (d && d[1]) || 0, t0: performance.now() }); if (this.bonePiles.length > 12) this.bonePiles.shift(); }
   netNodeDead(n) { if (G.net.room) G.net.db.set(G.net.rp('nd/' + n.id), n.resp); }
   shareXp() { }
   saveSoon() { this.saveT = Math.min(this.saveT, 1.5); this.saveNow = true; }
   async save(localOnly = false) {
-    if (!G.code || !G.player) return; this.saveWpos(); const d = G.player.serialize(); d.svAt = Date.now();
-    try { localStorage.setItem('primal_char_' + G.code, JSON.stringify(d)); } catch { }
+    if (!G.code || !G.player) return; const t0 = performance.now(); this.saveWpos(); const d = G.player.serialize(); d.svAt = Date.now();
+    try { localStorage.setItem('primal_char_' + G.code, JSON.stringify(d)); } catch { } G.perf && G.perf.tag('セーブ（端末）', performance.now() - t0);
     if (localOnly) return;
     try { await G.net.saveChar(G.code, d); } catch (e) { console.warn('save failed', e); }
     if (G.isHost) { try { await G.net.db.set(G.net.wp('meta'), { tod: +G.tod.toFixed(4), day: G.day, upd: this.now(), w: G.weather.type }); for (const c of G.cr.list.values()) if (c.tamed && !c.dead && c.saveDue != null) this.netTame(c, G.cr.tameData(c)); } catch { } } // 最後の1人が抜ける時も、ここで世界とテイムを確実に保存
@@ -370,7 +376,9 @@ export class Game {
     if (dt < 0.25 && this.adaptive) this.adapt(dt);
     dt = Math.min(dt, 0.05);
     G.dt = dt; G.t += dt;
-    try { this.update(dt); this.render(dt); } catch (e) { console.error(e); if (!this.errShown) { this.errShown = true; G.ui.notify('エラー: ' + e.message); } }
+    const pf0 = performance.now(), gap = pf0 - (this._pfEnd || pf0); let pf1 = pf0;
+    try { this.update(dt); pf1 = performance.now(); this.render(dt); } catch (e) { console.error(e); this.lastErr = String(e && e.message || e).slice(0, 120); if (!this.errShown) { this.errShown = true; G.ui.notify('エラー: ' + e.message); } }
+    const pf2 = performance.now(); this._pfEnd = pf2; if (G.perf && G.started && !document.hidden) G.perf.frame(pf2 - pf0, pf1 - pf0, pf2 - pf1, gap > 0 && gap < 30000 ? gap : 0);
   }
   bgTick() {
     if (!G.isHost || !G.net.room) return; const now = performance.now(); if (now - (this.lastLoop || 0) < 400 || now - this.last < 200) return; // 描画ループが止まっている/極端に遅いときだけ
@@ -398,7 +406,7 @@ export class Game {
     // 生物
     if (G.isHost) { G.cr.updateHost(dt); G.cr.flushTames(dt); G.build.tickStations(dt); this.hostTick(dt); }
     else G.cr.interpolate(dt);
-    this.world.nodeT = (this.world.nodeT || 0) + dt; if (this.world.nodeT > 3) { this.world.nodeT = 0; this.world.updateNodes(this.now()); }
+    this.world.nodeT = (this.world.nodeT || 0) + dt; if (this.world.nodeT > 3) { this.world.nodeT = 0; this.world.updateNodes(this.now()); G.pins.tick(); }
     // 他プレイヤー補間
     const rt = performance.now() - 140;
     for (const r of G.remote.values()) {
@@ -560,14 +568,15 @@ export class Game {
     else {
       const rx = -Math.cos(yaw) * 0.55, rz = Math.sin(yaw) * 0.55; tx += rx; tz += rz;
       let d = dist; for (let s = 0.4; s <= dist; s += 0.3) { const x = tx - fx * s, y = ty - fy * s, z = tz - fz * s; const g = this.world.groundH(x, z) + 0.25; if (y < g || (zone && zone.kind === 'cave' && (y > zone.y + zone.height * 0.42 + 0.8 + (this.world.caveSolid(zone, x + 3, z) || this.world.caveSolid(zone, x - 3, z) || this.world.caveSolid(zone, x, z + 3) || this.world.caveSolid(zone, x, z - 3) ? 0 : 2.5) || this.world.caveSolid(zone, x + 1.5, z) || this.world.caveSolid(zone, x - 1.5, z) || this.world.caveSolid(zone, x, z + 1.5) || this.world.caveSolid(zone, x, z - 1.5)))) { d = s - 0.3; break; } } // 洞窟：ゴツゴツした壁と低い天井の中にカメラが入らないように
-      ex = tx - fx * d; ey = ty - fy * d; ez = tz - fz * d; this.camDist = d;
+      ex = tx - fx * d; ey = ty - fy * d; ez = tz - fz * d; this.camDist = d; this.camHit = d < dist - 0.05;
     }
     if (this.shake > 0.005) { const k = this.shake * 0.35; ex += Math.sin(G.t * 53) * k; ey += Math.sin(G.t * 61 + 1) * k; ez += Math.cos(G.t * 47) * k; }
     this.cam = [ex, ey, ez]; this.camF = [fx, fy, fz];
     G.audio && G.audio.listen && G.audio.listen(this.cam, this.camF);
     const fov = (G.settings.fov + (p.sprint ? 6 : 0)) * Math.PI / 180;
     // v7.1：手前の描画範囲（near）を三人称では少し奥に。奥行きの精度が上がり、遠くの面が重なってチラつく（二重に見える）のを減らす
-    this.R.setCamera(ex, ey, ez, ex + fx, ey + fy, ez + fz, fov, (this.fp && !p.mount ? 0.15 : 0.22) * (this.R.depthLow ? 1.8 : 1), zone && zone.kind === 'cave' ? 200 : 2600);
+    // v10.1：カメラの手前の面（ニア面）を、何もぶつかっていない三人称ではもっと奥に置く＝奥行きの精度が上がり、遠くの面が重なってちらつく（二重に見える）のを減らす
+    this.R.setCamera(ex, ey, ez, ex + fx, ey + fy, ez + fz, fov, (this.fp && !p.mount ? 0.15 : this.camHit || zone ? 0.22 : 0.4) * (this.R.depthLow ? 1.8 : 1), zone && zone.kind === 'cave' ? 200 : 2600);
   }
   aimRay() { if (!this.cam) return { o: [G.player.pos.x, G.player.pos.y + 1.6, G.player.pos.z], d: [Math.sin(G.player.yaw), 0, Math.cos(G.player.yaw)] }; return { o: this.cam, d: this.camF }; }
   aimPoint(ray, max) {
@@ -584,7 +593,7 @@ export class Game {
     for (const n of this.world.nodesNear(pp.x, pp.z, reach + 3)) { const N = NODE[n.t]; if (!attack && !['bush', 'pebble', 'fiber'].includes(N.kind)) continue; add('node', n, n.x, n.y + Math.min(N.h * n.s, 2.5) * 0.5, n.z, Math.max(N.r * n.s, 0.6), N.n); }
     if (!attack) {
       for (const [id, s] of G.build.near(pp.x, pp.z, reach + 2)) { const pt = partOf(s.t); if (['found', 'ceil', 'pillar', 'ramp', 'wall'].includes(pt) || pt === 'window') continue; add('st', { id, s }, s.x, s.y + (pt === 'door' || pt === 'gate' ? 1.2 : 0.6), s.z, pt === 'gateway' || pt === 'gate' ? 3 : 1.0, structName(s.t)); }
-      for (const [id, d] of G.build.drops) add('drop', { id, d }, d.x, d.y + 0.4, d.z, 0.8, d.kind === 'bag' ? `${d.name || ''}の遺体バッグ` : d.kind === 'supply' ? '補給物資' : d.kind === 'nest' ? `${d.name || '巣'}（卵を取ると親が怒る）` : 'アイテム');
+      for (const [id, d] of G.build.drops) add('drop', { id, d }, d.x, d.y + 0.4, d.z, 0.8, d.kind === 'bag' ? `${d.name || ''}の遺体バッグ` : d.kind === 'loot' ? `💰 ${d.name || ''}の戦利品` : d.kind === 'supply' ? '補給物資' : d.kind === 'nest' ? `${d.name || '巣'}（卵を取ると親が怒る）` : d.items && d.items.length > 1 ? 'アイテムバッグ' : (item((d.items[0] || {}).id) || {}).n || 'アイテム');
       for (const e of G.cr.eggs.values()) add('egg', e, e.x, e.y + 0.3, e.z, 0.5, `${SPECIES[e.sp].n}の受精卵`);
       for (const n of this.world.notes) if (!p.notes.has(n.id)) add('note', n, n.x, n.y + 1, n.z, 0.8, 'エクスプローラーノート');
       for (const o of this.world.obelisks) add('ob', o, o.x, o.y + 2, o.z, 3, o.n);
@@ -604,7 +613,7 @@ export class Game {
     const p = G.player;
     switch (t.k) {
       case 'node': { const n = t.o; const yl = nodeYield(n, 'hand', 1); for (const [id, q] of yl) p.give(id, q); this.world.damageNode(n, NODE[n.t].kind === 'pebble' ? 99 : 1); p.addXp(0.5); G.audio && G.audio.play('pickup', 1, 1, { mat: NODE[n.t].kind === 'pebble' ? 'stone' : NODE[n.t].kind === 'tree' ? 'wood' : 'cloth' }); break; }
-      case 'cr': { const c = t.o; if (c.dead) { G.ui.notify('武器や道具で攻撃すると肉や皮を採取できます'); break; } if (c.ko && !c.tamed) { G.ui.openTaming(c); break; } if (c.tamed) { G.ui.showDinoWheel(c); break; } G.ui.notify(`${SPECIES[c.sp].n}（Lv${c.lv}）`); break; }
+      case 'cr': { const c = t.o; if (c.dead) { let lt = null; for (const [id, d] of G.build.drops) if (d.kind === 'loot' && Math.hypot(d.x - c.x, d.z - c.z) < 3 + SPECIES[c.sp].r * G.cr.scaleOf(c)) lt = id; if (lt) { G.ui.openDrop(lt); break; } G.ui.notify('武器や道具（または肉食恐竜）で攻撃すると、肉・皮などを採取できます'); break; } /* v10：死体を調べると戦利品 */ if (c.ko && !c.tamed) { G.ui.openTaming(c); break; } if (c.tamed) { if (c.baby && c.baby.want && c.baby.want !== 'walk' && (c.baby.by || c.owner) === G.code && G.ui.careBaby(c)) break; G.ui.showDinoWheel(c); break; } G.ui.notify(`${SPECIES[c.sp].n}（Lv${c.lv}）`); break; }
       case 'st': { const { id, s } = t.o; const pt = partOf(s.t); if (pt === 'door' || pt === 'gate') G.build.toggleDoor(id); else G.ui.openStruct(id); break; }
       case 'drop': G.ui.openDrop(t.o.id); break;
       case 'egg': G.net.ev({ t: 'takeEgg', id: t.o.id, from: G.code }, (e) => this.hostTakeEgg(e.id, e.from)); break;
@@ -738,7 +747,9 @@ export class Game {
       if (!shadow) { if (W.lavaMesh) R.draw(W.lavaMesh, null, { emit: [0.25 + Math.sin(G.t * 1.7) * 0.05, 0.06, 0] }); G.decor.render(R); this.renderSpecial(R); }
     } else if (zone.kind === 'cave') { if (!shadow) { this.world.ensureCave(zone); R.draw(zone.back, null); R.draw(zone.mesh, null); R.draw(zone.floor, null); this.renderCave(R, zone); } }
     else { R.draw(zone.floor, null); R.draw(zone.mesh, null); }
-    G.build.render(R);
+    G.build.render(R); if (!shadow) G.pins.render(R);
+    if (this.bonePiles && this.bonePiles.length) { if (!this.boneMesh) this.boneMesh = R.mesh(buildMisc('bones')); const now = performance.now(); this.bonePiles = this.bonePiles.filter(b => now - b.t0 < 45000);
+      for (const b of this.bonePiles) { const k = (now - b.t0) / 45000, sink = k > 0.75 ? (k - 0.75) / 0.25 : 0; m4Compose(this.mat, b.x, b.y - sink * 0.5 * b.s, b.z, 0, b.ry, 0, b.s); R.draw(this.boneMesh, this.mat); } } // v10：採り尽くした死体の骨
     for (const e of G.cr.eggs.values()) { if (!this.eggMesh) this.eggMesh = {}; const k = e.col ? e.col[0] : 0xe8e0c8; if (!this.eggMesh[k]) this.eggMesh[k] = R.mesh(buildMisc('egg', k)); m4Compose(this.mat, e.x, e.y, e.z, 0, 0, 0, e.size === 'l' ? 1.6 : e.size === 's' ? 0.8 : 1.2); R.draw(this.eggMesh[k], this.mat); }
     G.cr.render(R, cam, 0, shadow);
     this.drawPeople(R);

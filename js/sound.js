@@ -76,7 +76,7 @@ export class Audio {
     try { if (L.positionX) { L.positionX.value = p[0]; L.positionY.value = p[1]; L.positionZ.value = p[2]; L.forwardX.value = f[0]; L.forwardY.value = f[1]; L.forwardZ.value = f[2]; L.upX.value = 0; L.upY.value = 1; L.upZ.value = 0; } else { L.setPosition(p[0], p[1], p[2]); L.setOrientation(f[0], f[1], f[2], 0, 1, 0); } } catch { }
   }
   play3d(k, x, y, z, v = 1, pitch = 1) {
-    if (!this.ctx || !G.player) return; const L = this.lp, d = Math.hypot(x - L.x, y - L.y, z - L.z), maxD = k === 'roar' ? 260 : k === 'stomp' ? 140 : 90; if (d > maxD) return;
+    if (!this.ctx || !G.player) return; const L = this.lp, d = Math.hypot(x - L.x, y - L.y, z - L.z), maxD = k === 'roar' ? 260 : k === 'stomp' ? 140 : k === 'flap' ? 120 : 90; if (d > maxD) return;
     this.play(k, v, pitch, { pos: [x, y, z], maxD, d });
   }
   // ---- 効果音 ----
@@ -95,6 +95,13 @@ export class Audio {
         this.nz(PK, t, 0.7 * (1 / pitch), 0.4 * v, 'bandpass', 380 * pitch, 0.9, { ...P, a: 0.35, wet: 0.08 }, 620 * pitch);
         this.nz(PK, t + 0.85 / pitch, 0.9 / pitch, 0.55 * v, 'bandpass', 700 * pitch, 0.8, { ...P, a: 0.05, wet: 0.08 }, 260 * pitch); break;
       case 'swoosh': this.nz(PK, t, 0.35, 0.7 * v, 'bandpass', 300, 1.4, { ...P, a: 0.08, wet: 0.05 }, 1600); break; // 巨大な尾が空気を切る
+      // v9：羽ばたき（打ち下ろしの「バサッ！」：低い風圧のかたまり＋布がはためく音）。pitch が低いほど大きな翼で重い
+      case 'flap': { const big = 1 / Math.max(0.35, pitch);
+        this.nz(BR, t, 0.32 * big, 0.75 * v, 'lowpass', 160 * pitch, 0.8, { ...P, a: 0.02, wet: 0.08 }, 520 * pitch);
+        this.nz(PK, t + 0.01, 0.22 * big, 0.45 * v, 'bandpass', 420 * pitch, 0.9, { ...P, a: 0.03, wet: 0.05 }, 1500 * pitch);
+        this.osc('sine', 58 * pitch, t, 0.18 * big, 0.28 * v * Math.min(1.6, big), { ...P, wet: 0.04 }, 34 * pitch); break; }
+      // 急降下の風切り音（ゴォォッ）
+      case 'divewind': this.nz(PK, t, 0.75, 0.42 * v, 'bandpass', 700 * pitch, 0.7, { a: 0.18, wet: 0.03 }, 1300 * pitch); this.nz(W, t, 0.7, 0.12 * v, 'highpass', 3200, 0.5, { a: 0.2, wet: 0 }); break;
       case 'rustle': for (let i = 0; i < 4; i++) this.nz(PK, t + i * rnd(0.03, 0.07), 0.09, 0.4 * v, 'bandpass', rnd(2500, 5000), 0.6, { ...P, wet: 0.03 }); break;
       case 'swing': this.nz(PK, t, 0.18, 0.16 * v, 'bandpass', 600, 1.2, { a: 0.05, wet: 0.02 }, 2400); break;
       case 'chop': this.chop(t, v); break;

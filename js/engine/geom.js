@@ -65,6 +65,7 @@ export class Geo {
       const l = Math.hypot(ax, ay, az) || 1; px = x; py = y; pz = z; nx = ax / l; ny = ay / l; nz = az / l;
     }
     this.p.push(px, py, pz); this.n.push(nx, ny, nz); this.c.push(col[0], col[1], col[2], this.fol && col[3] <= 0 ? -0.5 : col[3]); this.b.push(raw ? bone : (bone || 0) * 2 + this.pat);
+    if (this.fq) this.fq.push(this._fu || 0, this._fv || 0); // v10：羽の座標（羽軸に沿った位置＋1、左右の位置）
     return this.vcount - 1;
   }
   box(w, h, d, color, t, bone = 0, emit = 0) {
@@ -140,6 +141,19 @@ export class Geo {
     this.i.push(s, s + 1, s + 2, s, s + 2, s + 3, s + 3, s + 2, s + 4);
     return this;
   }
+  // v10：1枚の羽（羽軸に沿って5段×左右）。羽の座標を頂点に持たせ、シェーダーで羽軸・羽枝・毛羽立ち・透け・艶を描く。先端ほど風でたわむ
+  feather(w, h, color, t, bone = 0, bend = 0.2, color2 = null, o = {}) {
+    if (!this.fq) this.fq = new Array(this.vcount * 2).fill(0);
+    const m = xf(t), col = this._col(color), c2 = color2 != null ? this._col(color2) : col, s = this.vcount, rows = 5, asym = o.asym ?? 0.25, curl = o.curl ?? 0.06;
+    for (let k = 0; k < rows; k++) {
+      const u = k / (rows - 1), half = w / 2 * (u < 0.15 ? 0.35 + u / 0.15 * 0.65 : u > 0.8 ? Math.max(0.12, 1 - (u - 0.8) / 0.2 * 0.88) : 1), y = h * u, z = bend * u * u;
+      const cc = [c2[0] + (col[0] - c2[0]) * u, c2[1] + (col[1] - c2[1]) * u, c2[2] + (col[2] - c2[2]) * u, col[3]], mk = bone * 2 + 0.3 + 0.07 * u;
+      for (const v of [-1, 0, 1]) { this._fu = 1 + u; this._fv = v; const hw = half * (v < 0 ? 1 - asym : v > 0 ? 1 + asym * 0.4 : 0); this._push(v * hw, y, z + (v === 0 ? 0.004 * w : -Math.abs(v) * curl * w), 0, 0.3, 1, cc, mk, m, true); }
+    }
+    this._fu = 0; this._fv = 0;
+    for (let k = 0; k < rows - 1; k++) { const a = s + k * 3, b = a + 3; this.i.push(a, a + 1, b, a + 1, b + 1, b, a + 1, a + 2, b + 1, a + 2, b + 2, b + 1); }
+    return this;
+  }
   wedge(w, h, d, color, t, bone = 0) {
     const m = xf(t), col = this._col(color), x = w / 2, z = d / 2;
     const tri = (a, b, c) => { const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; const s = this.vcount; for (const p of [a, b, c]) this._push(p[0], p[1], p[2], nx, ny, nz, col, bone, m); this.i.push(s, s + 1, s + 2); };
@@ -151,9 +165,10 @@ export class Geo {
     const m = xf(t), s = this.vcount;
     for (let k = 0; k < g.vcount; k++) {
       const col = [g.c[k * 4], g.c[k * 4 + 1], g.c[k * 4 + 2], g.c[k * 4 + 3]], raw = g.b[k];
+      if (g.fq && !this.fq) this.fq = new Array(this.vcount * 2).fill(0); if (this.fq) { this._fu = g.fq ? g.fq[k * 2] : 0; this._fv = g.fq ? g.fq[k * 2 + 1] : 0; }
       this._push(g.p[k * 3], g.p[k * 3 + 1], g.p[k * 3 + 2], g.n[k * 3], g.n[k * 3 + 1], g.n[k * 3 + 2], col, boneOverride != null ? boneOverride * 2 + (raw % 2) : raw, m, true);
     }
-    for (const ix of g.i) this.i.push(ix + s);
+    this._fu = 0; this._fv = 0; for (const ix of g.i) this.i.push(ix + s);
     return this;
   }
   bounds() {

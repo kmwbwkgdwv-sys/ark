@@ -8,7 +8,7 @@ export class Input {
     this.touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window; this.locked = false; this.joy = null; this.look = null; this.crouchToggle = false; this.sprintToggle = false; this.btnHeld = new Set();
     this.press = new Set(); this.uiBlock = false;
     addEventListener('keydown', e => this.kd(e)); addEventListener('keyup', e => this.keys.delete(e.code));
-    canvas.addEventListener('mousedown', e => { if (this.touch) return; G.audio && G.audio.init(); if (!this.locked && !this.uiBlock) { canvas.requestPointerLock && canvas.requestPointerLock(); return; } if (e.button === 0) { this.I.attack = true; this.press.add('attack'); } if (e.button === 2) this.aim = true; });
+    canvas.addEventListener('mousedown', e => { if (this.touch) return; G.audio && G.audio.init(); if (!this.locked && !this.uiBlock) { canvas.requestPointerLock && canvas.requestPointerLock(); return; } if (e.button === 0) { this.I.attack = true; this.press.add('attack'); } if (e.button === 2) this.aim = true; if (e.button === 1) { e.preventDefault(); this.press.add('mmb'); } }); // v9：中クリックでピン
     addEventListener('mouseup', e => { if (e.button === 0) this.I.attack = false; if (e.button === 2) this.aim = false; });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     document.addEventListener('pointerlockchange', () => { this.locked = document.pointerLockElement === canvas; });
@@ -86,7 +86,7 @@ export class Input {
     I.interactPressed = p.has('KeyE') || p.has('btn:use'); I.reloadPressed = p.has('KeyR') || p.has('btn:reload'); I.rotatePressed = p.has('KeyQ') || p.has('btn:rotate') || (p.has('KeyR') && G.player && G.player.heldItem() && G.player.heldItem().cat === 'struct');
     I.hotPressed = I.hotPressed ?? null; for (let i = 0; i < 10; i++) if (p.has('Digit' + ((i + 1) % 10))) I.hotPressed = i;
     I.aim = this.aim;
-    const ui = { inv: p.has('KeyI') || p.has('Tab') || p.has('btn:inv'), map: p.has('KeyM') || p.has('btn:map'), journal: p.has('KeyJ'), skills: p.has('KeyK'), party: p.has('KeyP') || p.has('btn:party'), menu: p.has('Escape') || p.has('btn:menu'), chat: p.has('Enter') || p.has('btn:chat'), cam: p.has('KeyV') || p.has('btn:cam'), drop: p.has('KeyG'), whistle: p.has('KeyX') || p.has('btn:whistle'), wFollow: p.has('KeyT'), wStay: p.has('KeyH'), wAttack: p.has('KeyU') };
+    const ui = { inv: p.has('KeyI') || p.has('Tab') || p.has('btn:inv'), map: p.has('KeyM') || p.has('btn:map'), journal: p.has('KeyJ'), skills: p.has('KeyK'), party: p.has('KeyP') || p.has('btn:party'), menu: p.has('Escape') || p.has('btn:menu'), chat: p.has('Enter') || p.has('btn:chat'), pin: p.has('KeyB') || p.has('mmb') || p.has('btn:pin'), cam: p.has('KeyV') || p.has('btn:cam'), drop: p.has('KeyG'), whistle: p.has('KeyX') || p.has('btn:whistle'), wFollow: p.has('KeyT'), wStay: p.has('KeyH'), wAttack: p.has('KeyU') };
     I.grabPressed = p.has('KeyF') || p.has('btn:grab');
     I.specialPressed = p.has('KeyX') || p.has('btn:special'); // v8：騎乗中の特技
     p.clear(); const out = { ...I, ui }; I.hotPressed = null; return out;

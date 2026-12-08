@@ -25,7 +25,7 @@ export class FX {
   splatMesh() { if (!this.meshes.splat) { const g = new Geo(); g.ellipsoid(0.5, 0.012, 0.5, [0.32, 0.02, 0.02], { y: 0.005 }, 0, 12, 3, 0, [0.22, 0.01, 0.01], 0.35, 0.9); for (let k = 0; k < 5; k++) { const a = k * 1.3; g.ellipsoid(0.12, 0.01, 0.09, [0.36, 0.02, 0.02], { x: Math.cos(a) * 0.62, y: 0.004, z: Math.sin(a) * 0.55 }, 0, 6, 2); } this.meshes.splat = G.R.mesh(g); } return this.meshes.splat; }
   addSplat(x, y, z, r) { this.splats.push({ x, y, z, r, ry: Math.random() * 6.28, t: 0, life: 14 }); if (this.splats.length > 40) this.splats.shift(); }
   mesh(k) { if (!this.meshes[k]) this.meshes[k] = G.R.mesh(buildMisc(k)); return this.meshes[k]; }
-  p(x, y, z, vx, vy, vz, life, col, a, s, add = false, grav = 0) { const P = { x, y, z, vx, vy, vz, life, max: life, r: col[0], g: col[1], b: col[2], a0: a, a, s, grav }; (add ? this.add : this.parts).push(P); if (this.parts.length > 1500) this.parts.shift(); if (this.add.length > 1500) this.add.shift(); }
+  p(x, y, z, vx, vy, vz, life, col, a, s, add = false, grav = 0) { const P = { x, y, z, vx, vy, vz, life, max: life, r: col[0], g: col[1], b: col[2], a0: a, a, s, grav }; (add ? this.add : this.parts).push(P); if (this.parts.length > 1500) this.parts.shift(); if (this.add.length > 1200) this.add.shift(); }
   burst(pos, col, n = 8, spd = 3) { for (let k = 0; k < n; k++) this.p(pos.x, pos.y, pos.z, rnd(-spd, spd), rnd(0, spd * 1.3), rnd(-spd, spd), rnd(0.3, 0.7), col, 0.9, rnd(0.08, 0.18), false, 9); }
   fire(x, y, z, k = 1) { for (let i = 0; i < k; i++) { this.p(x + rnd(-0.2, 0.2), y, z + rnd(-0.2, 0.2), rnd(-0.2, 0.2), rnd(1, 2), rnd(-0.2, 0.2), rnd(0.4, 0.8), [1, rnd(0.35, 0.6), 0.1], 0.8, rnd(0.25, 0.45), true); if (Math.random() < 0.2) this.p(x, y + 0.6, z, rnd(-0.3, 0.3), rnd(0.8, 1.4), rnd(-0.3, 0.3), rnd(1.2, 2.4), [0.3, 0.3, 0.3], 0.35, rnd(0.4, 0.8)); } }
   hearts(c) { const s = SPECIES[c.sp]; this.p(c.x, c.y + s.h * (c.sc || 1), c.z, rnd(-0.3, 0.3), 1, rnd(-0.3, 0.3), 1.5, [1, 0.3, 0.5], 1, 0.35, true); }
@@ -40,6 +40,8 @@ export class FX {
     else if (k === 'ratk') { this.burst(p, [0.8, 0.8, 0.8], 5, 2); if (d && d[0] > 0) this.blood(p, null, 10, 1.2); }
     else if (k === 'blood') this.blood(p, d && d.length === 3 ? d : null, 12, 1);
     else if (k === 'bola') this.burst(p, [0.6, 0.4, 0.2], 10, 2);
+    else if (k === 'bones') { G.game.addBones(p, d); this.burst(p, [0.85, 0.82, 0.74], 8, 1.5); }
+    else if (k === 'hatch') { for (let i = 0; i < 18; i++) this.p(p.x, p.y + 0.3, p.z, rnd(-2.5, 2.5), rnd(1, 4), rnd(-2.5, 2.5), rnd(0.6, 1.1), d && d.length === 3 ? d : [0.92, 0.88, 0.76], 0.9, rnd(0.12, 0.25), false, 6); for (let i = 0; i < 14; i++) this.p(p.x + rnd(-0.4, 0.4), p.y + rnd(0.2, 0.9), p.z + rnd(-0.4, 0.4), rnd(-0.4, 0.4), rnd(0.5, 1.4), rnd(-0.4, 0.4), rnd(0.8, 1.5), [1, 0.92, 0.6], 0.8, rnd(0.15, 0.3), true, -0.3); G.audio && G.audio.play('craft', 0.7); } // v10：殻が割れて飛び散る＋きらめき
     else if (k === 'level') for (let i = 0; i < 30; i++) this.p(p.x, p.y, p.z, rnd(-2, 2), rnd(2, 5), rnd(-2, 2), 1.2, [1, 0.9, 0.3], 1, 0.2, true, 3);
   }
   update(dt) {

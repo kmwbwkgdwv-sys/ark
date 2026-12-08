@@ -239,26 +239,57 @@ export const STAT_KEYS = ['hp', 'st', 'fd', 'wt', 'me', 'sp'];
 export const STAT_N = { hp: '体力', st: 'スタミナ', fd: '食料', wt: '重量', me: '近接攻撃', sp: '移動速度' };
 export const MAX_TAME_LV = 88;
 
+// ===== v9：ARKと同じ「種族ごとの基礎値（Lv1・100%） × 倍率（％）」 =====
+// 野生のレベルアップ：ポイント1つにつき基礎値の +GW%（加算）。テイム後：ポイント1つにつき +GT%（ARKのテイム後成長係数）
+// 移動速度は野生では常に100%固定（野生で速度にポイントが振られても効かない「ハズレ枠」）。テイム後だけ上げられる（飛行生物は不可）
+export const GW = { hp: 0.2, st: 0.1, fd: 0.1, wt: 0.04, me: 0.05, sp: 0 };
+export const GT = { hp: 0.054, st: 0.1, fd: 0.1, wt: 0.04, me: 0.017, sp: 0.01 };
+export const TORP_LV = 0.06; // 気絶値の上限：レベル1つにつき基礎値の +6%（野生のレベルが高いほど気絶させにくい）
+export function canLevel(sp, k) { const s = SPECIES[sp]; if (!s) return false; if (k === 'sp' && s.fly) return false; return STAT_KEYS.includes(k); }
+// 種族ごとの4つの基礎速度（m/秒・100%のとき）
+export function speeds(sp) {
+  const s = SPECIES[sp]; const [w, r] = s.spd;
+  return { walk: w, sprint: r, swim: s.swimSpd ?? (s.swim ? r : s.amph ? r * 0.85 : Math.max(2.2, w * 1.05)), fly: s.fly ? (s.flySpd ?? r * 1.12) : 0 };
+}
+// 倍率（％の元になる数）：1.0 = 100%
+export function statMul(c, k) {
+  const w = (c.w || {})[k] || 0, t = (c.t || {})[k] || 0;
+  if (k === 'sp') return 1 + GT.sp * (c.tamed || t ? t : 0); // 野生の速度ポイントは無効
+  return 1 + GW[k] * w + GT[k] * t;
+}
 // 能力値計算 w:野生ポイント t:テイム後ポイント
 export function calcStats(c) {
-  const s = SPECIES[c.sp], w = c.w || {}, t = c.t || {}, imp = (c.baby && c.baby.imp) || c.imp || 0;
-  const g = (k) => w[k] || 0, h = (k) => t[k] || 0;
-  const alpha = c.alpha ? 1 : 0;
+  const s = SPECIES[c.sp], imp = (c.baby && c.baby.imp) || c.imp || 0;
+  const alpha = c.alpha ? 1 : 0, g = c.baby ? clamp01(c.baby.mat) : 1; // v10：成長度。赤ちゃんは食料・重量の上限が小さく、育つにつれて大きくなる
   return {
-    hp: s.hp * (1 + 0.2 * g('hp') + 0.054 * h('hp')) * (1 + imp * 0.2) * (alpha ? 4 : 1) * (c.vr ? 1.45 : 1),
-    st: s.st * (1 + 0.1 * g('st') + 0.1 * h('st')),
-    fd: s.fd * (1 + 0.1 * g('fd') + 0.1 * h('fd')),
-    wt: s.wt * (1 + 0.04 * g('wt') + 0.04 * h('wt')),
-    me: (1 + 0.05 * g('me') + 0.017 * h('me')) * (1 + imp * 0.2) * (alpha ? 2 : 1),
-    sp: 1 + 0.01 * h('sp'),
-    tor: s.tor * (1 + 0.06 * ((c.lv || 1) - 1)),
+    hp: s.hp * statMul(c, 'hp') * (1 + imp * 0.2) * (alpha ? 4 : 1) * (c.vr ? 1.45 : 1),
+    st: s.st * statMul(c, 'st'),
+    fd: s.fd * statMul(c, 'fd') * (0.1 + 0.9 * g),
+    wt: s.wt * statMul(c, 'wt') * (1 + imp * 0.2) * (0.05 + 0.95 * g),
+    me: statMul(c, 'me') * (1 + imp * 0.2) * (alpha ? 2 : 1),
+    sp: statMul(c, 'sp') * (1 + imp * 0.2), // 刷り込み100%で体力・近接・重量・速度が+20%（飛行生物はポイントでは上げられない）
+    tor: s.tor * (1 + TORP_LV * ((c.lv || 1) - 1)),
   };
 }
+// 野生のレベル分のポイントを、各能力値にランダムに振る（速度にも振られるが、野生では効かない）
 export function wildLevelPoints(lv, rng = Math.random) {
-  const w = { hp: 0, st: 0, fd: 0, wt: 0, me: 0 }; const keys = Object.keys(w);
+  const w = { hp: 0, st: 0, fd: 0, wt: 0, me: 0, sp: 0 }; const keys = Object.keys(w);
   for (let k = 1; k < lv; k++) w[keys[Math.floor(rng() * keys.length)]]++;
   return w;
 }
+// 重さによる速さの低下：60%までは普通、そこから上限に近づくほど遅くなり、上限を超えると動けない。持てるのは上限の2倍まで
+const clamp01 = (x) => Math.max(0, Math.min(1, x || 0));
+// v10：成長段階（ARK式）。成長度 0〜100%
+export function growthStage(c) { if (!c.baby) return { k: 'adult', n: '成体' }; const m = c.baby.mat || 0; return m < 0.1 ? { k: 'baby', n: 'ベビー' } : m < 0.5 ? { k: 'juv', n: '幼年' } : { k: 'adol', n: '青年' }; }
+// v10：卵の孵化に適した温度（種族ごと）。寒い土地の生き物は低め、火山の生き物は高め。ワイバーンは80〜90℃
+export function incubRange(sp) {
+  const S = SPECIES[sp] || {}; if (S.incub) return S.incub; const b = S.biome || {}, warm = Math.max(b.grass || 0, b.forest || 0, b.beach || 0, b.swamp || 0);
+  const base = { s: [20, 30], m: [22, 32], l: [24, 34] }[S.egg || 'm'] || [22, 32];
+  if ((b.snow || 0) > warm) return [base[0] - 12, base[1] - 12]; if ((b.volcano || 0) > warm) return [base[0] + 10, base[1] + 10]; return base;
+}
+// v10：赤ちゃんの「好物のおねだり」で欲しがる食べ物
+export function comfortFoods(sp) { const S = SPECIES[sp] || {}; if (S.milkOnly) return ['wyv_milk']; return S.diet === 'herb' ? ['mejo', 'tinto', 'azul', 'amar', 'kib_b'] : ['prime', 'cookprime', 'jerky', 'cookmeat', 'kib_b']; }
+export function weightMul(cur, max) { const r = cur / Math.max(1, max); return r <= 0.6 ? 1 : r <= 1 ? 1 - (r - 0.6) / 0.4 * 0.55 : 0; }
 export function tameXpNeed(tl) { return Math.round(30 * Math.pow(tl + 1, 1.45)); }
 
 // 色パレット（繁殖の突然変異で変化）

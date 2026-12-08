@@ -167,7 +167,8 @@ export function buildItemModel(id) {
       for (let k = 0; k < 2; k++) g.ellipsoid(0.035, 0.006, 0.014, 0x4a8a34, { x: (k ? -1 : 1) * 0.03, y: 0.06 + k * 0.03, rz: (k ? 1 : -1) * 0.5 }, 0, 6, 3);
       for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; g.ellipsoid(0.03, 0.007, 0.016, k % 2 ? 0xc8307a : 0xe04a90, { x: Math.cos(a) * 0.026, y: 0.165, z: Math.sin(a) * 0.026, ry: -a, rz: 0.35 }, 0, 7, 3); }
       g.ellipsoid(0.012, 0.012, 0.012, 0xf0d040, { y: 0.172 }, 0, 6, 4, 0.3); break; }
-    case 'rawmeat': meat(g, 0xb02828); break; case 'cookmeat': meat(g, 0x7a4020, 0, true); break; case 'prime': meat(g, 0xc8384a, 0xf8e8e8); break; case 'cookprime': meat(g, 0x8a4a28, 0, true); break; case 'spoiled': meat(g, 0x5a6a3a, 0x8a8a6a); break;
+    case 'rawmeat': meat(g, 0xb02828); break; case 'cookmeat': meat(g, 0x7a4020, 0, true); break; case 'prime': meat(g, 0xc8384a, 0xf8e8e8); break; case 'cookprime': meat(g, 0x8a4a28, 0, true); break; case 'spoiled': meat(g, 0x5a6a3a, 0x8a8a6a); break; case 'jerky': case 'primejerky': { const c0 = id === 'jerky' ? 0x6a3018 : 0x8a2a20; for (let k = 0; k < 4; k++) g.box(0.05, 0.012, 0.26 - k * 0.02, k % 2 ? c0 : 0x5a2814, { x: (k - 1.5) * 0.055, y: 0.008 + (k % 2) * 0.01, z: 0, ry: (k - 1.5) * 0.12 }); g.box(0.24, 0.006, 0.02, 0x9a8a5a, { y: 0.022 }); break; }
+    case 'fertilizer': pouch(g, 0x6a4a2a); g.ellipsoid(0.04, 0.015, 0.04, 0x3a2a1a, { y: 0.17 }, 0, 6, 3); break;
     case 'wegg_f': egg(g, 0x8a3a20, 1.35, 0xe0a040); break; case 'wegg_l': egg(g, 0x3a5a8a, 1.35, 0xd8e8ff); break; case 'wegg_p': egg(g, 0x4a6a2a, 1.35, 0xa060c0); break;
     case 'wyv_milk': bottle(g, 0xe8e4d8, 0x8a6a48); break; case 'salt': pouch(g, 0xd8d0c0); g.ellipsoid(0.03, 0.012, 0.03, 0xf4f2ec, { y: 0.17 }, 0, 6, 3); break;
     case 'abyssite': knapped(g, 0.07, 0.05, 0.06, 0x1e1a24, { y: 0.04 }, 0.4); g.mat = M(MAT.CRYSTAL, 0.85); crystalCluster(g, 0xa060f0, 5, 1.0); g.mat = 0; break;

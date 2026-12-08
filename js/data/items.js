@@ -40,7 +40,11 @@ def('rareflower', { n: 'レアフラワー', ic: '🌺', w: 0.1, st: 100, cat: '
 def('cookmeat', { n: '焼いた肉', ic: '🍖', w: 0.1, st: 30, cat: 'food', fd: 25, hp: 12, sp: 1500, to: 'spoiled' });
 def('prime', { n: '極上の生肉', ic: '🥓', w: 0.1, st: 20, cat: 'food', fd: 15, hp: -3, sp: 400, to: 'spoiled', meat: 2, cookTo: 'cookprime' });
 def('cookprime', { n: '焼いた極上肉', ic: '🍗', w: 0.1, st: 20, cat: 'food', fd: 50, hp: 25, sp: 1000, to: 'spoiled' });
-def('spoiled', { n: '腐った肉', ic: '🦠', w: 0.1, st: 100, cat: 'food', fd: 5, hp: -10, tor: 20, sp: 3600 });
+// v9：保存食（干し肉はとても長持ち）と、腐った肉の再利用（コンポスト箱で肥料に → 畑でベリーが育つ）
+def('jerky', { n: '干し肉', ic: '🥓', w: 0.1, st: 30, cat: 'food', fd: 35, hp: 10, sp: 28800, to: 'spoiled', desc: '塩で漬けて乾かした肉。8時間もつ。保存箱に焼いた肉と保存塩を入れておいても少しずつできる' });
+def('primejerky', { n: '極上の干し肉', ic: '🥩', w: 0.1, st: 20, cat: 'food', fd: 55, hp: 30, sta: 30, sp: 28800, to: 'spoiled', desc: '焼いた極上肉で作った干し肉。8時間もつ。体力とスタミナも回復' });
+def('fertilizer', { n: '肥料', ic: '🟫', w: 0.5, st: 50, cat: 'res', desc: 'コンポスト箱で腐った肉とわらから作る。畑に入れるとベリーが育つ' });
+def('spoiled', { n: '腐った肉', ic: '🦠', w: 0.1, st: 100, cat: 'food', fd: 5, hp: -10, tor: 20, sp: 3600, desc: '食べるとお腹をこわす。すり鉢で麻酔薬に、コンポスト箱で肥料になる。クモのテイムにも使える' });
 def('egg_s', { n: '小さな卵', ic: '🥚', w: 0.5, st: 100, cat: 'food', fd: 10, sp: 2400 });
 def('egg_m', { n: '中くらいの卵', ic: '🥚', w: 1, st: 100, cat: 'food', fd: 20, sp: 2400 });
 def('egg_l', { n: '大きな卵', ic: '🥚', w: 2, st: 100, cat: 'food', fd: 40, sp: 2400 });
@@ -127,7 +131,11 @@ obj('st_cookpot', 'cookpot', '料理鍋', '🍲');
 obj('st_forge', 'forge', '精錬炉', '🏭');
 obj('st_smithy', 'smithy', '鍛冶台', '⚒️');
 obj('st_fab', 'fab', 'ファブリケーター', '🖨️');
-obj('st_bin', 'bin', '保存箱', '🧊');
+obj('st_bin', 'bin', '保存箱', '🧊', { desc: '中の食べ物が腐りにくい（1/4の速さ）。焼いた肉と保存塩を入れておくと干し肉ができる' });
+obj('st_fridge', 'fridge', '冷蔵庫', '🧊', { desc: 'ガソリンで動く冷蔵庫。動いている間、中の食べ物はほとんど腐らない（1/16の速さ）' });
+obj('st_compost', 'compost', 'コンポスト箱', '🪣', { desc: '腐った肉2つとわら4つで肥料を1つ作る（約45秒）' });
+obj('st_trough', 'trough', 'エサ箱', '🥣', { desc: '幼年（成長10%）以上の恐竜は、まわり25mからここの食べ物を自分で食べにくる' });
+obj('st_crop', 'crop', '小さな畑', '🌱', { desc: '肥料を入れるとベリーが育つ（約1分ごと・肥料1つで4回）' });
 obj('st_ac', 'ac', 'エアコン', '', { desc: 'まわりの温度を上げる（約+20℃）。ワイバーンの卵の孵化に。何台も並べられる' });
 export const TROPHY_SP = { raptor: 'ラプトル', carno: 'カルノタウルス', rex: 'ティラノサウルス', allo: 'アロサウルス', spino: 'スピノサウルス', giga: 'ギガノトサウルス', saber: 'サーベルタイガー', direwolf: 'ダイアウルフ', sarco: 'サルコスクス', mega: 'メガロドン', mosa: 'モササウルス', thyla: 'ティラコレオ', bary: 'バリオニクス', yuty: 'ユウティラヌス', dunkle: 'ダンクルオステウス' };
 for (const [sp, n] of Object.entries(TROPHY_SP)) obj('st_trophy_' + sp, 'trophy_' + sp, `アルファ・${n}のトロフィー`, '🏆', { w: 5, trophy: sp });
@@ -140,6 +148,7 @@ spc('art_wis', '叡智のアーティファクト', '🔮', { art: 1 });
 spc('art_rock', '巨岩のアーティファクト', '🗿', { art: 1 });
 spc('art_fire', '炎のアーティファクト', '☄️', { art: 1 });
 spc('art_abyss', '深淵のアーティファクト', '', { art: 1, desc: '深淵の島の洞窟の最奥にある鍵。炎竜への挑戦に必要' });
+spc('bp_any', '設計図', '', { st: 1, w: 0.1, desc: '倒した生き物の戦利品。使うと書かれている物の作り方をすぐに覚える（エングラムのポイントはいらない）' }); // v10：中身（何の設計図か）はスタックごとのデータ x.bp
 spc('bp_asc', 'アセンダント防具の設計図', '', { bp: ['asc_head', 'asc_chest', 'asc_hands', 'asc_legs', 'asc_feet'], desc: '使うとアセンダント防具（最高ランク）を作れるようになる' });
 spc('bp_sword_a', 'アセンダントの剣の設計図', '', { bp: ['sword_a'], desc: '使うとアセンダントの剣を作れるようになる' });
 spc('bp_pick_a', 'アセンダントのツルハシの設計図', '', { bp: ['pick_a'], desc: '使うとアセンダントのツルハシを作れるようになる' });
@@ -181,6 +190,12 @@ for (const p of Object.keys(PARTS)) R(`st_wood_${p}`, p === 'gate' || p === 'gat
 R('arrow_t', 1, { arrow_s: 1, narcotic: 1 }, null, 12, 6, 0.5, 2);
 R('saddle_parasaur', 1, { hide: 70, fiber: 30 }, null, 12, 8, 4, 10);
 R('st_bin', 1, { stone: 30, wood: 30, thatch: 20, fiber: 15 }, null, 12, 5, 3, 5);
+R('st_compost', 1, { wood: 20, thatch: 15, stone: 10 }, null, 10, 4, 3, 4);
+R('st_trough', 1, { wood: 30, thatch: 20, stone: 15, fiber: 10 }, null, 16, 6, 3, 5);
+R('st_crop', 1, { wood: 25, stone: 20, thatch: 15, fiber: 10 }, null, 14, 6, 3, 5);
+R('jerky', 2, { cookmeat: 2, salt: 1, fiber: 1 }, 'cookpot', 10, 4, 4, 3);
+R('primejerky', 1, { cookprime: 1, salt: 1, fiber: 1 }, 'cookpot', 18, 6, 5, 4);
+R('st_fridge', 1, { ingot: 30, elec: 10, polymer: 8, crystal: 12, paste: 10 }, 'fab', 40, 14, 6, 16);
 R('st_ac', 1, { ingot: 80, elec: 15, polymer: 10, paste: 20 }, 'fab', 52, 18, 6, 20);
 // アセンダント（深淵の遺跡の設計図で覚える。スキルボードには出ない）
 for (const s of ['head', 'chest', 'hands', 'legs', 'feet']) R(`asc_${s}`, 1, { abyssite: s === 'chest' ? 30 : s === 'legs' ? 25 : 12, ingot: s === 'chest' ? 60 : 30, polymer: 15, crystal: 20 }, 'fab', 60, 0, 6, 30);
@@ -286,7 +301,7 @@ export const PREREQ = {};
     if (prev[m]) add(b + 'found', `st_${prev[m]}_found`); }
   add('st_torch', 'torch'); add('st_mortar', 'st_campfire'); add('narcotic', 'st_mortar'); add('spark', 'st_mortar'); add('stimulant', 'st_mortar'); add('paste', 'st_mortar'); add('gunpowder', 'spark');
   add('st_forge', 'st_campfire'); add('st_smithy', 'st_forge'); add('st_cookpot', 'st_campfire'); add('kib_b', 'st_cookpot'); add('kib_q', 'kib_b'); add('kib_p', 'kib_q'); add('medbrew', 'st_cookpot');
-  add('st_fab', 'st_smithy'); add('polymer', 'st_fab'); add('elec', 'st_fab'); add('st_box_l', 'st_box_s'); add('st_bin', 'st_box_s');
+  add('st_fab', 'st_smithy'); add('polymer', 'st_fab'); add('elec', 'st_fab'); add('st_box_l', 'st_box_s'); add('st_bin', 'st_box_s'); add('jerky', 'st_cookpot'); add('primejerky', 'jerky'); add('st_fridge', 'st_fab', 'st_bin'); add('st_crop', 'st_compost'); add('st_trough', 'st_box_s');
   const E = new Map(ENGRAMS.map(r => [r.out, r]));
   for (const k of Object.keys(PREREQ)) { const r = E.get(k); PREREQ[k] = r ? [...new Set(PREREQ[k])].filter(q => E.has(q) && E.get(q).lv <= r.lv && q !== k) : []; if (!PREREQ[k].length) delete PREREQ[k]; } }
 

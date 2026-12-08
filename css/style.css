@@ -669,3 +669,48 @@ body.touchdev .phead .x{width:auto!important;white-space:nowrap;flex:none}
 .tpf .hostOpt input{accent-color:#5fe0d0;width:16px;height:16px}
 /* v8.2：パネルの左右の列はそれぞれスクロール（スマホの横画面で下が切れて見えない問題） */
 .pbody.two>.col{overflow-y:auto;min-height:0;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-bottom:10px}
+/* ===== v9：チャット窓（ARK風：半透明のダークネイビーのすりガラス＋極細のシアン枠） ===== */
+#chatBox{position:absolute;left:calc(12px + env(safe-area-inset-left));bottom:calc(124px + env(safe-area-inset-bottom));width:min(360px,34vw);display:flex;flex-direction:column;gap:4px;pointer-events:none;z-index:6}
+#chatLines{max-height:154px;overflow:hidden;display:flex;flex-direction:column;gap:2px;font-size:12.5px;line-height:1.35}
+#chatLines .cl{background:rgba(8,20,34,.46);border-left:2px solid rgba(111,230,255,.55);padding:2px 7px;border-radius:0 6px 6px 0;color:#e8f6fa;transition:opacity 1.2s;word-break:break-all}
+#chatLines .cl b{color:#7fe8ff;margin-right:6px;font-weight:800}
+#chatLines .cl.sys{color:#bfe6c8;border-left-color:rgba(120,240,150,.5);font-size:11.5px}
+#chatLines .cl.old{opacity:0}
+#chatBox.open{pointer-events:auto}
+#chatBox.open #chatLines{max-height:40vh;overflow-y:auto;background:rgba(8,20,34,.55);border:1px solid rgba(111,230,255,.35);border-radius:8px;padding:5px;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+#chatBar{display:flex;gap:4px;background:rgba(8,20,34,.82);border:1px solid rgba(111,230,255,.55);border-radius:8px;padding:4px;box-shadow:0 0 12px rgba(90,220,255,.25)}
+#chatBar.hidden{display:none}
+#chatBar input{flex:1;min-width:0;background:rgba(0,0,0,.35);border:1px solid rgba(111,230,255,.3);color:#fff;border-radius:6px;padding:6px 8px;font-size:14px}
+#chatBar button{background:rgba(30,80,100,.8);border:1px solid rgba(111,230,255,.5);color:#dff;border-radius:6px;padding:4px 10px;font-weight:700}
+body.touchdev #chatBox{bottom:auto;top:calc(122px + env(safe-area-inset-top));width:min(300px,34vw)}
+body.touchdev #chatLines{max-height:20vh;font-size:11.5px}
+body.touchdev #chatBox.open{position:fixed;top:calc(6px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:min(560px,70vw)}
+body.touchdev #chatBox.open #chatLines{max-height:28vh}
+body.panelOpen #chatBox:not(.open){display:none}
+/* ピン */
+.lbl.pin{font-weight:800;background:rgba(6,14,22,.55);border:1px solid currentColor}
+.lbl.pin_danger{color:#ff6a5a;text-shadow:0 0 8px rgba(255,70,50,.8),0 1px 2px #000}
+.lbl.pin_res{color:#5ff08a;text-shadow:0 0 8px rgba(70,230,120,.8),0 1px 2px #000}
+.lbl.pin_dest{color:#6ab8ff;text-shadow:0 0 8px rgba(70,160,255,.8),0 1px 2px #000}
+.lbl.pin_dino{color:#ffd84a;text-shadow:0 0 8px rgba(255,210,60,.8),0 1px 2px #000}
+.wopt.pin_danger{border-color:#ff5a4a;box-shadow:0 0 10px rgba(255,80,60,.45)}
+.wopt.pin_res{border-color:#4ade6a;box-shadow:0 0 10px rgba(70,220,110,.45)}
+.wopt.pin_dest{border-color:#4aa8ff;box-shadow:0 0 10px rgba(70,160,255,.45)}
+.wopt.pin_dino{border-color:#ffd23a;box-shadow:0 0 10px rgba(255,210,60,.45)}
+#mapC{cursor:crosshair}
+.aplus.off{opacity:.45;filter:grayscale(1)}
+/* v9：急降下の速度線 */
+#speedfx{position:absolute;inset:-10%;opacity:0;pointer-events:none;transition:opacity .25s;background:repeating-conic-gradient(from 0deg at 50% 50%,rgba(255,255,255,0) 0deg 5.2deg,rgba(225,242,255,.38) 5.2deg 5.7deg);-webkit-mask-image:radial-gradient(circle at 50% 50%,transparent 30%,#000 78%);mask-image:radial-gradient(circle at 50% 50%,transparent 30%,#000 78%);animation:sfxSpin 0.35s steps(3) infinite}
+@keyframes sfxSpin{0%{transform:rotate(0)}100%{transform:rotate(3deg)}}
+@media (max-width:900px){#chatBox{bottom:calc(120px + env(safe-area-inset-bottom))}}
+
+/* ===== v10.1：重さ対策 ===== */
+/* 画面全体のぼかし（凍え・気絶・毒）は、見えている間だけ処理する（不透明度0でも毎フレームぼかしていた） */
+#frost:not(.fxOn),#torfx:not(.fxOn),#blur:not(.fxOn),#heatfx:not(.fxOn){visibility:hidden;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+/* スマホ：3D画面の上のすりガラス（背景ぼかし）は、ボタン1つ1つが毎フレーム画面を読み直してぼかすので、ゲーム中はすべて止めて少し濃い背景にする */
+body.touchdev #hud *,body.touchdev #hud,body.touchdev #touch *,body.touchdev #panel,body.touchdev #panel *,body.touchdev #modal,body.touchdev #modal *,body.touchdev #mClose{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+body.touchdev .sf,body.touchdev #target,body.touchdev #bossbar,body.touchdev #mountbar,body.touchdev #menuBtns button,body.touchdev #prompt{background-color:rgba(12,17,21,.74)}
+body.touchdev .panel,body.touchdev .modalBox:not(.wheelModal){background-color:rgba(12,17,21,.9)}
+body.touchdev .hs{background-color:rgba(10,16,20,.6)}
+body.touchdev #frost{background-color:rgba(200,230,255,.12)}
+body.touchdev #torfx{background-color:rgba(20,10,40,.18)}

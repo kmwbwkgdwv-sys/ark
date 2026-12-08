@@ -153,7 +153,7 @@ function buildHead(g, p, c0, c1, c2, HB, JB) {
   if (p.twin) { g.pat = 0; for (const s of [-1, 1]) g.box(0.02, hh * 0.55, hl * 0.6, c2, { x: s * hw * 0.3, y: hh * 0.75, z: hl * 0.45, rz: s * 0.15 }, HB); g.pat = 1; }
   if (p.frill && p.shape === 'biped') { g.pat = 0; for (const s of [-1, 1]) membrane(g, arc(5, (t) => [s * (hw * 0.9 + Math.sin(t * PI) * hh * 1.6), -hh * 0.6 + t * hh * 2.2, hl * 0.05 - Math.sin(t * PI) * 0.06]).concat([[s * hw * 0.8, -hh * 0.3, hl * 0.12]]), c2, HB); g.pat = 1; }
   if (p.dome) { g.ellipsoid(hw * 1.15, hh * 0.75, hl * 0.32, shade(c2, 1.05), { y: hh * 0.75, z: hl * 0.05 }, HB, 12, 8); g.pat = 0; for (let k = 0; k < 10; k++) { const a = k / 10 * PI * 2; g.cyl(hw * 0.08, 0.005, hh * 0.18, HORN, { x: Math.cos(a) * hw * 1.0, y: hh * 0.6, z: hl * 0.05 + Math.sin(a) * hl * 0.25, rz: -Math.cos(a) * 0.9 }, HB, 4); } g.pat = 1; }
-  if (p.feathers && !p.beak) { g.pat = 0; for (let k = 0; k < 5; k++) g.blade(hw * 0.5, hh * 0.9, c2, { y: hh * 0.6, z: hl * (0.15 - k * 0.1), rx: -1.1 - k * 0.1 }, HB, -0.1); g.pat = 1; }
+  if (p.feathers && !p.beak) { g.pat = 0; for (let k = 0; k < 5; k++) g.feather(hw * 0.5, hh * 0.9, c2, { y: hh * 0.6, z: hl * (0.15 - k * 0.1), rx: -1.1 - k * 0.1 }, HB, -0.1); g.pat = 1; }
 }
 
 // ---------- 二足 ----------
@@ -177,16 +177,16 @@ function buildBiped(g, p, c0, c1, c2, opt) {
   if (p.sail) { g.pat = 0; const n = 9; for (let k = 0; k < n; k++) { const z = p.bl * (0.75 - k * 0.2), hgt = p.bh * (1.0 + Math.sin((k + 0.5) / n * PI) * 1.6); g.cyl(0.05, 0.02, hgt, shade(c2, 0.7), { y: p.bh * 0.6, z }, 0, 4); } membrane(g, [[0, p.bh * 0.7, p.bl * 0.85], ...arc(7, t => [0, p.bh * (0.7 + 1.0 + Math.sin(t * PI) * 1.55), p.bl * (0.78 - t * 1.62)]), [0, p.bh * 0.7, -p.bl * 0.9]], c2, 0); g.pat = 1; }
   if (p.spines || p.osteo) { g.pat = 0; for (let k = 0; k < 10; k++) { const z = p.bl * (0.85 - k * 0.19); g.cyl(p.bw * (p.spines ? 0.1 : 0.06), 0.01, p.bh * (p.spines ? 0.3 : 0.12), shade(c0, 0.75), { y: p.bh * 0.92 - Math.abs(z / p.bl) * p.bh * 0.15, z }, 0, 4); } g.pat = 1; }
   if (p.plumage) { g.pat = 0; g.ellipsoid(p.bw * 1.08, p.bh * 1.02, p.bl * 0.95, shade(c0, 1.06), { y: p.bh * 0.1, z: p.bl * 0.05 }, 0, 12, 8, 0, c1, 0.14, 0.22); g.ellipsoid(p.bw * 0.9, p.bh * 0.8, p.bl * 0.4, shade(c1, 0.95), { y: p.bh * 0.25, z: p.bl * 0.75 }, 0, 10, 6, 0, null, 0.16, 0.25); g.pat = 1; }
-  if (p.feathers && p.bl > 0.3) { g.pat = 0; for (let k = 0; k < 6; k++) g.blade(p.bw * 0.6, p.bh * 0.7, c2, { y: p.bh * 0.85, z: p.bl * (0.6 - k * 0.25), rx: -1.2 }, 0, -0.1); g.pat = 1; }
+  if (p.feathers && p.bl > 0.3) { g.pat = 0; for (let k = 0; k < 6; k++) g.feather(p.bw * 0.6, p.bh * 0.7, c2, { y: p.bh * 0.85, z: p.bl * (0.6 - k * 0.25), rx: -1.2 }, 0, -0.1); g.pat = 1; }
   // 首
   const nr0 = Math.min(p.bh * 0.62, p.bw * 0.9), nr1 = Math.max(p.hh * 0.75, p.hw * 0.8);
   const dir = [0, Math.cos(p.na), Math.sin(p.na)];
   g.tube(arc(5, t => [0, dir[1] * p.nl * t - Math.sin(t * PI) * p.nl * 0.06 - p.bh * 0.1 * (1 - t), dir[2] * p.nl * t + Math.sin(t * PI) * p.nl * 0.05 - p.bl * 0.1 * (1 - t)]), arc(5, t => [nr0 + (nr1 - nr0) * t, (nr0 + (nr1 - nr0) * t) * 1.08]), c0, null, 1, 10, c1, false);
-  if (p.feathers && p.nl > 0.4) { g.pat = 0; for (let k = 0; k < 4; k++) g.blade(nr0 * 0.8, nr0 * 1.1, c2, { y: dir[1] * p.nl * (k / 4) + nr0 * 0.6, z: dir[2] * p.nl * (k / 4), rx: -1.4 }, 1, -0.1); g.pat = 1; }
+  if (p.feathers && p.nl > 0.4) { g.pat = 0; for (let k = 0; k < 4; k++) g.feather(nr0 * 0.8, nr0 * 1.1, c2, { y: dir[1] * p.nl * (k / 4) + nr0 * 0.6, z: dir[2] * p.nl * (k / 4), rx: -1.4 }, 1, -0.1); g.pat = 1; }
   buildHead(g, p, c0, c1, c2, 2, 3);
   // 尾
   for (let i = 0; i < 4; i++) { const r0 = (p.tr || 0.2) * (1 - i * 0.24), r1 = (p.tr || 0.2) * (1 - (i + 1) * 0.24) + 0.01; g.tube([[0, 0, seg * 0.15], [0, 0, -seg * 0.5], [0, 0, -seg * 1.08]], [[r0 * 1.0, r0 * 1.15], [(r0 + r1) / 2, (r0 + r1) / 2 * 1.15], [r1, r1 * 1.15]], c0, null, 4 + i, 9, c1, i === 3); }
-  if (p.feathers) { g.pat = 0; for (let k = 0; k < 5; k++) for (const s of [-1, 1]) g.blade(seg * 0.4, seg * 0.9, c2, { x: s * 0.02, z: -seg * (0.2 + k * 0.15), rz: s * 1.3, rx: -0.3 }, 7, 0.1); g.pat = 1; }
+  if (p.feathers) { g.pat = 0; for (let k = 0; k < 5; k++) for (const s of [-1, 1]) g.feather(seg * 0.4, seg * 0.9, c2, { x: s * 0.02, z: -seg * (0.2 + k * 0.15), rz: s * 1.3, rx: -0.3 }, 7, 0.1); g.pat = 1; }
   // 脚
   for (const [b1, b2, b3] of [[8, 9, 10], [11, 12, 13]]) {
     g.ellipsoid(lr * 1.5, legLen * 0.3, lr * 2.0, c0, { y: -legLen * 0.18, z: legLen * 0.03, rx: -0.15 }, b1, 9, 6, 0, c1);
@@ -202,7 +202,7 @@ function buildBiped(g, p, c0, c1, c2, opt) {
     g.tube([[0, 0, 0], [s * ar * 0.3, -al * 0.45, al * 0.12], [s * ar * 0.4, -al * 0.8, al * 0.3]], [ar * 1.2, ar, ar * 0.7], c0, null, b, 7, c1);
     const nc = p.bigClaws ? 3 : p.brow || p.horns ? 2 : 3; for (let k = 0; k < nc; k++) claw(g, s * ar * 0.4 + (k - 1) * ar * 0.4, -al * 0.82, al * 0.32, p.bigClaws ? al * 0.55 : p.hook && k === 1 ? al * 0.42 : ar * 1.4, p.bigClaws ? 2.3 : 2.0, b, p.bigClaws ? 0xd8ccb0 : CLAW);
     if (p.thumb) { const pp = g.pat; g.pat = 0; g.cyl(ar * 0.45, 0.004, ar * 1.5, HORN, { x: s * ar * 0.1, y: -al * 0.72, z: al * 0.36, rx: 0.9, rz: -s * 0.4 }, b, 5); g.pat = pp; }
-    if (p.feathers) { g.pat = 0; for (let k = 0; k < 4; k++) g.blade(al * 0.22, al * 0.55, c2, { x: s * ar, y: -al * (0.3 + k * 0.15), z: al * 0.1, rz: s * 1.6, rx: 0.5 }, b, 0.1); g.pat = 1; }
+    if (p.feathers) { g.pat = 0; for (let k = 0; k < 4; k++) g.feather(al * 0.22, al * 0.55, c2, { x: s * ar, y: -al * (0.3 + k * 0.15), z: al * 0.1, rz: s * 1.6, rx: 0.5 }, b, 0.1); g.pat = 1; }
   }
   anatomyBiped(g, p, c0, c1, legLen, lr, seg, BP, BR, dir, nr0, nr1);
   const meta = { seat: [0, p.hip + p.bh * 0.85, p.bl * 0.1], head: 2, mouth: [0, 0, p.hl], map: { neck: [1], head: 2, jaw: 3, tail: [4, 5, 6, 7], legs: [{ u: 8, l: 9, f: 10, ph: 0 }, { u: 11, l: 12, f: 13, ph: PI }], arms: [14, 15], biped: true } };
@@ -322,11 +322,18 @@ function buildFlyer(g, p, c0, c1, c2, opt) {
   if (p.sailCrest) { g.pat = 0; membrane(g, [[0, p.hh * 0.3, p.hl * 0.35], [0, p.hh * 1.2, p.hl * 0.4], [0, p.hh * 3.4, p.hl * 0.05], [0, p.hh * 2.6, -p.hl * 0.35], [0, p.hh * 0.4, -p.hl * 0.25]], c2, 2); g.cyl(0.015, 0.004, p.hh * 3.0, shade(c2, 0.6), { y: p.hh * 0.4, z: p.hl * 0.1, rx: -0.12 }, 2, 4); g.pat = 1; }
   eyes(g, p.hw * 0.7, p.hh * 0.3, p.hl * 0.2, Math.max(p.hw * 0.2, 0.02), p.bird ? 0x302010 : 0xc09020, 2, p.bird ? null : { c: c0, rept: true });
   g.tube([[0, 0, 0], [0, 0, -p.bl * 0.7]], [p.bw * 0.3, 0.01], c0, null, 4, 6);
-  if (p.bird) { g.pat = 0; for (let k = 0; k < 7; k++) g.blade(0.12, p.bl * 0.8, shade(c0, 0.8), { x: (k - 3) * 0.05, z: -p.bl * 0.2, rx: -H - 0.1, rz: (k - 3) * 0.12 }, 4, 0); g.pat = 1; }
+  if (p.bird) { g.pat = 0; for (let k = 0; k < 9; k++) { const q = (k - 4) / 4; g.feather(0.11 + 0.02 * (1 - Math.abs(q)), p.bl * (0.85 - Math.abs(q) * 0.12), shade(c0, 0.78 + 0.08 * (k % 2)), { x: q * 0.17, y: 0.012 * (4 - Math.abs(k - 4)), z: -p.bl * 0.2, rx: -H - 0.12 - 0.015 * Math.abs(k - 4), rz: q * 0.42 }, 4, 0.05, shade(c0, 0.95), { asym: q * 0.3, curl: 0.02 }); } g.pat = 1; } // v10：尾羽（扇形に重なる）
   g.pat = 0;
   for (const [b1, b2, sx] of [[5, 6, 1], [7, 8, -1]]) {
     g.tube([[0, 0, 0], [sx * p.ws * 0.45, 0, 0.05]], [p.bw * 0.22, 0.04], c0, null, b1, 6); g.tube([[0, 0, 0.05], [sx * p.ws * 0.45, 0, -0.05]], [0.045, 0.015], c0, null, b2, 5);
-    if (p.bird) { for (let k = 0; k < 6; k++) g.blade(p.ws * 0.1, p.bl * 1.2, k % 2 ? c2 : shade(c2, 0.85), { x: sx * p.ws * (0.05 + k * 0.07), y: 0, z: 0, rx: -H, ry: sx * 0.1 }, b1, 0.05); for (let k = 0; k < 7; k++) g.blade(p.ws * 0.09, p.bl * (1.3 - k * 0.05), k % 2 ? shade(c2, 0.7) : shade(c2, 0.6), { x: sx * p.ws * (0.04 + k * 0.065), y: 0, z: 0.03, rx: -H - 0.05, ry: sx * (0.2 + k * 0.05) }, b2, 0.05); }
+    if (p.bird) { // v10：多層の翼（次列風切・初列風切の上に、大雨覆・小雨覆・初列雨覆が何層にも重なる）
+      const dk = Geo.detail < 0.9 ? 0.6 : 1, Wf = (n, f) => Math.max(3, Math.round(n * dk * f)), cTip = shade(c2, 0.8), cMid = shade(c2, 0.95);
+      const nS = Wf(9, 1); for (let k = 0; k < nS; k++) { const t = k / (nS - 1); g.feather(p.ws * 0.075, p.bl * (1.12 + 0.06 * Math.sin(t * 3)), k % 2 ? c2 : shade(c2, 0.9), { x: sx * p.ws * (0.03 + t * 0.4), y: -0.008 * k, z: 0.02, rx: -H, ry: sx * (0.05 + t * 0.06) }, b1, 0.05, shade(c2, 1.08), { asym: 0.15, curl: 0.02 }); } // 次列風切（v10.1：1枚ずつ少しずらして重ね、重なった所がちらつかないように）
+      const nP = Wf(9, 1); for (let k = 0; k < nP; k++) { const t = k / (nP - 1); g.feather(p.ws * (0.07 - t * 0.012), p.bl * (1.28 - t * 0.38), k % 2 ? cMid : cTip, { x: sx * p.ws * (0.02 + t * 0.4), y: -0.009 * k, z: 0.03 + t * 0.04, rx: -H - 0.04, ry: sx * (0.16 + t * 0.62) }, b2, 0.07, shade(c2, 0.95), { asym: 0.42, curl: 0.02 }); } // 初列風切（先ほど外へ広がる）
+      const nG = Wf(10, 0.9); for (let k = 0; k < nG; k++) { const t = k / (nG - 1); g.feather(p.ws * 0.06, p.bl * 0.62, shade(c1, 0.9 + 0.1 * (k % 2)), { x: sx * p.ws * (0.03 + t * 0.4), y: 0.04 - 0.005 * k, z: 0.06, rx: -H + 0.05, ry: sx * 0.06 }, b1, 0.03, c1, { asym: 0.1, curl: 0.02 }); } // 大雨覆
+      const nL = Wf(11, 0.8); for (let k = 0; k < nL; k++) { const t = k / (nL - 1); g.feather(p.ws * 0.05, p.bl * 0.34, shade(c0, 0.95 + 0.08 * (k % 2)), { x: sx * p.ws * (0.03 + t * 0.4), y: 0.075 - 0.004 * k, z: 0.1, rx: -H + 0.1, ry: sx * 0.04 }, b1, 0.02, c0, { asym: 0, curl: 0.02 }); } // 小雨覆
+      const nC = Wf(6, 0.9); for (let k = 0; k < nC; k++) { const t = k / (nC - 1); g.feather(p.ws * 0.055, p.bl * 0.5, shade(c1, 0.85), { x: sx * p.ws * (0.03 + t * 0.3), y: 0.04 - 0.005 * k, z: 0.07, rx: -H + 0.05, ry: sx * (0.2 + t * 0.3) }, b2, 0.03, c1, { asym: 0.2, curl: 0.02 }); } // 初列雨覆
+    }
     else { membrane(g, [[0, 0, p.bl * 0.3], [sx * p.ws * 0.45, 0, 0.05], [sx * p.ws * 0.4, -0.02, -p.bl * 0.4], [0, -0.05, -p.bl * 0.9]], c2, b1); membrane(g, [[0, 0, 0.05], [sx * p.ws * 0.45, 0, -0.05], [0, -0.02, -p.bl * 0.4]], shade(c2, 0.85), b2); }
   }
   for (const b of [9, 10]) { g.tube([[0, 0, 0], [0, -0.35, 0.05]], [0.05, 0.03], p.bird ? 0xd0b040 : shade(c0, 0.7), null, b, 5); for (const a of [-0.4, 0, 0.4]) claw(g, Math.sin(a) * 0.08, -0.37, 0.05 + Math.cos(a) * 0.08, 0.06, 1.8, b); }

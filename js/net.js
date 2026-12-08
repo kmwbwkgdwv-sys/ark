@@ -1,4 +1,5 @@
 // オンライン同期：Firebase Realtime Database / ローカル（オフライン・同一端末の複数タブ）
+import { G } from './state.js';
 const FB_VER = '10.12.2';
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const genCode = (n) => { let s = ''; const a = new Uint32Array(n); crypto.getRandomValues(a); for (let i = 0; i < n; i++) s += ALPHA[a[i] % ALPHA.length]; return s; };
@@ -64,8 +65,8 @@ class LocalBackend {
   }
   flush() { if (this._st) this._save(true); }
   _save(now) {
-    if (now) { clearTimeout(this._st); this._st = null; try { const t = { ...this.tree }; delete t.rooms; localStorage.setItem(this.key, JSON.stringify(t)); } catch (e) { console.warn('save failed', e); } return; }
-    if (this._st) return; this._st = setTimeout(() => this._save(true), 800);
+    if (now) { clearTimeout(this._st); this._st = null; const t0 = performance.now(); try { const t = { ...this.tree }; delete t.rooms; localStorage.setItem(this.key, JSON.stringify(t)); } catch (e) { console.warn('save failed', e); } G.perf && G.perf.tag('セーブ（島・端末）', performance.now() - t0); return; }
+    if (this._st) return; this._st = setTimeout(() => this._save(true), 2500); // v10.1：島全体の書き込みは重いので間隔をあける（閉じる・裏に回る時はすぐ書く）
   }
   async get(p) { return clone(this._get(p)); }
   async set(p, v) { this._apply(p, v, true); }

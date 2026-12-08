@@ -8,3 +8,9 @@ export const G = {
   XP_MULT: 2, TAME_MULT: 1, HARVEST_MULT: 1.5, BREED_MULT: 1,
 };
 export function log(...a) { if (G.debug) console.log(...a); }
+
+// v10.1：固まった（処理が長くかかった）時の記録。⚙メニューで見られる。何が重かったかを調べるため
+G.perf = { tags: [], log: [], frames: 0, slow: 0,
+  tag(name, ms) { if (ms >= 12) this.tags.push([name, Math.round(ms)]); },
+  time(name, fn) { const t0 = performance.now(); try { return fn(); } finally { this.tag(name, performance.now() - t0); } },
+  frame(ms, upd, ren, gap) { this.frames++; if (ms > 120 || gap > 700) { this.slow++; const d = new Date(); this.log.push({ at: `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`, ms: Math.round(Math.max(ms, gap)), upd: Math.round(upd), ren: Math.round(ren), gap: Math.round(gap), tags: this.tags.slice(0, 5) }); if (this.log.length > 12) this.log.shift(); } this.tags.length = 0; } };
