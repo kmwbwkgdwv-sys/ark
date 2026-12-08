@@ -122,6 +122,13 @@ export class Audio {
       case 'turret': this.nz(W, t, 0.18, 0.45 * v, 'lowpass', 4200, 0.6, { ...P, wet: 0.35, rev: 'canyon' }, 600); this.osc('sine', 90, t, 0.1, 0.35 * v, { ...P, wet: 0.2 }, 45); break;
       case 'whistle2': { const f0 = 1500 * pitch; this.osc('sine', f0, t, 0.14, 0.2 * v, { wet: 0.3, rev: 'canyon', a: 0.015 }, f0 * 1.45); this.osc('sine', f0 * 1.45, t + 0.16, 0.12, 0.18 * v, { wet: 0.3, rev: 'canyon', a: 0.01 }, f0 * 1.1); this.osc('sine', f0 * 1.2, t + 0.3, 0.32, 0.2 * v, { wet: 0.35, rev: 'canyon', a: 0.01 }, f0 * 1.6); break; }
       case 'beep': this.osc('square', 1900, t, 0.06, 0.08 * v, { ...P, wet: 0.05 }); break;
+      // v11：作業台・炉の作業音
+      case 'anvil': this.metal(t, 0.35 * v, rnd(1700, 2100)); this.nz(PK, t, 0.05, 0.25 * v, 'bandpass', 3200, 2, { ...P, wet: 0.2 }); this.osc('sine', 180, t, 0.08, 0.2 * v, { ...P, wet: 0.1 }, 90); break;
+      case 'furnace': this.nz(BR, t, 2.4, 0.22 * v, 'lowpass', 320, 0.7, { ...P, wet: 0.15, a: 0.5 }); this.nz(W, t + 0.2, 1.6, 0.06 * v, 'bandpass', 900, 1, { ...P, wet: 0.1, a: 0.4 }); for (let i = 0; i < 3; i++) this.nz(PK, t + rnd(0, 1.8), 0.03, 0.08 * v, 'highpass', 2500, 0.7, { ...P, wet: 0.1 }); break;
+      case 'sizzle': this.nz(W, t, 2.2, 0.08 * v, 'highpass', 4200, 0.6, { ...P, wet: 0.1, a: 0.3 }); for (let i = 0; i < 5; i++) this.nz(PK, t + rnd(0, 2), 0.02, 0.05 * v, 'highpass', 5000, 0.7, { ...P, wet: 0.05 }); break;
+      case 'hum': this.osc('sawtooth', 60, t, 1.5, 0.035 * v, { ...P, wet: 0.05, a: 0.3 }); this.osc('sine', 120, t, 1.5, 0.05 * v, { ...P, wet: 0.05, a: 0.3 }); this.osc('sine', 240, t, 1.5, 0.02 * v, { ...P, wet: 0.05, a: 0.3 }); break;
+      case 'bubble': for (let i = 0; i < 6; i++) { const f = rnd(500, 1100); this.osc('sine', f, t + i * rnd(0.12, 0.25), 0.07, 0.05 * v, { ...P, wet: 0.1, a: 0.005 }, f * 1.8); } break;
+      case 'grind': this.nz(BR, t, 0.9, 0.12 * v, 'bandpass', 700, 1.2, { ...P, wet: 0.1, a: 0.15 }); this.nz(PK, t + 0.4, 0.5, 0.07 * v, 'bandpass', 1500, 1.5, { ...P, wet: 0.1, a: 0.1 }); break;
       case 'bow': this.osc('triangle', 220, t, 0.12, 0.18, { wet: 0.04 }, 120); this.nz(PK, t, 0.2, 0.12, 'bandpass', 1500, 1, { wet: 0.03, a: 0.01 }, 600); break;
       case 'reload': this.metal(t, 0.12, 2200); this.metal(t + 0.13, 0.1, 1700); break;
       case 'door': this.nz(PK, t, 0.35, 0.18, 'bandpass', 300, 4, { wet: 0.08, a: 0.05 }, 220); this.chopCore(t + 0.32, 0.3); break;

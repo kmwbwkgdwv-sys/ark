@@ -63,7 +63,7 @@ export class Creatures {
   rankPt(x, z) {
     const W = G.world, b = W.biomeAt(x, z);
     if (b === B.OCEAN) { if (inAbyssW(x, z, 200)) return 5; const h = W.terrainH(x, z); return h < -40 ? 5 : h < -24 ? 4 : 2; }
-    const orr = W.outerRank && W.outerRank(x, z); if (orr) return orr; const r = W.regionAt(x, z, b); return RANK[r] ?? RANK[biomeKey(b)] ?? 2;
+    const r = W.regionAt(x, z, b); return RANK[r] ?? RANK[biomeKey(b)] ?? 2;
   }
   rankAt(x, z) {
     const key = Math.round(x / 50) + ',' + Math.round(z / 50), m = this.rankC || (this.rankC = new Map()); const hit = m.get(key); if (hit != null) return hit;
@@ -1182,8 +1182,7 @@ export const ALPHAS = { raptor: 2, carno: 1, rex: 2, allo: 1, spino: 1, giga: 1,
 const DANGER = { beach: 0, grass: 0, hills: 0, ocean: 1, river: 1, forest: 1, swamp: 2, redwood: 2, mountain: 2, snow: 3, volcano: 3, abyss: 3 };
 const ALPHA_P = [0, 0.004, 0.012, 0.022];
 // v11：危険度ランク（1：南の海岸・草原 … 5：ワイバーンの谷・深海・孤島）。外周の島の地域キーもここで決める
-const RANK = { beach: 1, grass: 1, hills: 2, river: 2, forest: 2, ocean: 2, swamp: 3, redwood: 3, cave: 3, mountain: 4, snow: 4, volcano: 4, abyss: 5,
-  isl_snow: 4, isl_volcano: 5, isl_redwood: 3, isl_swamp: 3, isl_south: 1, isl_south2: 2, isl_ash: 4 };
+const RANK = { beach: 1, grass: 1, hills: 2, river: 2, forest: 2, ocean: 2, swamp: 3, redwood: 3, cave: 3, mountain: 4, snow: 4, volcano: 4, abyss: 5 };
 const LV_BAND = [null, [1, 30], [15, 60], [30, 100], [60, 150], [100, 150]];
 const SURP = 0.04; // 驚きの高レベルが混ざる確率（3〜5%）
 // 種ごとの「本来のランク」。これより低いランクの場所には出にくい

@@ -9,25 +9,17 @@ import { G } from './state.js';
 export const SEA = 0;
 const mixHexW = (a, b, t) => { const c = (sh) => Math.round(((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t); return (c(16) << 16) | (c(8) << 8) | c(0); };
 export const WS = 1.8, HS = 1.3;        // 島の広さの倍率・山の高さの倍率
-// v11：地形の範囲を一辺2倍に広げた（±3600m＝約7.2km四方）。本島（±1800m）は以前とまったく同じ形・同じ資源・同じ洞窟のまま、外側の海に新しい島を足した
+// v11：地形の範囲を一辺2倍に広げた（±3600m＝約7.2km四方）。本島は以前の陸地をまったく同じ形・同じ資源・同じ洞窟のまま残し、
+// そのまわりの海を新しい陸地にして島を外側へ広げた（expandMain）
 export const MAIN_HALF = 1000 * WS;     // 本島の範囲 ±1800m（以前の地形範囲）
 export const HALF = 2000 * WS;          // 地形範囲 ±3600m
 const N = 1152, CELL = HALF * 2 / N;    // 約6.25m グリッド（以前と同じ間隔。本島の格子点は以前と同じ位置）
 const MN = 576, MOFF = (HALF - MAIN_HALF) / CELL; // 本島の格子は大きい格子の MOFF〜MOFF+MN
 // 歩いて・乗って行ける範囲（東の端の外は洞窟の空間なので、少し手前で止める）
+// v11：広げた陸地の方角（a＝真南からの角度。x＝東・z＝南）と、西の第二の火山（設計座標）
+const RING_SEC = [{ id: 's', a: 0 }, { id: 'se', a: Math.PI / 4 }, { id: 'e', a: Math.PI / 2 }, { id: 'ne', a: Math.PI * 3 / 4 }, { id: 'n', a: Math.PI }, { id: 'nw', a: -Math.PI * 3 / 4 }, { id: 'w', a: -Math.PI / 2 }, { id: 'sw', a: -Math.PI / 4 }];
+const RING_VOLC = { x: -1180, z: 80 };
 export const BOUND = { x0: -HALF + 50, x1: 2950, z0: -HALF + 50, z1: HALF - 50 };
-// v11：外側の島（設計座標＝WSを掛ける前。rank＝危険度ランク、reg＝生き物の地域キー）
-export const OUTER = [
-  { id: 'snow', n: '北西の雪の島', x: -1100, z: -1350, r: 230, rank: 4, reg: 'snow', k: 3.1 },
-  { id: 'volcano', n: '西の火山島', x: -1650, z: 120, r: 240, rank: 5, reg: 'volcano', k: 5.7 },
-  { id: 'redwood', n: '北の巨木の島', x: -180, z: -1580, r: 210, rank: 3, reg: 'redwood', k: 8.3 },
-  { id: 'swamp', n: '東の沼の島', x: 1380, z: 520, r: 200, rank: 3, reg: 'swamp', k: 2.2 },
-  { id: 'south', n: '南の小島（西）', x: -320, z: 1480, r: 140, rank: 1, reg: null, k: 4.4 },
-  { id: 'south', n: '南の小島', x: 230, z: 1640, r: 130, rank: 1, reg: null, k: 6.6 },
-  { id: 'south', n: '南の小島（東）', x: 680, z: 1420, r: 150, rank: 2, reg: null, k: 7.7 },
-  { id: 'ash', n: '南西の灰の台地', x: -1250, z: 1200, r: 230, rank: 4, reg: 'mountain', k: 9.9 },
-];
-export const outerD = (x, z, pad = 60) => { for (const I of OUTER) if (Math.abs(x - I.x) < I.r + pad && Math.abs(z - I.z) < I.r + pad && Math.hypot(x - I.x, z - I.z) < I.r + pad) return I; return null; };
 export const B = { OCEAN: 0, BEACH: 1, GRASS: 2, FOREST: 3, SWAMP: 4, SNOW: 5, VOLCANO: 6, MOUNTAIN: 7, CAVE: 8, ARENA: 9 };
 export const BIOME_N = ['海', '海岸', '草原', '森林', '湿地', '雪山', '火山', '山岳', '洞窟', '守護者の間'];
 // 地域（バイオーム内の細かい区分。生息する生物が変わる）
@@ -111,7 +103,7 @@ export class World {
   rawH(x, z) {
     x /= WS; z /= WS;
     // v11：本島から遠い外洋は、本島の計算をしても必ず -40 になる（ここで省いて広い地図でも軽く）。その上に外側の島を足す
-    if (Math.hypot(x, z * 1.08) / 840 > 1.32) { let h = -40; h = this.abyssH(x, z, h); h = this.outerH(x, z, h); return h > 0 ? h * HS : h; }
+    if (Math.hypot(x, z * 1.08) / 840 > 1.32) { let h = -40; h = this.abyssH(x, z, h); return h > 0 ? h * HS : h; }
     const n = this.nz, land = this.landD(x, z);
     let h = -40 * Math.pow(1 - land, 1.5) + 6 * land;
     const inl = smooth(0.82, 0.99, land);
@@ -141,31 +133,11 @@ export class World {
     }
     return h;
   }
-  // v11：外側の島の地形（設計座標）。雪山・火山・巨木の森・沼・南の小島・灰の台地
-  outerH(x, z, h) {
-    const I = outerD(x, z, 70); if (!I) return h; const n = this.nz, k = I.k, d = Math.hypot(x - I.x, z - I.z), r = I.r;
-    const edge = d + n.fbm(x * 0.009 + k, z * 0.009 - k, 3) * r * 0.2;
-    const isl = I.id === 'ash' ? smooth(r, r * 0.84, edge) : smooth(r, r * 0.6, edge);
-    let top = 2;
-    if (I.id === 'snow') { const rg = n.ridge(x * 0.011 + k, z * 0.011 - k, 4); top = 3 + 46 * Math.exp(-((d / (r * 0.55)) ** 2)) + rg * rg * 60 * smooth(r * 0.85, r * 0.3, d) + n.fbm(x * 0.03, z * 0.03, 3) * 4; }
-    else if (I.id === 'volcano') top = 2 + 150 * Math.exp(-((d / (r * 0.42)) ** 2)) - 60 * Math.exp(-((d / (r * 0.09)) ** 2)) + n.fbm(x * 0.025 + k, z * 0.025, 3) * 5;
-    else if (I.id === 'redwood') top = 4 + n.fbm(x * 0.008 + k, z * 0.008, 4) * 9 + Math.max(0, n.fbm(x * 0.004 - k, z * 0.004 + 2, 3)) * 26;
-    else if (I.id === 'swamp') top = 1.2 + n.fbm(x * 0.02 + k, z * 0.02, 2) * 2.4 + smooth(r * 0.5, r * 0.15, d) * 3;
-    else if (I.id === 'south') top = 2.5 + Math.max(0, n.fbm(x * 0.01 + k, z * 0.01 - k, 3)) * 18 + n.fbm(x * 0.04, z * 0.04, 2) * 1.5;
-    else if (I.id === 'ash') { const rg = n.ridge(x * 0.014 + k, z * 0.014, 3); top = 20 + Math.max(0, n.fbm(x * 0.006 + k, z * 0.006, 3)) * 26 + rg * rg * 16 + n.fbm(x * 0.03, z * 0.03, 2) * 3; }
-    const hi = -42 * (1 - isl) + top * isl; return hi > h ? hi : h;
-  }
-  // 外側の島の上か（海の上は null）。x,z は世界座標
-  outerAt(x, z) { const I = outerD(x / WS, z / WS, 0); return I; }
   calcBiome(x, z, h) {
     if (h < -1.2) return B.OCEAN;
     x /= WS; z /= WS; h = h > 0 ? h / HS : h;
     if (Math.hypot(x - ABYSS.x, z - ABYSS.z) < 200) return h > 22 || h < 3.5 ? B.VOLCANO : B.FOREST; // 深淵の島：黒い火山岩と、胞子の舞うジャングル
-    { const I = outerD(x, z, 40); if (I) { // v11：外側の島
-      if (I.id === 'swamp') return h < 0.9 ? B.BEACH : B.SWAMP;
-      if (h < 3.8) return B.BEACH;
-      if (I.id === 'snow') return B.SNOW; if (I.id === 'volcano') return h > 9 ? B.VOLCANO : B.GRASS; if (I.id === 'redwood') return B.FOREST; if (I.id === 'ash') return B.MOUNTAIN;
-      return this.nz.fbm(x * 0.006 + I.k, z * 0.006, 3) > 0.12 ? B.FOREST : B.GRASS; } }
+    if (this.ringM) { const gx = Math.round((x * WS + HALF) / CELL), gz = Math.round((z * WS + HALF) / CELL); if (gx >= 0 && gz >= 0 && gx <= N && gz <= N && this.ringM[gz * (N + 1) + gx]) return this.ringBiome(x, z, h); } // v11：広げた陸地
     const land = this.landD(x, z), v = this.volcD(x, z);
     if (v > 0.3 && h > 10) return B.VOLCANO;
     if ((z < -360 && h > 45) || h > 115) return B.SNOW;
@@ -176,6 +148,66 @@ export class World {
     return B.GRASS;
   }
   gridBiome(x, z) { const fx = Math.round((x + HALF) / CELL), fz = Math.round((z + HALF) / CELL); if (fx < 0 || fz < 0 || fx > N || fz > N) return B.OCEAN; return this.b[fz * (N + 1) + fx]; }
+  // ===== v11：本島を外へ広げる =====
+  // 以前の陸地は1マスも変えない。以前の海（高さ0.6未満・以前の海岸より外）だけを、新しい陸地に置きかえる。
+  // 方角ごとに地形と危険度が変わる：南＝草原（★1）・南東/南西＝森と川（★2）・東＝沼（★3）・北東＝巨木の森（★3、深淵の島のまわりは湾のまま）・北/北西＝雪山（★4）・西＝第二の火山と灰の台地（★4）
+  ringSector(x, z) { const n = this.nz, th = Math.atan2(x, z) + n.fbm(x * 0.0016 + 21, z * 0.0016 - 4, 2) * 0.45; const w = []; let sum = 0;
+    for (let k = 0; k < 8; k++) { const c = Math.cos(th - RING_SEC[k].a); const v = c > 0 ? c ** 8 : 0; w.push(v); sum += v; } for (let k = 0; k < 8; k++) w[k] /= sum || 1; return w; }
+  ringH(x, z) { // 設計座標
+    const n = this.nz; let d = Math.hypot(x, z * 1.08) / 840 + n.fbm(x * 0.0018 + 11, z * 0.0018 - 7, 3) * 0.2; // 本島と同じものさし（以前の海岸≒0.84）
+    const D2 = 1.74 + n.fbm(x * 0.0012 - 3, z * 0.0012 + 5, 3) * 0.24; // 新しい海岸
+    let landR = smooth(D2, D2 - 0.13, d);
+    // 深淵の島は北東の湾に残す（島のまわりは深い海のまま）
+    const al = (x - z) * 0.7071, pr = Math.abs(x + z) * 0.7071, bw = 250 + Math.max(0, al - 900) * 0.5;
+    landR *= 1 - (1 - smooth(bw - 90, bw + 40, pr)) * smooth(620, 820, al); landR *= smooth(330, 430, Math.hypot(x - ABYSS.x, z - ABYSS.z));
+    landR *= smooth(1610, 1520, x) * smooth(-1880, -1790, x) * smooth(1880, 1790, z) * smooth(-1880, -1790, z); // 地図の端（東は洞窟の空間の手前まで）
+    if (landR <= 0) return -40;
+    const t = clamp((d - 0.86) / Math.max(0.2, D2 - 0.86), 0, 1), rise = smooth(0.02, 0.38, t), w = this.ringSector(x, z);
+    const f1 = n.fbm(x * 0.004 + 3, z * 0.004 - 9, 3), f2 = n.fbm(x * 0.0022 - 7, z * 0.0022 + 1, 3), rg = n.ridge(x * 0.0038 + 5, z * 0.0038 - 2, 4);
+    const T = [2 + Math.max(0, f2) * 18 + f1 * 2, 4 + f1 * 5 + Math.max(0, f2) * 22, 1.4 + f1 * 1.2, 7 + f1 * 7 + Math.max(0, f2) * 26,
+      20 + rg * rg * 85 * smooth(0.15, 0.6, t) + Math.max(0, f2) * 20 + f1 * 5, 16 + rg * rg * 70 * smooth(0.15, 0.6, t) + Math.max(0, f2) * 16 + f1 * 4, 16 + Math.max(0, f2) * 22 + rg * rg * 18, 3 + Math.max(0, f2) * 24 + f1 * 3];
+    let top = 0; for (let k = 0; k < 8; k++) top += w[k] * T[k];
+    // 西の第二の火山（火口つき）
+    const vd = Math.hypot(x - RING_VOLC.x, z - RING_VOLC.z); top += Math.exp(-((vd / 100) ** 2)) * 135 - Math.exp(-((vd / 17) ** 2)) * 55;
+    let h = 0.9 + top * rise + n.fbm(x * 0.03, z * 0.03, 2) * 0.6 * rise;
+    // 大河をそのまま新しい海岸までのばす
+    if (z > -440) { const rm = smooth(30, 9, Math.abs(x - this.riverXD(z))) * smooth(-440, -360, z); h = h + (-3.2 - h) * rm; }
+    // 難破船のまわりは入り江のまま
+    for (const l of this.landmarks) if (l.type === 'ship') { const sd = Math.hypot(x - l.x / WS, z - l.z / WS); if (sd < 70) h = Math.min(h, lerp(-2.5, h, smooth(28, 70, sd))); }
+    return -40 * Math.pow(1 - landR, 1.5) + h * landR;
+  }
+  ringBiome(x, z, h) { // 設計座標・HSで割った高さ
+    const w = this.ringSector(x, z); let k = 0; for (let q = 1; q < 8; q++) if (w[q] > w[k]) k = q;
+    if (h < 1.7 || (h < 3.8 && this.ringCoast && this.ringCoast(x, z))) return B.BEACH;
+    const f = this.nz.fbm(x * 0.0042 + 40, z * 0.0042 - 20, 3), vd = Math.hypot(x - RING_VOLC.x, z - RING_VOLC.z);
+    switch (RING_SEC[k].id) {
+      case 's': return f > 0.12 ? B.FOREST : B.GRASS;
+      case 'se': case 'sw': return f > -0.06 ? B.FOREST : B.GRASS;
+      case 'e': return h < 9 ? B.SWAMP : B.FOREST;
+      case 'ne': return h > 60 ? B.MOUNTAIN : B.FOREST;
+      case 'n': case 'nw': return h > 30 ? B.SNOW : h > 14 ? B.MOUNTAIN : B.FOREST;
+      case 'w': return vd < 150 && h > 10 ? B.VOLCANO : h > 15 ? B.MOUNTAIN : B.GRASS;
+    }
+    return B.GRASS;
+  }
+  expandMain() {
+    const W1 = N + 1, M = this.ringM = new Uint8Array(W1 * W1), idx = [], oh = [], ob = [];
+    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
+      const k = j * W1 + i, h0 = this.h[k]; if (h0 >= 0.6) continue; const x = (-HALF + i * CELL) / WS, z = (-HALF + j * CELL) / WS;
+      if (Math.hypot(x, z * 1.08) / 840 < 0.74) continue; // 以前の島の内側（川・湖・沼）はさわらない
+      if (Math.hypot(x - ABYSS.x, z - ABYSS.z) < 240) continue;
+      let h = this.ringH(x, z); h = h > 0 ? h * HS : h; if (h <= h0 + 0.05) continue;
+      M[k] = 1; idx.push(k); oh.push(h0); ob.push(this.b[k]); this.h[k] = h;
+    }
+    // 高い山はなめらかに（本島と同じやり方。広げたマスだけ）
+    for (let pass = 0; pass < 2; pass++) { const src = this.h.slice(); for (const i of idx) { const h = src[i]; if (h < 16 * HS) continue; const zz = Math.floor(i / W1), xx = i % W1; if (xx < 1 || zz < 1 || xx >= N || zz >= N) continue; const wv = clamp((h - 16 * HS) / (45 * HS), 0, 1) * 0.8; const avg = (src[i - 1] + src[i + 1] + src[i - W1] + src[i + W1] + (src[i - W1 - 1] + src[i - W1 + 1] + src[i + W1 - 1] + src[i + W1 + 1]) * 0.7 + h) / 6.8; this.h[i] = h + (avg - h) * wv; } }
+    this.ringCoast = (x, z) => { const d = Math.hypot(x, z * 1.08) / 840; return d > 1.3; };
+    for (const i of idx) { const x = -HALF + (i % W1) * CELL, z = -HALF + Math.floor(i / W1) * CELL; this.b[i] = this.calcBiome(x, z, this.h[i]); }
+    this.ringIdx = Int32Array.from(idx); this.ringOldH = Float32Array.from(oh); this.ringOldB = Uint8Array.from(ob);
+    this.ringNewH = new Float32Array(idx.length); this.ringNewB = new Uint8Array(idx.length); for (let q = 0; q < idx.length; q++) { this.ringNewH[q] = this.h[idx[q]]; this.ringNewB[q] = this.b[idx[q]]; }
+  }
+  // 以前の高さに一時的に戻す（true）／広げた高さに戻す（false）
+  ringSwap(old) { if (!this.ringIdx) return; const H = old ? this.ringOldH : this.ringNewH, Bb = old ? this.ringOldB : this.ringNewB; for (let q = 0; q < this.ringIdx.length; q++) { this.h[this.ringIdx[q]] = H[q]; this.b[this.ringIdx[q]] = Bb[q]; } }
   // ---- 問い合わせ ----
   terrainH(x, z) {
     const fx = (x + HALF) / CELL, fz = (z + HALF) / CELL;
@@ -189,15 +221,12 @@ export class World {
   // 地域キー（丘陵・レッドウッド・川辺など）。該当しなければバイオームのキー
   regionAt(x, z, b = this.biomeAt(x, z)) {
     const bk = BIOME_KEY[b]; if (b !== B.OCEAN && inAbyssW(x, z)) return 'abyss';
-    if (b !== B.OCEAN && Math.hypot(x, z) > 1150 * WS) { const I = this.outerAt(x, z); if (I) return I.reg || bk; } // v11：外側の島
     if (b === B.GRASS || b === B.FOREST || b === B.BEACH) { const dz = z / WS; if (dz > -440 && Math.abs(x / WS - this.riverXD(dz)) < 36 && this.terrainH(x, z) < 16) return 'river'; }
     if ((b === B.GRASS || b === B.FOREST || b === B.MOUNTAIN) && this.hillsD(x / WS, z / WS) > 0.5) return 'hills';
     if (b === B.FOREST && z < -150 * WS) return 'redwood';
     return bk;
   }
-  regionName(x, z) { const b = this.biomeAt(x, z); if (b !== B.OCEAN && b < B.CAVE) { const I = this.outerAt(x, z); if (I) return I.n; } const r = this.regionAt(x, z, b); return REGION_N[r] || BIOME_N[b]; }
-  // v11：外側の島の危険度ランク（島の上でなければ null）
-  outerRank(x, z) { const b = this.biomeAt(x, z); if (b === B.OCEAN || b >= B.CAVE) return null; const I = this.outerAt(x, z); return I ? I.rank : null; }
+  regionName(x, z) { const b = this.biomeAt(x, z); const r = this.regionAt(x, z, b); return REGION_N[r] || BIOME_N[b]; }
   biomeAt(x, z) {
     const zone = this.zoneAt(x, z); if (zone) return zone.kind === 'cave' ? B.CAVE : B.ARENA;
     const fx = Math.round((x + HALF) / CELL), fz = Math.round((z + HALF) / CELL);
@@ -359,9 +388,10 @@ export class World {
     };
     // 本島（以前と同じ順番で乱数を使うので、木や岩の位置も以前と同じ）
     for (let k = 0; k < tries; k++) { const x = (rng() * 2 - 1) * 960 * WS, z = (rng() * 2 - 1) * 960 * WS; one(x, z, rng); }
-    // v11：外側の島（別の乱数。本島と同じくらいの密度）
-    rng2 = mulberry32(this.seed + 1011); const dens = tries / (1920 * 1920);
-    for (const I of OUTER) { const n2 = Math.round(dens * (I.r * 2) ** 2); for (let k = 0; k < n2; k++) { const x = (I.x + (rng2() * 2 - 1) * I.r) * WS, z = (I.z + (rng2() * 2 - 1) * I.r) * WS; one(x, z, rng2); } }
+    // v11：ここで島を外へ広げる（上の本島の資源は、広げる前の地形で置いたので以前と同じ）。広げた陸地には別の乱数で資源を置く
+    this.expandMain();
+    rng2 = mulberry32(this.seed + 1011); const dens = tries / (1920 * 1920) * 0.6, RE = 1720, n2 = Math.round(dens * (RE * 2) ** 2), W1 = N + 1; // 軽さのため本島の6割の密度
+    for (let k = 0; k < n2; k++) { const x = (rng2() * 2 - 1) * RE * WS, z = (rng2() * 2 - 1) * RE * WS; const gx = Math.round((x + HALF) / CELL), gz = Math.round((z + HALF) / CELL); if (gx < 0 || gz < 0 || gx > N || gz > N || !this.ringM[gz * W1 + gx]) continue; one(x, z, rng2); }
     // 空間グリッド
     this.ngrid = new Map(); const G = 16;
     for (const n of nodes) { const key = Math.floor(n.x / G) + ',' + Math.floor(n.z / G); if (!this.ngrid.has(key)) this.ngrid.set(key, []); this.ngrid.get(key).push(n); }
@@ -694,10 +724,13 @@ export class World {
         scr.push({ x, z, y: this.terrainH(x, z), ry: rng() * 6, s: 0.6 + rng() * 0.8 });
       }
     };
-    // v11：本島の格子を以前と同じ順番でたどる（同じ乱数の並び＝同じ岩の配置）→ そのあと外側の島を別の乱数で
+    // v11：本島の格子を以前と同じ順番でたどる（同じ乱数の並び＝同じ岩の配置）→ そのあと広げた陸地を別の乱数で
     const M0 = MOFF + 2, M1 = MOFF + MN - 2;
+    // 広げた陸地のマスは、本島の分を数える間だけ「広げる前の高さ」に戻しておく（以前の岩と同じ並びにするため）
+    this.ringSwap(true);
     for (let j = M0; j < M1; j++) for (let i = M0; i < M1; i++) cell(i, j, rng);
-    { const rngO = mulberry32(this.seed * 7 + 1999); for (let j = 2; j < N - 2; j++) for (let i = 2; i < N - 2; i++) { if (i >= MOFF && i <= MOFF + MN && j >= MOFF && j <= MOFF + MN) continue; cell(i, j, rngO); } }
+    this.ringSwap(false);
+    { const rngO = mulberry32(this.seed * 7 + 1999), W1 = N + 1; for (let j = 2; j < N - 2; j++) for (let i = 2; i < N - 2; i++) { if (!this.ringM[j * W1 + i] || rngO() < 0.35) continue; cell(i, j, rngO); } } // 広げた陸地の岩は少なめ（軽さ）
     // 洞窟の入口のまわり：背後の崖に地層の岩棚、入口の左右にガレ場
     for (const c of this.caveEntrances) {
       const fx = Math.sin(c.ry), fz = Math.cos(c.ry), sx = fz, sz = -fx;

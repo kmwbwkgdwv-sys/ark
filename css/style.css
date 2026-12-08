@@ -768,3 +768,29 @@ body.downed #tbtns .tb:not(.u):not(.c){opacity:.25;pointer-events:none}body.down
 /* v11：遠隔命令のターゲット表示と、命令を受けた恐竜の頭上アイコン */
 .lbl.tgt{color:#bff8ff;background:rgba(10,60,80,.75);border:1px solid #62eefc;box-shadow:0 0 10px rgba(98,238,252,.7);font-weight:700}
 .lbl.cmdi{color:#fff;background:rgba(30,90,60,.8);border:1px solid #7fffb0;font-weight:700}
+/* v11：地図はJSで画面に収まる大きさにする（下が切れないように） */
+.mapWrap{overflow:hidden}
+#mapC{max-height:none;flex:0 0 auto}
+.mapWrap .legend{flex:0 0 auto;font-size:11px;text-align:center;padding:2px 4px}
+.phead [data-a="mapZoom"]{margin-left:auto;margin-right:6px}
+/* v11：クラフト画面（作業台の段階・稼働状態・作成待ち・足りない素材） */
+.ctitle .tier{margin-left:6px;font-size:10px;padding:1px 6px;border-radius:8px;background:rgba(98,238,252,.12);color:#bfeff5;font-weight:500}
+.cstate{font-size:12px;margin:2px 0 4px;padding:3px 8px;border-radius:6px}
+.cstate.run{background:rgba(90,200,120,.14);color:#bff5cc}.cstate.stop{background:rgba(230,90,70,.16);color:#ffc8be}
+.cq{display:flex;flex-direction:column;gap:3px;margin:3px 0 6px}
+.cqi{display:flex;align-items:center;gap:6px;font-size:12px;padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.05)}
+.cqi span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cqi .cbar2{flex:1;height:6px;border-radius:4px;background:rgba(0,0,0,.4);overflow:hidden;min-width:40px}
+.cqi .cbar2 u{display:block;height:100%;background:linear-gradient(90deg,#ffb84a,#ffe08a)}
+.cqi .mini{padding:1px 7px}
+.recipe.can{border-color:rgba(255,224,140,.55);background:rgba(255,224,140,.07)}
+.recipe.can .rn{color:#fff}
+.recipe.no{opacity:.62}
+.recipe .mx{margin-left:6px;font-size:10px;color:#ffe08a;font-weight:500}
+.recipe .req .bad{color:#ff8a7a}.recipe .req .bad b{font-weight:600;color:#ff6a5a}
+.recipe{display:grid!important;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"rn rb" "req req";gap:3px 6px}
+.recipe .rn{grid-area:rn;min-width:0!important;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.recipe .rb{grid-area:rb}
+.recipe .req{grid-area:req;display:flex;flex-wrap:wrap;gap:3px 10px;font-size:11.5px}
+.recipe .req span{white-space:nowrap}
+.recipe.no .rb button{opacity:.5}

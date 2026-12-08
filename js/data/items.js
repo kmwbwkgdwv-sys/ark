@@ -330,7 +330,7 @@ R('rocketl', 1, { ingot: 80, polymer: 30, elec: 20, crystal: 15, paste: 30 }, 'f
 R('rocket', 1, { ingot: 4, gunpowder: 20, polymer: 4, crystal: 2 }, 'fab', 88, 14, 3, 6);
 R('st_turret', 1, { ingot: 140, elec: 70, polymer: 50, crystal: 20, paste: 50 }, 'fab', 90, 32, 10, 60);
 // ---- v11：Lv100以上（TEK） ----
-R('cryopod', 1, { polymer: 15, crystal: 15, elec: 10, ingot: 20 }, 'fab', 100, 30, 6, 40);
+R('cryopod', 1, { polymer: 15, crystal: 15, elec: 10, ingot: 20, element: 1 }, 'replicator', 106, 30, 6, 40);
 R('st_replicator', 1, { ingot: 500, elec: 150, polymer: 120, crystal: 120, element: 10, abyssite: 30 }, 'fab', 105, 40, 20, 120);
 R('eshard', 20, { element: 1 }, 'replicator', 105, 0, 4, 2);
 R('tekrifle', 1, { element: 5, ingot: 80, polymer: 40, crystal: 30 }, 'replicator', 110, 35, 10, 80);
@@ -346,7 +346,10 @@ export const STATIONS = { campfire: '焚き火', mortar: 'すり鉢', cookpot: '
 // v11：上位の作業台は、下位の作業台のレシピも作れる（作る速さの倍率つき）
 export const STATION_ALIAS = { iforge: ['iforge', 'forge'], chem: ['chem', 'mortar'], replicator: ['replicator', 'fab'], igrill: ['igrill', 'campfire'] };
 export const STATION_SPEED = { iforge: 5, chem: 3, replicator: 2, igrill: 4 };
-export const stationMatch = (stType, r) => stType ? (STATION_ALIAS[stType] || [stType]).includes(r.st) : !r.st;
+// 化学実験台は弾薬（矢・弾・ダーツ・散弾・ロケット弾）もまとめて速く作れる
+export const stationMatch = (stType, r) => stType ? (STATION_ALIAS[stType] || [stType]).includes(r.st) || (stType === 'chem' && !!r.st && r.st !== 'replicator' && ITEMS[r.out] && ITEMS[r.out].cat === 'ammo') : !r.st;
+// v11：設備の段階（クラフト画面の見出し用）
+export const STATION_TIER = { mortar: '序盤', cookpot: '序盤', smithy: '中盤（鉄器作業台）', fab: '終盤（近代作業台・ガソリンか電気）', iforge: '高レベル（ガソリンか電気）', chem: '高レベル（電気）', replicator: 'エンドコンテンツ（TEK）' };
 // エングラム = EP を持つレシピ（重複出力は最初のもの）
 export const ENGRAMS = [];
 { const seen = new Set(); for (const r of RECIPES) { if (seen.has(r.out)) continue; seen.add(r.out); if (r.ep > 0 || r.lv === 1 && !r.st) ENGRAMS.push(r); } }
@@ -365,7 +368,7 @@ export const PREREQ = {};
   add('st_fab', 'st_smithy'); add('polymer', 'st_fab'); add('elec', 'st_fab'); add('st_box_l', 'st_box_s'); add('st_bin', 'st_box_s'); add('jerky', 'st_cookpot'); add('primejerky', 'jerky'); add('st_fridge', 'st_fab', 'st_bin'); add('st_crop', 'st_compost'); add('st_trough', 'st_box_s');
   // v11
   add('binoc', 'spyglass'); add('st_igrill', 'st_campfire'); add('shotgun', 'rifle'); add('shell', 'shotgun'); add('st_gen', 'st_fab'); add('st_lamp', 'st_gen'); add('st_fridge', 'st_gen'); add('st_iforge', 'st_forge', 'st_gen'); add('st_chem', 'st_mortar', 'st_gen'); add('c4', 'gunpowder'); add('det', 'c4');
-  add('rocketl', 'ar'); add('rocket', 'rocketl'); add('st_turret', 'st_gen', 'bullet_a'); add('gps', 'elec'); add('cryopod', 'st_fab'); add('st_replicator', 'st_fab'); add('tekrifle', 'st_replicator'); add('saddle_arthro', 'saddle_scorp');
+  add('rocketl', 'ar'); add('rocket', 'rocketl'); add('st_turret', 'st_gen', 'bullet_a'); add('gps', 'elec'); add('cryopod', 'st_replicator'); add('st_replicator', 'st_fab'); add('tekrifle', 'st_replicator'); add('saddle_arthro', 'saddle_scorp');
   for (const sl of ['head', 'chest', 'hands', 'legs', 'feet']) { add(`haz_${sl}`, `cloth_${sl}`); add(`tek_${sl}`, 'st_replicator', `flak_${sl}`); }
   add('saddle_giga', 'saddle_rex'); add('saddle_quetz', 'saddle_argent'); add('saddle_yuty', 'saddle_rex');
   const E = new Map(ENGRAMS.map(r => [r.out, r]));

@@ -1,9 +1,9 @@
 // 建築：スナップ設置・衝突・ステーション処理・コンテナ・ドロップ
 import { TROPHY_SP } from './data/items.js';
 import { G } from './state.js';
-import { MATS, RECIPES, item } from './data/items.js';
+import { MATS, RECIPES, item, stationMatch, STATION_SPEED } from './data/items.js';
 import { buildStructure, buildMisc } from './models.js';
-import { m4, m4Compose, rotXZ, clamp, uid, hexToRgb } from './engine/math.js';
+import { m4, m4Compose, rotXZ, clamp, uid, hexToRgb, rnd } from './engine/math.js';
 import * as Inv from './inventory.js';
 import { buildItemModel } from './itemModels.js';
 import { SPECIES } from './data/species.js';
@@ -308,12 +308,62 @@ export class Build {
   }
   toggleDoor(id) { const s = this.st.get(id); if (!s) return; G.game.netStructUpdate(id, { open: !s.open }); G.audio && G.audio.play('door'); }
   // ---------- ステーション ----------
+  // ===== v11：作業台のクラフト（ホストが進める・全員に同期） =====
+  // 動いているか：鍛冶台・すり鉢・TEKレプリケーターは常に／料理鍋は火が必要／ファブリケーター・工業用精錬炉は電源オン＋ガソリンか電気／化学実験台は電気
+  stationState(s) {
+    const t = s.t; if (t === 'smithy' || t === 'mortar' || t === 'replicator') return { run: true };
+    const pw = ELEC.has(t) && this.powered(s);
+    if (t === 'chem') return pw ? (s.on ? { run: true } : { run: false, why: '電源がオフ' }) : { run: false, why: '電気が来ていない（30m以内に動いている発電機）' };
+    if (!s.on) return { run: false, why: t === 'cookpot' ? '火が点いていない' : '電源がオフ' };
+    if (pw || (s.fuelT || 0) > 0 || this.hasFuel(s)) return { run: true, pw };
+    return { run: false, why: t === 'cookpot' ? '燃料（木材・わら）がない' : '燃料（ガソリン）か電気がない' };
+  }
+  // 素材：作業台の中を先に使い、足りない分は作る人の持ち物から（paid＝その人が先に出した分）
+  hostCraftReq(e) {
+    const s = this.st.get(e.id), r = RECIPES[e.ri], paid = e.paid || {}, refund = (o) => { const list = Object.entries(o).filter(([, q]) => q > 0); if (!list.length) return; if (e.from === G.code) for (const [id, q] of list) G.player.give(id, q); else G.game.sendTo(e.from, { t: 'refund', items: o }); };
+    if (!s || !r || !stationMatch(s.t, r)) { refund(paid); return; }
+    let n = Math.max(0, Math.min(99, e.n | 0)); for (const [id, q] of Object.entries(r.req)) n = Math.min(n, Math.floor((Inv.count(s.inv, id) + (paid[id] || 0)) / q));
+    const back = { ...paid };
+    if (n > 0) for (const [id, q] of Object.entries(r.req)) { const need = q * n, fromSt = Math.min(need, Inv.count(s.inv, id)), fromP = need - fromSt; if (fromSt) Inv.removeItem(s.inv, id, fromSt); back[id] = (back[id] || 0) - fromP; }
+    refund(back); if (!n) { if (e.from === G.code) G.ui.notify('素材が足りません'); else G.game.sendTo(e.from, { t: 'note', m: '素材が足りません' }); return; }
+    const T = Math.max(0.5, r.t / Math.max(0.2, e.mul || 1) / (STATION_SPEED[s.t] || 1));
+    (s.cq || (s.cq = [])).push({ ri: e.ri, out: r.out, n, t: T, T, by: e.from, xp: r.xp || 0 });
+    G.game.netStructUpdate(e.id, { inv: Inv.serialize(s.inv), cq: s.cq });
+  }
+  // 取り消し：まだ作っていない分の素材は作業台の中へ戻す
+  hostCraftCancel(e) {
+    const s = this.st.get(e.id); if (!s || !s.cq || !s.cq[e.k]) return; const q = s.cq.splice(e.k, 1)[0], r = RECIPES[q.ri];
+    if (r) for (const [id, n] of Object.entries(r.req)) { const tot = n * q.n; const full = s.inv.length >= (CONTAINER[s.t] || 60) && !s.inv.some(x => x.id === id); if (full) this.dropItems(s.x, s.y + 1, s.z, [Inv.newStack(id, tot)], 'item'); else Inv.addItem(s.inv, id, tot); }
+    G.game.netStructUpdate(e.id, { inv: Inv.serialize(s.inv), cq: s.cq });
+  }
+  // できあがり：作業台の中へ（いっぱいなら作業台の前に袋で落とす）。経験値は作った人へ
+  craftDone(id, s, q) {
+    const r = RECIPES[q.ri]; if (!r) return; const full = s.inv.length >= (CONTAINER[s.t] || 60) && !s.inv.some(x => x.id === r.out && x.q + r.q <= (item(r.out).st || 1));
+    if (full) this.dropItems(s.x + Math.sin(s.r || 0) * 1.4, s.y + 1, s.z + Math.cos(s.r || 0) * 1.4, [Inv.newStack(r.out, r.q)], 'item'); else Inv.addItem(s.inv, r.out, r.q);
+    if (q.by === G.code) G.player.addXp(q.xp); else if (q.by) G.game.sendTo(q.by, { t: 'craftXp', xp: q.xp, out: r.out });
+    G.game.netFx('craftDone', { x: s.x, y: s.y + 1.2, z: s.z }, [r.out]);
+  }
   addToStation(id, out, q) { const s = this.st.get(id); if (!s) { G.player.give(out, q); return; } Inv.addItem(s.inv, out, q); G.game.netStructUpdate(id, { inv: Inv.serialize(s.inv) }); }
   canLight(s) { return !!FUEL[s.t] || s.t === 'torchstand' || NEEDPOW.has(s.t); }
   // v11：30m以内に、動いている発電機があるか（クライアントでも同期された on/fuelT で判定できる）
   powered(s0) { if (!ELEC.has(s0.t)) return false; for (const [, g] of this.near(s0.x, s0.z, POW_R)) if (g.t === 'gen' && g.on && (g.fuelT || 0) > 0 && Math.hypot(g.x - s0.x, g.z - s0.z) < POW_R && Math.abs(g.y - s0.y) < 20) return true; return false; }
   hasFuel(s) { const f = FUEL[s.t]; if (!f) return true; return (s.fuelT || 0) > 0 || s.inv.some(x => f.includes(x.id)); }
   stationOn(s) { return s.t === 'mortar' || s.t === 'smithy' ? true : !!s.on; }
+  // v11：動いている作業台・炉の演出（炎・火花・光・作業の音）。近く（45m）だけ
+  fxTick(dt) {
+    const p = G.player; if (!p) return; this.fxT = (this.fxT || 0) + dt; if (this.fxT < 0.12) return; const step = this.fxT; this.fxT = 0;
+    for (const [, s] of this.near(p.pos.x, p.pos.z, 45)) {
+      const busy = s.cq && s.cq.length && !s.idle, d = Math.hypot(s.x - p.pos.x, s.z - p.pos.z); if (d > 45) continue; s._sT = (s._sT || 0) - step; const snd = (k, every, v = 0.7) => { if (s._sT <= 0) { s._sT = every; G.audio && G.audio.play3d && G.audio.play3d(k, s.x, s.y + 1, s.z, v); } };
+      const top = (boxesOf(s.t)[0] || [0, 0, 0, 1])[3];
+      if ((s.t === 'iforge' || s.t === 'forge') && s.on && ((s.fuelT || 0) > 0 || s.pw)) { for (let k = 0; k < (s.t === 'iforge' ? 3 : 1); k++) G.fx.p(s.x + rnd(-0.5, 0.5), s.y + top, s.z + rnd(-0.5, 0.5), rnd(-0.2, 0.2), rnd(1.5, 3), rnd(-0.2, 0.2), rnd(1.5, 3), [0.3, 0.29, 0.28], 0.35, rnd(0.4, 0.8), false, -0.2); if (Math.random() < 0.5) G.fx.p(s.x + rnd(-0.3, 0.3), s.y + 0.7, s.z + (s.t === 'iforge' ? 1.25 : 0.6), rnd(-0.5, 0.5), rnd(0.5, 1.6), rnd(0.2, 0.8), 0.5, [1, 0.6, 0.15], 1, 0.06, true, 3); snd('furnace', s.t === 'iforge' ? 2.2 : 3.2, 0.6); }
+      else if (s.t === 'igrill' && s.on && ((s.fuelT || 0) > 0 || s.pw)) { if (Math.random() < 0.6) G.fx.p(s.x + rnd(-0.7, 0.7), s.y + 0.95, s.z + rnd(-0.4, 0.4), 0, rnd(0.6, 1.2), 0, 1.2, [0.85, 0.85, 0.85], 0.25, 0.3, false, -0.2); snd('sizzle', 2.6, 0.5); }
+      else if (s.t === 'gen' && s.on && (s.fuelT || 0) > 0) { if (Math.random() < 0.5) G.fx.p(s.x + 0.55, s.y + 1.35, s.z - 0.2, rnd(-0.1, 0.1), rnd(0.8, 1.4), rnd(-0.1, 0.1), 1.4, [0.35, 0.35, 0.35], 0.3, 0.25, false, -0.2); snd('hum', 1.4, 0.35); }
+      if (!busy) continue;
+      if (s.t === 'smithy') { if (s._sT <= 0) for (let k = 0; k < 6; k++) G.fx.p(s.x + rnd(-0.2, 0.2), s.y + top + 0.05, s.z + rnd(-0.2, 0.2), rnd(-1.5, 1.5), rnd(1, 2.5), rnd(-1.5, 1.5), 0.35, [1, 0.75, 0.3], 1, 0.05, true, 6); snd('anvil', 0.95, 0.75); }
+      else if (s.t === 'fab' || s.t === 'replicator') { const c = s.t === 'fab' ? [0.4, 0.85, 1] : [0.45, 1, 1]; for (let k = 0; k < 2; k++) G.fx.p(s.x + rnd(-0.5, 0.5), s.y + rnd(0.4, top), s.z + rnd(-0.4, 0.4), rnd(-0.6, 0.6), rnd(0.2, 1), rnd(-0.6, 0.6), 0.4, c, 1, 0.05, true); snd('hum', 1.6, 0.55); }
+      else if (s.t === 'chem' || s.t === 'mortar' || s.t === 'cookpot') { if (Math.random() < 0.7) G.fx.p(s.x + rnd(-0.6, 0.6), s.y + top + 0.1, s.z + rnd(-0.2, 0.2), 0, rnd(0.3, 0.8), 0, 0.9, s.t === 'chem' ? [0.5, 1, 0.6] : [0.9, 0.9, 0.85], 0.6, rnd(0.04, 0.09), s.t === 'chem', -0.1); snd(s.t === 'mortar' ? 'grind' : 'bubble', 1.5, 0.5); }
+    }
+  }
   // v11：自動タレット（ホスト）。電気が来ていて弾があれば、40m以内の敵を0.3秒ごとに撃つ
   turretTick(dt) {
     this.turT = (this.turT || 0) + dt; if (this.turT < 0.3) return; this.turT = 0;
@@ -335,6 +385,7 @@ export class Build {
       let ch = false;
       // 腐る速さ：収納箱1.0／保存箱0.25／冷蔵庫（ガソリンで動いている間）0.06（恐竜の持ち物は0.5、プレイヤーは1.0）
       const pw = ELEC.has(p) && this.powered(s); if (pw !== !!s.pw) { s.pw = pw; ch = true; } if (s._tDirty) { s._tDirty = false; ch = true; }
+      if (s.cq && s.cq.length) { const q = s.cq[0]; const stt = this.stationState(s); if (stt.run) { q.t -= step; ch = true; let guard = 0; while (q.t <= 0 && guard++ < 20) { this.craftDone(id, s, q); q.n--; if (q.n > 0) q.t += q.T; else { s.cq.shift(); break; } } } if (!!s.idle !== !stt.run) { s.idle = !stt.run; ch = true; } }
       if (s.inv.length) { const cold = p === 'fridge' && s.on && ((s.fuelT || 0) > 0 || pw), spoilRate = p === 'bin' ? 0.25 : cold ? 0.06 : 1, salted = (p === 'bin' || cold) && s.inv.some(q => q.id === 'salt'); if (Inv.spoilTick(s.inv, step, spoilRate, salted)) ch = true; }
       if (this.slowProc(s, p, step)) ch = true; // v9：干し肉・肥料・畑
       if (s.on && FUEL[p] && !pw) {
@@ -348,7 +399,7 @@ export class Build {
         const proc = fp === 'forge' ? [['metal', 2, 'ingot', 1, 5], ['oil', 3, 'gas', 5, 8]] : (fp === 'campfire' || fp === 'cookpot') ? [['rawmeat', 1, 'cookmeat', 1, 8], ['prime', 1, 'cookprime', 1, 12]] : [];
         for (const [inp, n, out, q, t] of proc) { if (inp === 'oil' && Inv.count(s.inv, 'hide') < 6) continue; if (Inv.count(s.inv, inp) >= n && s.prog >= t / fast) { const batch = fp === 'forge' ? Math.min(4 * fast, Math.floor(Inv.count(s.inv, inp) / n)) : Math.min(3 * fast, Inv.count(s.inv, inp)); if (inp === 'oil') { const b2 = Math.min(batch, Math.floor(Inv.count(s.inv, 'hide') / 6)); if (b2 <= 0) continue; Inv.removeItem(s.inv, inp, n * b2); Inv.removeItem(s.inv, 'hide', 6 * b2); Inv.addItem(s.inv, out, q * b2); } else { Inv.removeItem(s.inv, inp, n * batch); Inv.addItem(s.inv, out, q * batch); } s.prog = 0; ch = true; } }
       }
-      if (ch) G.game.netStructUpdate(id, { inv: Inv.serialize(s.inv), on: !!s.on, fuelT: Math.round(s.fuelT || 0), pw: !!s.pw, ...(p === 'crop' ? { grow: s.grow || 0, fz: s.fz || 0 } : {}) });
+      if (ch) G.game.netStructUpdate(id, { inv: Inv.serialize(s.inv), on: !!s.on, fuelT: Math.round(s.fuelT || 0), pw: !!s.pw, ...(s.cq ? { cq: s.cq.map(q => ({ ...q, t: Math.round(q.t * 10) / 10 })), idle: !!s.idle } : {}), ...(p === 'crop' ? { grow: s.grow || 0, fz: s.fz || 0 } : {}) });
     }
     // ドロップの期限
     const now = G.game.now(); for (const [id, d] of this.drops) if (d.exp && now > d.exp) G.game.netDropRemove(id);

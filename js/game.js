@@ -354,6 +354,9 @@ export class Game {
       case 'bossWin': this.bossReward(v.boss); break;
       case 'mountFail': if (p.mount) { p.mount = null; G.ui.notify(v.m || '乗れませんでした'); } break;
       case 'revping': p.onRevivePing(v.from, v.med); break;
+      case 'refund': for (const [id, q] of Object.entries(v.items || {})) if (q > 0) p.give(id, q); break;
+      case 'craftXp': p.addXp(v.xp || 0); break;
+      case 'note': G.ui.notify(v.m || ''); break;
       case 'revived': { if (v.med) { const m = p.inv.find(q => q.id === 'medbrew'); if (m) Inv.removeStack(p.inv, m.u, 1); } G.ui.notify(`💚 ${this.nameOf(v.by)} を蘇生した！${v.med ? '（医療用ブリューを1つ使った）' : ''}`, 'lv'); p.addXp(25); break; }
       case 'cryoData': { const st = p.inv.find(q => q.id === 'cryopod' && q.x && q.x.pend === v.id); if (!st) break; if (!v.d) { st.x = null; G.ui.notify('冷凍できませんでした'); break; } st.x = { cr: v.d, n: `クライオポッド（${v.d.name || SPECIES[v.d.sp].n} Lv${v.d.lv}）` }; G.ui.notify(`❄️ ${v.d.name || SPECIES[v.d.sp].n} をクライオポッドに入れた`); this.saveSoon(); break; }
     }
@@ -369,6 +372,7 @@ export class Game {
       case 'summon': this.startBoss(e.boss, e.ob, e.from); break;
       case 'egg': this.hostPlaceEgg(e.e); break; case 'takeEgg': this.hostTakeEgg(e.id, e.from); break;
       case 'cryoIn': this.hostCryoIn(e); break; case 'cryoOut': this.hostCryoOut(e); break;
+      case 'craftReq': G.build.hostCraftReq(e); break; case 'craftCancel': G.build.hostCraftCancel(e); break; // v11：作業台のクラフト
     }
   }
   // ---- v11：C4・起爆装置・クライオポッド ----
@@ -632,7 +636,7 @@ export class Game {
     return { mist: G.settings.lite ? mist * 0.5 : mist, mat: G.settings.lite ? 0 : 1, sunDir: lightDir, sunVis: sun, sunCol, sunDiscCol: sy > -0.05 ? [1, 0.85, 0.6].map(v => v * (1 - overcast * 0.9)) : [0, 0, 0], sky: skyA, gnd, fogCol, fogNear, fogFar, skyTop, skyHor, night: this.night, moonDir: moon, time: G.t, lights, indoor, cloud: zone ? 0 : cloud, cloudCol, expo, wet, wind, grassR: this.grassR, wave, sunUp: sy > 0 ? sunUp : clamp(-sy * 3, 0, 1) * 0.5 };
   }
   updateEffects(dt) {
-    const p = G.player;
+    const p = G.player; G.build.fxTick(dt);
     for (const [, s] of G.build.near(p.pos.x, p.pos.z, 40)) { if (!s.on) continue; if (s.t === 'campfire') G.fx.fire(s.x, s.y + 0.2, s.z, 1); else if (s.t === 'torchstand') G.fx.fire(s.x, s.y + 2.35, s.z, Math.random() < 0.5 ? 1 : 0); else if (s.t === 'forge' && Math.random() < 0.3) G.fx.fire(s.x, s.y + 1.0, s.z + 0.6, 1); }
     const h = p.heldItem(); if (h && h.light && !p.dead && this.handPos) G.fx.fire(this.handPos[0], this.handPos[1], this.handPos[2], Math.random() < 0.6 ? 1 : 0);
     if (p.under && Math.random() < dt * 3) G.fx.p(p.pos.x, p.pos.y + 1.6, p.pos.z, 0, 1.2, 0, 1.5, [0.8, 0.9, 1], 0.5, 0.08, true);
