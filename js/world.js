@@ -87,7 +87,7 @@ export class World {
       }
     }
     for (let z = 0; z <= N; z++) for (let x = 0; x <= N; x++) { const wx = -HALF + x * CELL, wz = -HALF + z * CELL; this.b[z * (N + 1) + x] = this.calcBiome(wx, wz, this.h[z * (N + 1) + x]); }
-    this.genSpecial(); Geo.detail = (G.detail && G.detail.lm) || 1; this.genLandmarks(); Geo.detail = 1; this.genLava(); this.genNodes(); this.genCaves(); this.genArenas();
+    this.genSpecial(); Geo.detail = (G.detail && G.detail.lm) || 1; this.genLandmarks(); Geo.detail = 1; this.genLava(); this.genNodes(); this.genCaves(); this.genArenas(); this.relocateSpawns();
   }
   // ---- 地形関数 ----
   // 設計座標（D）で地形を作り、WS倍に引き伸ばして広い島にする
@@ -311,6 +311,22 @@ export class World {
   // 目覚める場所のまわりで、崖でない所をさがす（見つからなければ中心）
   safeAround(c, R = 15) { for (let k = 0; k < 48; k++) { const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * R * (k < 32 ? 1 : 0.5), x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d, h = this.terrainH(x, z);
       if (h > 0.8 && this.safeSpot(x, z, 10)) return { x, z, y: this.groundH(x, z) }; } return { x: c.x, z: c.z, y: this.groundH(c.x, c.z) }; }
+  // v11.6：島を広げたので、海岸の目覚める場所を新しい外側の海岸へ移す（生成の途中では元の場所を使うので、資源や地形は変わらない）
+  relocateSpawns() {
+    const ANG = [0.05, 0.75, -0.7, 1.45, -2.3], RK = { beach: 1, grass: 1, river: 1.5, hills: 2, forest: 2, ocean: 1, swamp: 3, redwood: 3, mountain: 4, snow: 4, volcano: 4 };
+    const risk = (x, z) => { let t = 0; for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; for (const d of [70, 140]) { const qx = x + Math.cos(a) * d, qz = z + Math.sin(a) * d; t += RK[this.regionAt(qx, qz, this.biomeAt(qx, qz))] ?? 2; } } return t / 16; };
+    this.spawns0 = this.spawns.map(q => ({ ...q }));
+    for (let i = 0; i < ANG.length && i < this.spawns.length; i++) {
+      const sp = this.spawns[i]; let best = null, bs = 1e9;
+      for (let da = -0.6; da <= 0.6001; da += 0.04) { const a = ANG[i] + da;
+        for (let r = 3500; r > 1500; r -= 4) { const x = Math.sin(a) * r, z = Math.cos(a) * r; if (x < BOUND.x0 + 120 || x > BOUND.x1 - 120 || z < BOUND.z0 + 120 || z > BOUND.z1 - 120) continue; if (this.terrainH(x, z) < 1) continue;
+          for (let k = 0; k < 10; k++) { const rr = r - k * 4, xx = Math.sin(a) * rr, zz = Math.cos(a) * rr, hh = this.terrainH(xx, zz); if (hh < 1 || hh > 5) continue;
+            const sl = this.slope(xx, zz); if (sl > 0.15 || this.volc(xx, zz) > 0.2 || inAbyssW(xx, zz, 120) || this.zoneAt(xx, zz) || !this.safeSpot(xx, zz)) continue;
+            const sc = Math.abs(da) * 1.6 + sl * 4 + (risk(xx, zz) - 1) * (sp.diff <= 1 ? 2.2 : 1.2); if (sc < bs) { bs = sc; best = { x: xx, z: zz, y: hh }; } break; }
+          break; } }
+      if (best) Object.assign(sp, best);
+    }
+  }
   coastPoint(angle) { // 外側から内へ進み、最初の砂浜を探す
     for (let da = 0; da < 1.2; da += 0.05) for (const sg of [1, -1]) {
       const a = angle + da * sg;

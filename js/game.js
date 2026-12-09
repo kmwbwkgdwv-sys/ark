@@ -198,25 +198,26 @@ export class Game {
   whistle(cmd, all = false) {
     const p = G.player; if (p.dead) return; const N = { follow: 'ついてこい', stay: '止まれ（待機）', wander: 'うろつけ', attack: '攻撃しろ', aggressive: '攻撃的', neutral: '中立', passive: '受動' };
     const ok = (c) => c && c.tamed && !c.dead && !c.ko && c.rider == null && !c.baby;
-    const t = p.mount || all ? null : this.pickTarget(this.aimRay(), 40, true); let list = [];
-    if (t && t.k === 'cr' && ok(t.o) && t.d < 40) list = [t.o];
-    else for (const c of G.cr.list.values()) if (ok(c) && c.id !== p.mount && Math.hypot(c.x - p.pos.x, c.z - p.pos.z) < 45) list.push(c);
+    const t = p.mount || all ? null : this.aimCr(this.cmdRange(), true); let list = [];
+    if (t && ok(t)) list = [t];
+    else for (const c of G.cr.list.values()) if (ok(c) && c.id !== p.mount && Math.hypot(c.x - p.pos.x, c.z - p.pos.z) < (cmd === 'follow' ? 150 : 120)) list.push(c); // v11.6：口笛は120m（ついてこいは150m）まで届く
     if (p.mount && cmd !== 'follow') { const m = G.cr.get(p.mount); if (m && !list.includes(m) && ['aggressive', 'neutral', 'passive'].includes(cmd)) list.push(m); }
-    if (!list.length) { G.ui.notify('📣 近くに命令を聞く恐竜がいない（45m以内）'); return; }
+    if (!list.length) { G.ui.notify('📣 命令を聞く恐竜がいない（120m以内）'); return; }
     let val = null;
-    if (cmd === 'attack') { const tg = this.pickTarget(this.aimRay(), 80, true); const o = tg && tg.k === 'cr' ? tg.o : null; if (!o || o.tamed || o.dead) { G.ui.notify('⚔️ 攻撃させたい相手に照準を合わせてから命令してください'); return; } val = o.id; }
+    if (cmd === 'attack') { const o = (this.wTgt && !this.wTgt.dead && G.cr.get(this.wTgt.id)) || this.aimCr(this.cmdRange(), false); if (!o || o.tamed || o.dead) { G.ui.notify('⚔️ 攻撃させたい相手に照準を合わせてから命令してください'); return; } this.atkTarget(o); return; }
     for (const c of list) { if (['aggressive', 'neutral', 'passive'].includes(cmd)) G.cr.command(c, 'aggr', cmd); else G.cr.command(c, cmd, val); }
     G.ui.notify(`📣 ${list.length === 1 ? (list[0].name || SPECIES[list[0].sp].n) : list.length + '体'}に「${N[cmd]}」`); G.audio && G.audio.play('whistle');
   }
-  // ===== v11.3：SF風の転送（スキャン円 → 5秒カウントダウン → 分解 → 光のトンネル → 再構成） =====
+  // ===== v11.3：SF風の転送（スキャン円 → 30秒カウントダウン → 分解 → 光のトンネル → 再構成） =====
   // 転送は「セッション」としてルームに書き込み、全員が同じ円・カウントダウン・分解を見る。0になった瞬間に円の中にいる人が各自で飛ぶ
-  tpBusy(src) { const now = this.now(); for (const s of this.tps.values()) if (s.src === src && now < s.t0 + s.D + (s.cd || 0)) return s; return null; }
+  tpBusy(src) { const now = this.now(); for (const s of this.tps.values()) if (s.src === src && now < s.t0 + s.D) return s; return null; } // v11.6：クールタイムなし（転送シーケンス中だけ重ねて始められない）
+  tpLeft(s) { return fmtCd(s.t0 + s.D - this.now()); }
   tpStart(s) {
     const p = G.player, now = this.now(); if (this.warp || p.dead || p.downed) return false;
     Object.assign(s, { id: 'tp' + uid(7), by: G.code, bn: p.name || '', t0: Math.round(now + 350), D: TP_D, x: +s.x.toFixed(2), y: +s.y.toFixed(2), z: +s.z.toFixed(2) });
     for (const k of Object.keys(s)) if (s[k] === undefined) s[k] = null;
     this.tps.set(s.id, s); if (G.net.room) G.net.db.set(G.net.rp('tps/' + s.id), s).catch(() => { });
-    G.ui.close && G.ui.open && G.ui.close(); G.ui.notify(`🌀 転送シーケンス開始：光の円の中にいる全員が 5秒後に転送されます`, 'lv'); return true;
+    G.ui.close && G.ui.open && G.ui.close(); G.ui.notify(`🌀 転送シーケンス開始：光の円の中で30秒待つと、円の中の全員が転送されます`, 'lv'); return true;
   }
   tpOn(k, v) { if (!v) return; const o = this.tps.get(k); if (o) Object.assign(o, v); else this.tps.set(k, { ...v, id: k }); }
   tpOff(k) { const s = this.tps.get(k); if (s && this.now() < s.t0 + s.D + 2500) return; if (s) this.tpDispose(s); this.tps.delete(k); }
@@ -234,7 +235,7 @@ export class Game {
         const dd = Math.hypot(p.pos.x - s.x, p.pos.z - s.z);
         if (el < s.D) {
           const k = clamp(el / s.D, 0, 1), inside = this.tpInside(s);
-          if (!s._snd && dd < 120) { s._snd = 1; if (el < 1500) G.audio && G.audio.play3d && G.audio.play3d('tpcharge', s.x, s.y + 1, s.z, 1, 1); }
+          if (dd < 120) { const left = s.D - el; if (!s._snd && left < 5300 && left > 3500) { s._snd = 1; G.audio && G.audio.play3d && G.audio.play3d('tpcharge', s.x, s.y + 1, s.z, 1, 1); } else if (left > 5300 && pc - (s._hum || 0) > 3900) { s._hum = pc; G.audio && G.audio.play3d && G.audio.play3d('tphum', s.x, s.y + 1, s.z, 1, 0.6 + k * 0.5); } } // 待っている間は低いうなり、最後の5秒で充電音
           if (dd < s.r + 30) { if (dd < s.r + 6) this.shake = Math.max(this.shake, (0.02 + k * k * 0.45) * (inside ? 1 : 0.5)); if (!ov || inside) ov = { s, inside, n: Math.max(1, Math.ceil((s.D - Math.max(0, el)) / 1000)) }; }
           if (dd < 220) { // 円の中の対象を水色に光らせる
             if (inside) this.tpMark.add('me');
@@ -312,8 +313,8 @@ export class Game {
     const el = this._tpEl || (this._tpEl = { c: document.getElementById('tpCount'), f: document.getElementById('tpFlash'), t: document.getElementById('tpTunnel') }); if (!el.c) return;
     if (ov) { const s = ov.s, key = `${ov.n}|${ov.inside}|${s.id}`; if (this._tpKey !== key) { this._tpKey = key;
         el.c.className = 'tpCount ' + (ov.inside ? 'in' : 'out');
-        el.c.innerHTML = `<div class="tpDest">🌀 転送先：${esc(s.k === 'boss' ? '守護者の間（' + ((SPECIES[s.boss] || {}).n || '') + '）' : s.nm || '')}</div><div class="tpNum" style="animation:none">${ov.n}</div><div class="tpMsg">この範囲内の全員が転送されます</div><div class="tpSt">${ov.inside ? '🟢 転送範囲内（円から出ると転送されません）' : '⚠️ 範囲外：円の中に入ると一緒に転送されます'}</div>${s.k === 'bed' && ov.inside ? '<div class="tpSt warn">🎒 持ち物と装備はこのベッドに残ります</div>' : ''}`;
-        const nm = el.c.querySelector('.tpNum'); if (nm) { void nm.offsetWidth; nm.style.animation = ''; } if (ov.inside) G.audio && G.audio.play('beep', 0.5, 0.8 + (5 - ov.n) * 0.12); } }
+        el.c.innerHTML = `<div class="tpDest">🌀 転送先：${esc(s.k === 'boss' ? '守護者の間（' + ((SPECIES[s.boss] || {}).n || '') + '）' : s.nm || '')}</div><div class="tpNum" style="animation:none">${ov.n}</div><div class="tpMsg">この範囲内の全員が転送されます</div>${ov.n > 5 ? '<div class="tpSt">⏳ 光の円の中で待ってください</div>' : ''}<div class="tpSt">${ov.inside ? '🟢 転送範囲内（円から出ると転送されません）' : '⚠️ 範囲外：円の中に入ると一緒に転送されます'}</div>${s.k === 'bed' && ov.inside ? '<div class="tpSt warn">🎒 持ち物と装備はこのベッドに残ります</div>' : ''}`;
+        const nm = el.c.querySelector('.tpNum'); if (nm) { void nm.offsetWidth; nm.style.animation = ''; } if (ov.inside && (ov.n <= 10 || ov.n % 5 === 0)) G.audio && G.audio.play('beep', ov.n <= 5 ? 0.6 : 0.35); } }
     else if (this._tpKey) { this._tpKey = null; el.c.className = 'tpCount hidden'; }
     const pc = performance.now(), fk = this.tpFlashT ? 1 - (pc - this.tpFlashT) / 700 : 0; el.f.style.opacity = fk > 0 ? Math.min(1, fk * 1.4).toFixed(3) : 0;
     const w = this.warp; let tk = 0; if (w) tk = w.st === 'out' ? clamp((w.t - 0.55) / 0.35, 0, 1) : w.st === 'load' ? 1 : clamp(1 - w.t / 0.55, 0, 1);
@@ -351,11 +352,10 @@ export class Game {
     const p = G.player, B = G.build, src = B.st.get(srcId), dst = B.st.get(dstId), now = this.now();
     if (this.warp) return; if (!src || !dst || srcId === dstId) return G.ui.notify('行き先が見つかりません'); if (p.dead || p.downed) return; if (p.zone) return G.ui.notify('洞窟や守護者の間からは使えません');
     if (Math.hypot(src.x - p.pos.x, src.z - p.pos.z) > 8) return G.ui.notify('ベッドのそばで使ってください');
-    if (this.tpBusy(srcId)) return G.ui.notify('このベッドは転送中です');
-    if ((src.tpCd || 0) > now) return G.ui.notify(`このベッドはクールタイム中（あと${fmtCd(src.tpCd - now)}）`); if ((dst.tpCd || 0) > now) return G.ui.notify(`行き先のベッドはクールタイム中（あと${fmtCd(dst.tpCd - now)}）`);
+    if (this.tpBusy(srcId)) return G.ui.notify(`このベッドは転送シーケンス中（あと${this.tpLeft(this.tpBusy(srcId))}）`);
     const r = TP_SIZES.bed[sz] || TP_SIZES.bed[0], a = (dst.r || 0) + Math.PI / 2;
     const ok = this.tpStart({ k: 'bed', src: srcId, dst: dstId, bag: dst.t === 'bag' ? 1 : 0, x: src.x, y: src.y, z: src.z, ry: src.r || 0, r, pf: 0, nm: dst.name || structName(dst.t), dest: { x: +(dst.x + Math.sin(a) * 1.6).toFixed(2), y: +(dst.y + 0.6).toFixed(2), z: +(dst.z + Math.cos(a) * 1.6).toFixed(2) } });
-    if (!ok) return; const t = now + 350 + TP_D; this.netStructUpdate(srcId, { tpCd: t + BED_CD }); if (dst.t !== 'bag') this.netStructUpdate(dstId, { tpCd: t + BED_CD });
+    if (!ok) return;
   }
   // TEKテレポーター：パッドのまわりに円（小・中・大でエレメント1・2・3）。円の中の人・恐竜をまとめて転送。転送後は排熱しながら充電（45秒）
   tekTeleport(srcId, dstId, sz = 0) {
@@ -363,47 +363,60 @@ export class Game {
     if (this.warp) return; if (!src || !dst || srcId === dstId) return G.ui.notify('行き先が見つかりません'); if (p.dead || p.downed) return;
     const r = TP_SIZES.tek[sz] || TP_SIZES.tek[0], cost = sz + 1;
     if (Math.hypot(src.x - p.pos.x, src.z - p.pos.z) > r + 6) return G.ui.notify('テレポーターのそばで操作してください');
-    if (this.tpBusy(srcId) || (src.tpCd || 0) > now || (dst.tpCd || 0) > now) return G.ui.notify(`充電中（あと${fmtCd(Math.max(src.tpCd || 0, dst.tpCd || 0) - now)}）`);
+    { const b = this.tpBusy(srcId) || this.tpBusy(dstId); if (b) return G.ui.notify(`転送シーケンス中（あと${this.tpLeft(b)}）`); }
     const have = Inv.count(src.inv || [], 'element') + Inv.count(p.inv, 'element'); if (have < cost) return G.ui.notify(`エレメントが${cost}つ必要です（テレポーターの中か持ち物に）`);
     let need = cost; const inS = Math.min(need, Inv.count(src.inv || [], 'element')); if (inS > 0) { Inv.removeItem(src.inv, 'element', inS); need -= inS; this.netStructUpdate(srcId, { inv: Inv.serialize(src.inv) }); } if (need > 0) Inv.removeItem(p.inv, 'element', need);
     const ok = this.tpStart({ k: 'tek', src: srcId, dst: dstId, x: src.x, y: src.y + 0.32, z: src.z, r, pf: 3.0, nm: dst.name || 'テレポーター', dest: { x: +dst.x.toFixed(2), y: +(dst.y + 0.32).toFixed(2), z: +dst.z.toFixed(2) } });
-    if (!ok) return; const t = now + 350 + TP_D; this.netStructUpdate(srcId, { tpCd: t + TEK_CD }); this.netStructUpdate(dstId, { tpCd: t + TEK_CD }); this.saveSoon();
+    if (!ok) return; const t = now + 350 + TP_D; this.netStructUpdate(srcId, { tpVt: t + 15000 }); this.netStructUpdate(dstId, { tpVt: t + 15000 }); this.saveSoon(); // 転送後15秒は排熱（見た目だけ）
   }
   // オベリスク・ビーコンの転送ネットワーク（円の中の人・恐竜）。深淵の島への遠征はLv50から。使ったオベリスクは1分の充電
   obTravel(fromPos, key, sz = 0) {
     if (this.warp) return; const p = G.player; if (p.dead || p.downed) return;
-    const src = 'ob:' + (fromPos.id || 'x'), busy = this.tpBusy(src); if (busy) return G.ui.notify(`転送ネットワークは充電中（あと${fmtCd(busy.t0 + busy.D + (busy.cd || 0) - this.now())}）`);
+    const src = 'ob:' + (fromPos.id || 'x'), busy = this.tpBusy(src); if (busy) return G.ui.notify(`転送シーケンス中（あと${this.tpLeft(busy)}）`);
     let d = null, nm = ''; if (key === 'abyss') { if (p.lvl < 50) return G.ui.notify('深淵の島への遠征はLv50から'); const b = this.beacons()[0]; if (!b) return; d = { x: b.x, y: b.y, z: b.z + 8 }; nm = '深淵の島'; }
     else { const o = this.world.obelisks.find(q => q.id === key); if (!o) return; d = { x: o.x, y: o.y + 0.8, z: o.z + 14 }; nm = o.n; }
     const isOb = fromPos.id !== 'abyss', r = TP_SIZES.ob[sz] || TP_SIZES.ob[0];
-    this.tpStart({ k: 'ob', src, x: fromPos.x, y: isOb ? fromPos.y + 0.8 : fromPos.y, z: fromPos.z, r, pf: isOb ? 9.5 : 0, cd: 60000, vent: 1, nm, dest: { x: +d.x.toFixed(2), y: +d.y.toFixed(2), z: +d.z.toFixed(2) } });
+    this.tpStart({ k: 'ob', src, x: fromPos.x, y: isOb ? fromPos.y + 0.8 : fromPos.y, z: fromPos.z, r, pf: isOb ? 9.5 : 0, cd: 15000, vent: 1, nm, dest: { x: +d.x.toFixed(2), y: +d.y.toFixed(2), z: +d.z.toFixed(2) } });
   }
   // 深淵の島のビーコン（帰り道）
   beacons() { if (this._bc) return this._bc; const r = this.world.abyssRuin; if (!r) return (this._bc = []); const x = r.x - 14, z = r.z + 26; return (this._bc = [{ id: 'abyss', n: '深淵の島のビーコン', x, z, y: this.world.groundH(x, z), col: 0x9a6aff }]); }
   // ===== v11：遠くの1体への個別命令 =====
-  // 照準の先にいる自分（または共有）の恐竜：100m（望遠鏡・双眼鏡でのぞいている時は150m）
+  // 照準の先にいる自分（または共有）の恐竜／野生の生き物：v11.6で250m（望遠鏡・双眼鏡でのぞいている時は450m）。遠くの小さな恐竜も狙いやすいよう、照準のまわり少しまで拾う
   aimCr(range, mine) {
-    const ray = this.aimRay(), p = G.player, cd = this.camDist || 0; let best = null, bt = 1e9;
+    const ray = this.aimRay(), p = G.player, cd = this.camDist || 0, o = ray.o, dv = ray.d; let best = null, bs = 1e9;
     for (const c of G.cr.list.values()) { if (c.dead || c.rider || c.id === p.mount) continue; if (mine ? !(c.tamed && (c.owner === G.code || c.shared)) : c.tamed || c.boss) continue;
-      const s = SPECIES[c.sp], sc = G.cr.scaleOf(c); const t = raySphere(ray, c.x, c.y + s.h * sc * 0.5, c.z, Math.max(s.r, s.h * 0.45) * sc * 1.3 + 0.3); if (t == null || t > range + cd || t >= bt) continue; bt = t; best = c; }
-    return best;
+      const s = SPECIES[c.sp], sc = G.cr.scaleOf(c), vx = c.x - o[0], vy = c.y + s.h * sc * 0.5 - o[1], vz = c.z - o[2], t = vx * dv[0] + vy * dv[1] + vz * dv[2]; if (t < 0 || t > range + cd) continue;
+      const px = vx - dv[0] * t, py = vy - dv[1] * t, pz = vz - dv[2] * t, perp = Math.hypot(px, py, pz), R = Math.max(s.r, s.h * 0.45) * sc * 1.1 + 0.25 + t * 0.022; if (perp > R) continue;
+      const sc2 = perp / R + t / ((range + cd) * 3); if (sc2 < bs) { bs = sc2; best = c; } }
+    this._aimSc = bs; return best;
   }
+  cmdRange() { return G.player.scope ? 450 : 250; }
+  // v11.6：ねらった自分の恐竜を呼んで、近くに来たら自動で乗る（遠くの恐竜をねらって ✋／E でも）
+  callRide(c) { const s = SPECIES[c.sp]; if (!s.ride || c.baby) return false; G.cr.command(c, 'follow'); if (!G.cr.hasSaddle(c)) { this.cmdFx(c, 'こっちに来い'); G.ui.notify(`📣 ${c.name || s.n}を呼んだ（乗るには鞍が必要）`); return true; } this.callRideId = c.id; this.callRideT = G.t + 90; this.cmdFx(c, 'こっちに来い'); G.ui.notify(`📣 ${c.name || s.n}を呼んだ（そばに来たら自動で乗る）`); return true; }
+  callRideTick() { if (!this.callRideId) return; const p = G.player, c = G.cr.get(this.callRideId); if (!c || c.dead || c.ko || p.dead || p.downed || p.mount || G.t > this.callRideT) { this.callRideId = null; return; }
+    const s = SPECIES[c.sp], d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z); if (d < s.r * G.cr.scaleOf(c) + 4.5 && Math.abs(c.y - p.pos.y) < 6) { this.callRideId = null; G.cr.tryMount(c); } }
   cmdFx(c, txt) { const p = G.player; p.whT = G.t + 0.75; this.netFx('whistle', { x: p.pos.x, y: p.pos.y, z: p.pos.z }); if (c) this.netFx('cmdIcon', { x: c.x, y: c.y, z: c.z }, [c.id, txt]); }
   // Tを短く押す：ねらった1体を呼び戻す／野生の生き物をねらっていれば、ついてきている仲間に攻撃させる／何もねらっていなければ近くの全員を呼ぶ
   whistleTap() {
-    const p = G.player; if (p.dead || p.downed) return; const tg = this.cmdTgt;
-    if (tg) { G.cr.command(tg, 'follow'); this.cmdFx(tg, 'ついてこい'); G.ui.notify(`📣 ${tg.name || SPECIES[tg.sp].n}（Lv${tg.lv}）：ついてこい（呼び戻し）`); return; }
-    const w = p.mount ? null : this.aimCr(p.scope ? 150 : 100, false);
-    if (w) { const list = [...G.cr.list.values()].filter(c => c.tamed && !c.dead && !c.ko && !c.baby && c.rider == null && (c.owner === G.code || c.shared) && c.cmd === 'follow' && c.follow === G.code && Math.hypot(c.x - p.pos.x, c.z - p.pos.z) < 70);
-      if (!list.length) { G.ui.notify('⚔️ ついてきている仲間（70m以内）がいない'); return; } for (const c of list) { G.cr.command(c, 'attack', w.id); this.netFx('cmdIcon', { x: c.x, y: c.y, z: c.z }, [c.id, '攻撃！']); } this.cmdFx(null);
-      G.ui.notify(`⚔️ ${list.length}体に「${SPECIES[w.sp].n}（Lv${w.lv}）を攻撃」`); return; }
+    const p = G.player; if (p.dead || p.downed) return; let tg = this.cmdTgt;
+    if (tg && !p.mount) { tg = this.aimCr(this.cmdRange(), true); const s1 = this._aimSc, w0 = this.aimCr(this.cmdRange(), false); if (w0 && this._aimSc < s1) { this.atkTarget(w0); return; } } // 自分の恐竜と野生が両方照準の近くにいる時は、照準の中心に近い方
+    if (tg) { G.cr.command(tg, 'follow'); this.cmdFx(tg, 'こっちに来い'); G.ui.notify(`📣 ${tg.name || SPECIES[tg.sp].n}（Lv${tg.lv}）：こっちに来い（${Math.round(Math.hypot(tg.x - p.pos.x, tg.z - p.pos.z))}m）`); return; }
+    const w = p.mount ? null : this.aimCr(this.cmdRange(), false);
+    if (w) { this.atkTarget(w); return; }
     this.whistle('follow'); this.cmdFx(null);
+  }
+  // v11.6：ねらった野生の生き物を攻撃させる（ついてきている恐竜は150m以内、待機・うろつき中の自分の恐竜は60m以内）
+  atkTarget(w) {
+    const p = G.player, list = [...G.cr.list.values()].filter(c => { if (!c.tamed || c.dead || c.ko || c.baby || c.rider != null) return false; const fol = c.cmd === 'follow' && c.follow === G.code; if (!fol && c.owner !== G.code && !c.shared) return false; const d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z); return fol ? d < 150 : d < 60; });
+    if (!list.length) { G.ui.notify('⚔️ 命令を聞く仲間がいない（ついてきている恐竜150m・それ以外60m以内）'); return; }
+    for (const c of list) { G.cr.command(c, 'attack', w.id); this.netFx('cmdIcon', { x: c.x, y: c.y, z: c.z }, [c.id, '攻撃！']); } this.cmdFx(w, 'ねらえ！');
+    G.ui.notify(`⚔️ ${list.length}体に「${SPECIES[w.sp].n}（Lv${w.lv}）を攻撃」`);
   }
   remoteCmdTick(dt) {
     const p = G.player, I = G.input.I; this.rcT = (this.rcT || 0) - dt;
-    if (this.rcT <= 0) { this.rcT = 0.1; this.cmdTgt = p.dead || p.downed || p.mount || G.ui.open ? null : this.aimCr(p.scope ? 150 : 100, true); }
+    if (this.rcT <= 0) { this.rcT = 0.1; this.cmdTgt = p.dead || p.downed || p.mount || G.ui.open ? null : this.aimCr(this.cmdRange(), true); this.callRideTick(); }
     const busy = G.ui.open || !G.ui.modal.classList.contains('hidden');
-    if (I.tHeld && !busy && !p.dead && !p.downed) { this.tT = (this.tT || 0) + dt; if (this.tT > 0.38 && !this.tWheel) { this.tWheel = true; const c = this.cmdTgt; if (c) { G.ui.showRemoteWheel(c); this.cmdFx(null); } else G.ui.showWhistle(); } }
+    if (I.tHeld && !busy && !p.dead && !p.downed) { this.tT = (this.tT || 0) + dt; if (this.tT > 0.38 && !this.tWheel) { this.tWheel = true; const c = this.cmdTgt; if (c) { G.ui.showRemoteWheel(c); this.cmdFx(null); } else { this.wTgt = p.mount ? null : this.aimCr(this.cmdRange(), false); G.ui.showWhistle(this.wTgt); } } }
     else if (this.tT > 0) { if (!this.tWheel && !busy) this.whistleTap(); this.tT = 0; this.tWheel = false; }
   }
   // ---------- ホストの引き継ぎ ----------
@@ -909,9 +922,9 @@ export class Game {
   summon(ob, sz = 0) {
     const req = BOSS_REQ[ob.boss], p = G.player; if (!Inv.hasAll(p.inv, req)) return G.ui.notify('捧げ物が足りません');
     if (this.boss && !this.boss.done) return G.ui.notify('既に守護者との戦いが行われています'); if (this.warp || p.dead || p.downed) return;
-    const src = 'ob:' + ob.id, busy = this.tpBusy(src); if (busy) return G.ui.notify(`オベリスクは充電中（あと${fmtCd(busy.t0 + busy.D + (busy.cd || 0) - this.now())}）`);
+    const src = 'ob:' + ob.id, busy = this.tpBusy(src); if (busy) return G.ui.notify(`オベリスクは転送シーケンス中（あと${this.tpLeft(busy)}）`);
     for (const [id, q] of Object.entries(req)) Inv.removeItem(p.inv, id, q); this.saveSoon();
-    this.tpStart({ k: 'boss', src, boss: ob.boss, ob: ob.id, x: ob.x, y: ob.y + 0.8, z: ob.z, r: TP_SIZES.ob[sz] || TP_SIZES.ob[0], pf: 9.5, cd: 60000, vent: 1, nm: SPECIES[ob.boss].n, dest: null });
+    this.tpStart({ k: 'boss', src, boss: ob.boss, ob: ob.id, x: ob.x, y: ob.y + 0.8, z: ob.z, r: TP_SIZES.ob[sz] || TP_SIZES.ob[0], pf: 9.5, cd: 15000, vent: 1, nm: SPECIES[ob.boss].n, dest: null });
   }
   startBoss(bossId, obId, from, noTp = false) {
     if (this.boss && !this.boss.done) return; const ob = this.world.obelisks.find(o => o.id === obId); const ar = this.world.arenas.find(a => a.id === bossId);
@@ -1137,7 +1150,7 @@ export class Game {
   }
 }
 // v11：テレポートのクールタイム（ベッド4分・TEKテレポーター10秒）と、残り時間の表示
-const BED_CD = 4 * 60000, TEK_CD = 45000, TP_D = 5000;
+const TP_D = 30000; // v11.6：転送は円の中で30秒待つ（クールタイムなし）
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const TP_SIZES = { tek: [3.3, 6, 10], ob: [6, 12, 20], bed: [3, 6, 10] };
 export const fmtCd = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };

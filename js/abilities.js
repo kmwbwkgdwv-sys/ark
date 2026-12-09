@@ -32,6 +32,29 @@ export const ABIL = {
   spider: { role: '洞窟の危険生物', desc: '毒のかみつきで気絶値を上げる' },
   arthro: { role: '洞窟の危険生物', desc: '酸を吐いて防具の耐久度を大きく削る' },
   bat: { role: '洞窟の危険生物', desc: '暗い洞窟に群れで潜む' },
+  // ⑤ v11.7：追加の恐竜
+  acro: { role: '戦闘の主力（中盤）', sp: { k: 'roar', n: '威嚇の咆哮', cd: 16, r: 28, fear: 7, size: 0.55 }, desc: '背中の高い棘が目印の大型肉食恐竜。咆哮で小さな生き物を追い払う' },
+  cerato: { role: '戦闘（沼地）', desc: '鼻の角が特徴の肉食恐竜。沼地や川辺に棲む' },
+  deinon: { role: '狩り（雪山）', sp: { k: 'pounce', n: '飛びかかり', cd: 6, dist: 11, pin: 3, size: 1.3 }, desc: 'ラプトルより大きく、寒い山に群れで棲む。飛びかかって押さえ込む' },
+  troodon: { role: '夜の狩人', desc: '夜行性の小さな肉食恐竜。かみつきで気絶値を上げてくる。夜は特に危険' },
+  ovirap: { role: '小さな相棒', desc: '卵が大好きな小型恐竜。臆病ですぐに逃げる' },
+  maia: { role: 'ベリー・わらの採取', desc: '草食の子育て上手。ベリーとわらをたくさん集める' },
+  gastor: { role: '速い地上の移動', desc: '飛べない巨大な鳥。足が速く、平原を駆け回る' },
+  pachyrh: { role: '序盤の相棒（寒冷地）', sp: { k: 'charge', n: '突進', cd: 9, dist: 12, dmg: 2.0 }, front: 0.35, desc: '鼻のこぶとフリルで正面からの攻撃に強い。突進攻撃' },
+  styraco: { role: '序盤の相棒（突進）', sp: { k: 'charge', n: '突進', cd: 8, dist: 15, dmg: 2.3 }, front: 0.4, desc: 'トゲのフリルと長い鼻の角。突進攻撃が強く、正面からのダメージを軽減' },
+  brachio: { role: '巨大な運搬役', desc: '首が高い巨大な草食恐竜。木材・ベリー・わらを大量に採り、たくさん運べる' },
+  proto: { role: '小さな草食恐竜', desc: '海岸や草原で群れる小さなフリルの恐竜。おとなしい' },
+  dimetro: { role: '保温・沼の番人', desc: '背中の帆で体温を調節する単弓類。沼地に棲む' },
+  saurope: { role: '防御の要', front: 0.3, desc: '肩のトゲとよろいで守りが固い。正面からのダメージを軽減' },
+  chalico: { role: 'ベリー・わらの採取', desc: '長い前足のかぎ爪で枝を引き寄せる大型の哺乳類' },
+  andrew: { role: '戦闘（哺乳類）', desc: '巨大な頭を持つ肉食の哺乳類。かみつきが強い' },
+  direbear: { role: '戦闘・ベリー採取', desc: '雪山や森に棲む大きな熊。戦いにも採取にも強い' },
+  hyaeno: { role: '群れの狩人', desc: '群れで獲物を追い回す小型の肉食哺乳類' },
+  phiomia: { role: '序盤の運搬', desc: 'おとなしい小さな象の仲間。序盤から乗れて荷物を運べる' },
+  terator: { role: '空の移動（中盤）', desc: '大きな翼の鳥。スタミナが多く長く飛べる' },
+  rhampho: { role: '海辺の小さな翼竜', desc: '海辺や川辺を飛び回る小さな翼竜' },
+  helico: { role: '海の狩人', desc: 'ぐるぐる巻きの歯をもつ古代のサメの仲間' },
+  krono: { role: '海の戦闘の主力', desc: '巨大な頭の海生爬虫類。モササウルスに次ぐ海の強者' },
   otter: { role: '肩乗せ・保温', shoulder: { hypo: 25, hyper: 25 }, desc: '肩に乗せると、寒さと暑さに強くなる（耐寒+25・耐暑+25）' },
 };
 export const specialOf = (sp) => ABIL[sp] && ABIL[sp].sp || null;
@@ -124,7 +147,7 @@ export function applySpecial(e) {
     if (e.wild) { // 野生のラプトル：プレイヤーや小さな恐竜に飛びかかる
       const fx = Math.sin(e.ry), fz = Math.cos(e.ry); c.ry = e.ry; c.leapT = G.t + 0.35; c.leapSpd = 18; c.atkT = 0.45; c.atkFlag = true;
       const hx = c.x + fx * 6, hz = c.z + fz * 6;
-      for (const p of people(3.2, hx, hz)) { if (p.mt) continue; if (p.code === G.code) { G.player.hurt(dmg * 1.3, 0, C.label(c)); G.player.pinT = G.t + 1.4; G.ui.notify('ラプトルに押さえ込まれた！'); } else G.game.sendTo(p.code, { t: 'dmg', a: dmg * 1.3, tor: 0, n: C.label(c), pin: 1.4 }); }
+      for (const p of people(3.2, hx, hz)) { if (p.mt) continue; if (!c.tamed) C.defendOwner(p.code, c); if (p.code === G.code) { G.player.hurt(dmg * 1.3, 0, C.label(c)); G.player.pinT = G.t + 1.4; G.ui.notify('ラプトルに押さえ込まれた！'); } else G.game.sendTo(p.code, { t: 'dmg', a: dmg * 1.3, tor: 0, n: C.label(c), pin: 1.4 }); }
       for (const o of foes(3, hx, hz)) if (sizeOf(o) <= me * S.size) { o.bolaT = 2; C.damage(o, dmg * 1.3, 0, { cr: c.id }); }
       return;
     }
@@ -137,13 +160,13 @@ export function applySpecial(e) {
     if (e.wild) { c.ry = e.ry; c.leapT = G.t + 0.6; c.leapSpd = 15; }
     const hx = e.wild ? c.x + fx * 8 : e.x, hz = e.wild ? c.z + fz * 8 : e.z;
     for (const o of foes(4.5, hx, hz)) { C.damage(o, dmg * S.dmg, 0, { cr: c.id, fx: c.x, fz: c.z }); scare(o, 1.2); }
-    for (const p of people(4, hx, hz)) { if (p.mt) continue; if (p.code === G.code) G.player.hurt(dmg * S.dmg, 0, C.label(c)); else G.game.sendTo(p.code, { t: 'dmg', a: dmg * S.dmg, tor: 0, n: C.label(c) }); }
+    for (const p of people(4, hx, hz)) { if (p.mt) continue; if (!c.tamed) C.defendOwner(p.code, c); if (p.code === G.code) G.player.hurt(dmg * S.dmg, 0, C.label(c)); else G.game.sendTo(p.code, { t: 'dmg', a: dmg * S.dmg, tor: 0, n: C.label(c) }); }
     return;
   }
   if (S.k === 'spin') {
     c.spinT = G.t + 0.8; c.atkT = 0.6; c.atkFlag = true;
     for (const o of foes(S.r)) { C.damage(o, dmg * 1.2, 0, { cr: c.id, fx: c.x, fz: c.z }); o.bolaT = S.stun; }
-    for (const p of people(S.r)) { if (p.mt) continue; if (p.code === G.code) { G.player.hurt(dmg, 25, C.label(c)); G.player.pinT = G.t + 1.5; } else G.game.sendTo(p.code, { t: 'dmg', a: dmg, tor: 25, n: C.label(c), pin: 1.5 }); }
+    for (const p of people(S.r)) { if (p.mt) continue; if (!c.tamed) C.defendOwner(p.code, c); if (p.code === G.code) { G.player.hurt(dmg, 25, C.label(c)); G.player.pinT = G.t + 1.5; } else G.game.sendTo(p.code, { t: 'dmg', a: dmg, tor: 25, n: C.label(c), pin: 1.5 }); }
     return;
   }
   if (S.k === 'barrel') { c.barrelT = G.t + 0.7; for (const o of foes(4)) C.damage(o, dmg * 0.8, 0, { cr: c.id }); }

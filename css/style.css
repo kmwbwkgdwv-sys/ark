@@ -843,3 +843,5 @@ body.downed #tbtns .tb:not(.u):not(.c){opacity:.25;pointer-events:none}body.down
 /* v11.5：スティックを押したままでも上のボタン・ホットバーを押せるように（ブラウザのジェスチャーを止める） */
 [data-ui],#hotbar .hs,#minimap,#joy,#touch{touch-action:none}
 [data-ui].tapOn,#hotbar .hs.tapOn{filter:brightness(1.6)}
+.abar button.give{font-weight:700;border-color:#e9c44a;color:#ffe9a8;background:rgba(80,60,10,.45)}
+.rb button.give{font-weight:700;border-color:#e9c44a;color:#ffe9a8;background:rgba(80,60,10,.45)}

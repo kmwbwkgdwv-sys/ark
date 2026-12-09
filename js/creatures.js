@@ -11,7 +11,7 @@ import { ABIL, crWeight, dmgMul, takenMul, spdMul, abilTick, onBite, radarActive
 
 const FOODVAL = { berry: 25, rawmeat: 50, prime: 60, cookmeat: 30, cookprime: 45, spoiled: 15, kib: 90, wyv_milk: 70 };
 const EGG_ITEM = { s: 'egg_s', m: 'egg_m', l: 'egg_l' };
-const NOCT = new Set(['bat', 'spider', 'thyla', 'direwolf', 'saber', 'scorp']); // 夜行性：夜は好戦的、昼はおとなしく眠りがち
+const NOCT = new Set(['bat', 'spider', 'thyla', 'direwolf', 'saber', 'scorp', 'troodon']); // 夜行性：夜は好戦的、昼はおとなしく眠りがち
 const SCAV = new Set(['argent', 'compy', 'dimorph']); // 腐肉食：近くで生き物が死ぬと集まってくる
 const NEST = new Set(['raptor', 'dilo', 'carno', 'trike', 'pachy', 'parasaur', 'compy', 'galli', 'iguano', 'kentro', 'yuty']); // 野生の巣を作る
 const MAT_TIME = { s: 1500, m: 2400, l: 3600, n: 2400 };
@@ -449,7 +449,7 @@ export class Creatures {
     const s = sx(c);
     if (c.tamed) {
       // 攻撃性
-      if (c.target) { const tp = this.targetPos(c.target); if (!tp || (tp.c && tp.c.tamed && !c.boss) || Math.hypot(tp.x - c.x, tp.z - c.z) > 60) c.target = null;
+      if (c.target) { const tp = this.targetPos(c.target); if (!tp || (tp.c && tp.c.tamed && !c.boss) || Math.hypot(tp.x - c.x, tp.z - c.z) > (c.atkOrder || c.defending ? 160 : 60)) { c.target = null; c.defending = false; }
         else if (c.cmd === 'stay' && c.home && !c.atkOrder && Math.hypot(c.x - c.home.x, c.z - c.home.z) > 40) c.target = null; } // v9：「ここで待て」中の反撃は待機位置から40mまで
       if (!c.target && c.aggr === 'aggressive') { let best = null, bd = 18; for (const o of this.list.values()) { if (o.tamed || o.dead || o.ko || o.area !== c.area) continue; const d = Math.hypot(o.x - c.x, o.z - c.z); if (d < bd && (sx(o).temper === 'aggressive' || o.boss)) { bd = d; best = o; } } if (best) c.target = { k: 'c', id: best.id }; }
       if (!c.target) c.atkOrder = false;
@@ -596,14 +596,19 @@ export class Creatures {
       if (!c.tamed && !c.alpha && !s.boss && !c.vr && !c.abyss) { if (c.dng == null) c.dng = c.area === 's' ? dangerOf(this.spawnKey({ x: c.home.x, z: c.home.z, b: G.world.biomeAt(c.home.x, c.home.z) })) : 2; if (c.dng === 0) dmg = Math.min(dmg, 25); else if (c.dng === 1) dmg = Math.min(dmg, 34); }
       const o = { from: [c.x, c.z], boss: !!s.boss, sz: s.r * this.scaleOf(c) };
       if (t.id === G.code) { G.player.hurt(dmg, tor, nm, false, o); if (fx) G.player.addFx(fx); } else G.game.sendTo(t.id, { t: 'dmg', a: dmg, tor, n: nm, fx, kb: o.from, bs: o.boss ? 1 : 0, sz: +o.sz.toFixed(1) }); if (!c.tamed) this.defendOwner(t.id, c); }
-    else { const o = this.get(t.id); if (o) { this.damage(o, dmg, tor, { cr: c.id }); this.bloodAt(o, c, dmg); } }
+    else { const o = this.get(t.id); if (o) { this.damage(o, dmg, tor, { cr: c.id }); this.bloodAt(o, c, dmg); if (!c.tamed && o.tamed) { if (o.rider) this.defendOwner(o.rider, c); this.defendOwner(o.owner, c); } } } // v11.6：乗っている恐竜・自分の恐竜が襲われても仲間が反撃
   }
-  // 飼い主が襲われたら、近く（35m）にいるその人の恐竜だけが攻撃した相手に向かう（「受動」は何もしない）
+  // 飼い主が襲われたら、その人の恐竜が攻撃した相手に向かう（「受動」は何もしない）
+  // v11.6：ついてきている恐竜は120m以内・それ以外は50m以内から駆けつける。乗っている恐竜や仲間の恐竜が襲われた時も同じ
   defendOwner(code, attacker) {
+    if (!code || !attacker || attacker.tamed || attacker.dead) return;
     for (const o of this.list.values()) {
-      if (!o.tamed || o.dead || o.ko || o.rider || o.baby || o.aggr === 'passive' || o.owner !== code || o.area !== attacker.area) continue;
+      if (!o.tamed || o.dead || o.ko || o.rider || o.baby || o.aggr === 'passive' || o === attacker || o.area !== attacker.area) continue;
+      const fol = o.cmd === 'follow' && o.follow === code; if (o.owner !== code && !fol) continue;
       if (o.target && o.target.k === 'c' && o.target.id === attacker.id) continue;
-      if (Math.hypot(o.x - attacker.x, o.z - attacker.z) < 35) { o.target = { k: 'c', id: attacker.id }; o.defending = true; }
+      const d = Math.hypot(o.x - attacker.x, o.z - attacker.z); if (d > (fol ? 120 : 50)) continue;
+      if (o.cmd === 'stay' && o.home && Math.hypot(attacker.x - o.home.x, attacker.z - o.home.z) > 45) continue; // 「ここで待て」は待機位置のまわりだけ
+      o.target = { k: 'c', id: attacker.id }; o.defending = true; o.state = 'chase';
     }
   }
   linkPack(c, tgt) {
@@ -1188,7 +1193,7 @@ export function creatureModel(R, sp, col, sad = false, detail = 1) {
       const skin = chit || r.shape === 'human' || r.shape === 'ape' ? null : soft || r.shape === 'mammal' ? [sf, 0.6, 0.12, 0.04] : [sf, P.osteo || P.armor || P.croc ? 1.25 : 0.85, P.osteo || P.croc ? 0.22 : 0.15, r.shape === 'fish' || r.shape === 'marine' ? 0.5 : 0.18];
   return { mesh: R.mesh(r.geo), bones: r.bones, meta: r.meta, shape: r.shape, p: P, pat, skin, fur: !!(P.feathers || P.plumage || P.fluffy || P.fur || P.wool || r.shape === 'mammal' || r.shape === 'flyer'), spec: chit ? 0.55 : soft || P.feathers ? 0.06 : r.shape === 'fish' || r.shape === 'marine' ? 0.6 : 0.2 };
 }
-export const ALPHAS = { raptor: 2, carno: 1, rex: 2, allo: 1, spino: 1, giga: 1, saber: 1, direwolf: 2, sarco: 1, mega: 2, mosa: 1, thyla: 1, bary: 1, yuty: 1, dunkle: 1 };
+export const ALPHAS = { raptor: 2, carno: 1, rex: 2, allo: 1, spino: 1, giga: 1, saber: 1, direwolf: 2, sarco: 1, mega: 2, mosa: 1, thyla: 1, bary: 1, yuty: 1, dunkle: 1, acro: 1, cerato: 1, deinon: 2, andrew: 1, krono: 1 };
 // 地域の危なさ（0：平地・海岸 … 3：雪山・火山）。アルファの出やすさに使う
 const DANGER = { beach: 0, grass: 0, hills: 0, ocean: 1, river: 1, forest: 1, swamp: 2, redwood: 2, mountain: 2, snow: 3, volcano: 3, abyss: 3 };
 const ALPHA_P = [0, 0.004, 0.012, 0.022];
@@ -1201,7 +1206,9 @@ const SP_RANK = { dodo: 1, parasaur: 1, trike: 1, ptera: 1, dilo: 1, galli: 1, l
   stego: 2, iguano: 2, raptor: 2, theri: 2, sarco: 2, pachy: 2, bronto: 2, mega: 2,
   carno: 3, thyla: 3, bary: 3, megather: 3, argent: 3, kapro: 3, spino: 3, kentro: 3, daeodon: 3, tape: 3, scorp: 3, spider: 3, bat: 3, megalania: 3, arthro: 3, dunkle: 3,
   rex: 4, yuty: 4, mammoth: 4, direwolf: 4, ankylo: 4, doed: 4, quetz: 4, saber: 4, rhino: 4, allo: 4, plesio: 4, basilo: 4,
-  giga: 5, mosa: 5, wyv_fire: 5, wyv_light: 5, wyv_poison: 5 };
+  giga: 5, mosa: 5, wyv_fire: 5, wyv_light: 5, wyv_poison: 5,
+  ovirap: 1, proto: 1, phiomia: 1, rhampho: 1, maia: 2, gastor: 2, pachyrh: 2, styraco: 2, chalico: 2, hyaeno: 2, troodon: 2, terator: 2, helico: 2, // v11.7
+  cerato: 3, deinon: 3, dimetro: 3, saurope: 3, brachio: 3, acro: 4, andrew: 4, direbear: 4, krono: 4 };
 const DFOLD = [[0, 1.1, 0.5], [0, 1.5, -0.6]], PFOLD = [[0, 0.9, -0.9], [0, 1.2, 0]], BFOLD = [[0, 1.45, -0.15], [0, 1.5, 0.2]]; // 鳥は翼を背中に沿ってたたむ // 地上で翼をたたんだ形（ワイバーン／翼竜・鳥）
 const SPN = { min: 25, max: 130, near: 130, despawn: 180, safe: 25, per: 18, perLite: 15, ocean: 6, world: 80 }; // v9：湧きの範囲（m）と上限（v11.4：画質に合わせて spnCfg で広げる）
 function dangerOf(bk) { if (!bk) return 0; let d = 0; for (const k of bk.split('|')) d = Math.max(d, DANGER[k] ?? 1); return d; }

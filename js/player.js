@@ -121,6 +121,16 @@ export class Player {
     const i = this.hot.findIndex(u => !u || !this.inv.some(s => s.u === u)); if (i >= 0) this.hot[i] = st.u;
   }
   setHot(i, u) { const j = this.hot.indexOf(u); if (j >= 0) this.hot[j] = null; this.hot[i] = u; }
+  // v11.6：自分の遺品バッグを全部拾った時、死ぬ前と同じ装備・持ち物の並び・ホットバーに戻す（中身が変わっていたら普通に拾う）
+  restoreFromBag(items, lay) {
+    if (!lay || !items || lay.ids !== items.map(s => s.id).join(',')) return false;
+    const arr = Inv.deserialize(Inv.serialize(items)), inv = arr.slice(0, lay.n), eqs = arr.slice(lay.n), extra = [];
+    (lay.eq || []).forEach((sl, k) => { const st = eqs[k]; if (!st) return; if (!SLOTS.includes(sl)) { inv.push(st); return; } const cur = this.eq[sl]; this.eq[sl] = st; if (cur) extra.push(cur); });
+    this.inv = [...inv, ...this.inv, ...extra];
+    this.hot = this.hot.map((u, i) => { const k = lay.hot ? lay.hot[i] : -1; return k != null && k >= 0 && arr[k] ? arr[k].u : u; });
+    if (lay.sel != null) this.sel = lay.sel; G.game.refreshPlayerModel(); G.game.saveSoon(); G.audio && G.audio.play('equip');
+    return true;
+  }
   equip(u) {
     const s = this.inv.find(x => x.u === u); if (!s) return; const it = item(s.id);
     if (it.cat !== 'armor') return; const old = this.eq[it.slot]; Inv.removeStack(this.inv, u); this.eq[it.slot] = s;
@@ -216,8 +226,10 @@ export class Player {
   die(src) {
     if (this.dead) return; this.dead = true; this.hp = 0; this.downed = null;
     if (this.mount) this.dismount(true);
-    const items = [...this.inv]; for (const s of SLOTS) if (this.eq[s]) { items.push(this.eq[s]); this.eq[s] = null; }
-    if (items.length) G.build.dropItems(this.pos.x, this.pos.y, this.pos.z, items, 'bag', this.name, G.code);
+    const items = [...this.inv], eqS = SLOTS.filter(sl => this.eq[sl]); for (const sl of eqS) { items.push(this.eq[sl]); this.eq[sl] = null; }
+    // v11.6：死ぬ前の装備・持ち物の並び・ホットバーを覚えておく（自分の遺品バッグを全部拾うと元どおりに戻る）
+    const idx = new Map(items.map((st, i) => [st.u, i])), lay = { n: this.inv.length, eq: eqS, hot: this.hot.map(u => u && idx.has(u) ? idx.get(u) : -1), ids: items.map(st => st.id).join(','), sel: this.sel || 0 };
+    if (items.length) G.build.dropItems(this.pos.x, this.pos.y, this.pos.z, items, 'bag', this.name, G.code, { lay });
     this.inv = []; this.hot.fill(null); this.queue = []; G.game.refreshPlayerModel();
     G.ui.showDeath(src ? `${src}に倒された` : 'あなたは死亡した'); G.game.saveSoon();
     const cause = { 溶岩: '溶岩に焼かれて', 寒さ: '寒さで', 暑さ: '暑さで', 溺れ: '溺れて', 飢え: '飢えで', 脱水: '脱水で', 落下: '高所から落ちて' }[src];
@@ -439,7 +451,7 @@ export class Player {
   interact() {
     if (G.game.revTgt) return; // v11：蘇生中（長押し）は他の物を調べない
     if (this.mount) { this.dismount(); return; }
-    const t = G.game.target; if (!t) { if (this.nearWater()) this.drinkWater(); return; }
+    const t = G.game.target; if (!t) { const c = G.game.cmdTgt; if (c && SPECIES[c.sp].ride && !c.baby) { G.game.callRide(c); return; } if (this.nearWater()) this.drinkWater(); return; } // v11.6：遠くの自分の恐竜をねらって ✋／E＝呼んで乗る
     G.game.doInteract(t);
   }
   nearWater() { if (this.zone) return false; const p = this.pos; return this.swim || G.world.terrainH(p.x + Math.sin(this.yaw) * 1.5, p.z + Math.cos(this.yaw) * 1.5) < SEA - 0.3 && p.y < SEA + 1.5; }

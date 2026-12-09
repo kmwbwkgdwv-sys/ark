@@ -112,6 +112,29 @@ export const MP = {
   ovis: { shape: 'mammal', hip: 0.62, bl: 0.55, bw: 0.36, bh: 0.4, nl: 0.25, na: 1.0, hl: 0.3, hw: 0.15, hh: 0.17, tl: 0.12, tr: 0.06, lr: 0.07, deer: true, wool: true, curl: true, ears: 0.07, iris: 0x302010 },
   paracer: { shape: 'mammal', hip: 3.3, bl: 2.2, bw: 1.15, bh: 1.45, nl: 1.5, na: 0.55, hl: 1.0, hw: 0.4, hh: 0.48, tl: 0.5, tr: 0.12, lr: 0.38, ears: 0.22, deer: true, iris: 0x201008 },
   megather: { shape: 'mammal', hip: 1.9, bl: 1.5, bw: 0.95, bh: 1.15, nl: 0.45, na: 1.0, hl: 0.6, hw: 0.36, hh: 0.38, tl: 0.9, tr: 0.32, lr: 0.3, fur: true, sloth: true, ears: 0.06, iris: 0x201008 },
+  // ---- v11.7：追加の22種 ----
+  ovirap: { shape: 'biped', hip: 0.8, bl: 0.55, bw: 0.26, bh: 0.3, nl: 0.5, na: 0.6, hl: 0.3, hw: 0.13, hh: 0.18, tl: 1.0, tr: 0.16, al: 0.4, beak: 0x3a3028, feathers: true, crest: true, iris: 0xd0a020 },
+  troodon: { shape: 'biped', hip: 0.6, bl: 0.45, bw: 0.2, bh: 0.24, nl: 0.42, na: 0.7, hl: 0.34, hw: 0.12, hh: 0.15, tl: 1.1, tr: 0.14, al: 0.32, feathers: true, sickle: true, iris: 0xffd030 },
+  maia: { shape: 'biped', hip: 1.5, bl: 1.3, bw: 0.6, bh: 0.68, nl: 0.8, na: 0.75, hl: 0.7, hw: 0.25, hh: 0.3, tl: 2.5, tr: 0.38, al: 0.95, duck: true, armBig: true, herb: true, brow: true, iris: 0x4a3018 },
+  acro: { shape: 'biped', hip: 2.5, bl: 2.2, bw: 0.85, bh: 0.95, nl: 0.85, na: 0.85, hl: 1.5, hw: 0.48, hh: 0.58, tl: 4.8, tr: 0.62, al: 0.55, spines: true, osteo: true, brow: true, iris: 0xe08020 },
+  cerato: { shape: 'biped', hip: 1.8, bl: 1.6, bw: 0.62, bh: 0.7, nl: 0.65, na: 0.85, hl: 1.0, hw: 0.34, hh: 0.42, tl: 3.6, tr: 0.44, al: 0.35, horns: true, browHorn: true, osteo: true, iris: 0xd0a010 },
+  deinon: { shape: 'biped', hip: 1.1, bl: 0.85, bw: 0.36, bh: 0.4, nl: 0.55, na: 0.75, hl: 0.58, hw: 0.19, hh: 0.23, tl: 1.9, tr: 0.24, al: 0.55, feathers: true, sickle: true, plumage: true, iris: 0xe0c020 },
+  gastor: { shape: 'biped', hip: 1.35, bl: 0.72, bw: 0.46, bh: 0.56, nl: 0.62, na: 0.5, hl: 0.52, hw: 0.21, hh: 0.27, tl: 0.35, tr: 0.2, al: 0.08, beak: 0xd8b030, fluffy: true, bird: true, iris: 0xe0c020 },
+  pachyrh: { shape: 'quad', hip: 1.05, bl: 1.8, bw: 0.95, bh: 0.9, nl: 0.4, na: 1.3, hl: 1.0, hw: 0.5, hh: 0.5, tl: 1.8, tr: 0.42, frill: true, nose: true, beak: 0x4a4036, herb: true },
+  styraco: { shape: 'quad', hip: 1.05, bl: 1.75, bw: 0.92, bh: 0.88, nl: 0.4, na: 1.3, hl: 1.0, hw: 0.5, hh: 0.5, tl: 1.8, tr: 0.42, frill: true, horns3: true, beak: 0x4a4036, herb: true },
+  brachio: { shape: 'quad', hip: 3.8, fh: 1.25, bl: 3.2, bw: 1.7, bh: 1.9, nl: 8.5, na: 0.4, hl: 1.0, hw: 0.4, hh: 0.45, tl: 5.5, tr: 0.9, lr: 0.62, sauropod: true, herb: true },
+  proto: { shape: 'quad', hip: 0.42, bl: 0.6, bw: 0.32, bh: 0.32, nl: 0.15, na: 1.3, hl: 0.38, hw: 0.18, hh: 0.18, tl: 0.6, tr: 0.12, lr: 0.09, frill: true, beak: 0x4a4036, herb: true },
+  dimetro: { shape: 'quad', hip: 0.5, bl: 1.5, bw: 0.5, bh: 0.45, nl: 0.25, na: 1.5, hl: 0.75, hw: 0.25, hh: 0.22, tl: 1.8, tr: 0.26, sprawl: true, lizard: true, sail: true, iris: 0xe0b020 },
+  saurope: { shape: 'quad', hip: 0.72, bl: 1.8, bw: 1.05, bh: 0.68, nl: 0.4, na: 1.45, hl: 0.5, hw: 0.3, hh: 0.26, tl: 1.9, tr: 0.35, armor: true, spikes: true, beak: 0x5e5038, herb: true },
+  chalico: { shape: 'mammal', hip: 1.7, bl: 1.3, bw: 0.7, bh: 0.9, nl: 0.6, na: 0.75, hl: 0.6, hw: 0.28, hh: 0.32, tl: 0.3, tr: 0.08, lr: 0.24, fur: true, sloth: true, mane: true, ears: 0.1, herb: true, iris: 0x201008 },
+  andrew: { shape: 'mammal', hip: 1.3, bl: 1.5, bw: 0.7, bh: 0.85, nl: 0.4, na: 1.2, hl: 1.1, hw: 0.36, hh: 0.36, tl: 0.6, tr: 0.1, lr: 0.2, wolf: true, fur: true, ears: 0.08, iris: 0xd0a020 },
+  direbear: { shape: 'mammal', hip: 1.2, bl: 1.45, bw: 0.8, bh: 0.9, nl: 0.35, na: 1.15, hl: 0.62, hw: 0.36, hh: 0.36, tl: 0.2, tr: 0.1, lr: 0.26, fur: true, bushy: true, ears: 0.1, iris: 0x201008 },
+  hyaeno: { shape: 'mammal', hip: 0.6, bl: 0.7, bw: 0.28, bh: 0.32, nl: 0.3, na: 1.1, hl: 0.4, hw: 0.18, hh: 0.18, tl: 0.4, tr: 0.07, lr: 0.09, wolf: true, fur: true, ears: 0.08, iris: 0xc0a030 },
+  phiomia: { shape: 'mammal', hip: 1.0, bl: 1.1, bw: 0.62, bh: 0.72, nl: 0.3, na: 1.1, hl: 0.6, hw: 0.32, hh: 0.38, tl: 0.3, tr: 0.07, lr: 0.2, trunk: true, tusks: true, ears: 0.18, herb: true },
+  terator: { shape: 'flyer', bl: 0.62, bw: 0.35, bh: 0.4, nl: 0.32, hl: 0.42, hw: 0.19, hh: 0.21, ws: 3.9, bird: true },
+  rhampho: { shape: 'flyer', bl: 0.28, bw: 0.14, bh: 0.15, nl: 0.2, hl: 0.4, hw: 0.1, hh: 0.12, ws: 1.5 },
+  helico: { shape: 'fish', bl: 2.4, bw: 0.55, bh: 0.65, hl: 1.0 },
+  krono: { shape: 'marine', bl: 4.5, bw: 1.1, bh: 1.0, hl: 2.0, nl: 0, croc: true },
   quetz: { shape: 'flyer', bl: 1.1, bw: 0.55, bh: 0.6, nl: 1.6, hl: 1.7, hw: 0.24, hh: 0.3, ws: 9, crest: true },
   pela: { shape: 'flyer', bl: 0.5, bw: 0.3, bh: 0.32, nl: 0.3, hl: 0.5, hw: 0.13, hh: 0.15, ws: 3.4, bird: true },
   tape: { shape: 'flyer', bl: 0.45, bw: 0.25, bh: 0.27, nl: 0.35, hl: 0.55, hw: 0.14, hh: 0.18, ws: 3.0, sailCrest: true },
@@ -237,6 +260,9 @@ function buildQuad(g, p, c0, c1, c2, opt) {
   if (p.plates) { g.pat = 0; for (let k = 0; k < 9; k++) { const z = p.bl * (0.85 - k * 0.2), s = 0.45 + Math.sin((k + 0.5) / 9 * PI) * 0.6; for (const sx of [-1, 1]) membrane(g, [[sx * 0.12, p.bh * 0.85, z - 0.25 * s + sx * 0.08], [sx * 0.2, p.bh * 0.85 + 0.95 * s, z + sx * 0.08], [sx * 0.12, p.bh * 0.85, z + 0.25 * s + sx * 0.08]], k % 2 ? c2 : shade(c2, 0.82), 0); } g.pat = 1; }
   if (p.spikes) { g.pat = 0; for (let k = 0; k < 9; k++) { const z = p.bl * (0.85 - k * 0.2); if (k < 4) { const s2 = 0.28 + k * 0.05; for (const sx of [-1, 1]) membrane(g, [[sx * 0.08, p.bh * 0.85, z - 0.16 * s2 / 0.3 * 0.5 + sx * 0.05], [sx * 0.12, p.bh * 0.85 + 0.55 * s2 / 0.3 * 0.55, z + sx * 0.05], [sx * 0.08, p.bh * 0.85, z + 0.16 * s2 / 0.3 * 0.5 + sx * 0.05]], k % 2 ? c2 : shade(c2, 0.82), 0); } else for (const sx of [-1, 1]) g.cyl(0.06, 0.004, 0.42 + (k - 4) * 0.04, HORN, { x: sx * 0.1, y: p.bh * 0.9, z, rz: -sx * 0.35, rx: -0.35 }, 0, 5); }
     for (const sx of [-1, 1]) g.cyl(0.08, 0.005, 0.7, HORN, { x: sx * p.bw * 0.85, y: p.bh * 0.15, z: -p.bl * 0.35, rz: -sx * 1.25, rx: -0.5 }, 0, 5); g.pat = 1; }
+  // v11.7：四足の背中の帆（ディメトロドン）
+  if (p.sail) { g.pat = 0; const n = 11; for (let k = 0; k < n; k++) { const z = p.bl * (0.8 - k * 0.16), hgt = p.bh * (0.9 + Math.sin((k + 0.5) / n * PI) * 2.2); g.cyl(0.035, 0.012, hgt, shade(c2, 0.6), { y: p.bh * 0.75, z }, 0, 4); }
+    membrane(g, [[0, p.bh * 0.85, p.bl * 0.9], ...arc(9, t => [0, p.bh * (0.85 + 0.15 + Math.sin(t * PI) * 2.05), p.bl * (0.82 - t * 1.66)]), [0, p.bh * 0.85, -p.bl * 0.92]], c2, 0); g.pat = 1; }
   if (p.shell) { g.pat = 0; const sc0 = shade(c2, 1.1), sc1 = shade(c2, 0.85); g.ellipsoid(p.bw * 1.22, p.bh * 1.12, p.bl * 1.08, sc0, { y: p.bh * 0.12 }, 0, 18, 12, 0, sc1, 0.03, 0.3);
     for (let r = 0; r < 5; r++) for (let k = 0; k < 9; k++) { const a = (r - 2) * 0.42, z = p.bl * (0.82 - k * 0.205), sh = Math.sqrt(Math.max(0, 1 - (z / (p.bl * 1.08)) ** 2)); g.ellipsoid(0.11, 0.05, 0.11, (r + k) % 2 ? sc1 : shade(c2, 0.95), { x: Math.sin(a) * p.bw * 1.2 * sh, y: p.bh * 0.12 + Math.cos(a) * p.bh * 1.1 * sh, z, rz: -a }, 0, 6, 3); }
     g.ellipsoid(p.hw * 1.05, p.hh * 0.45, p.hl * 0.35, sc0, { y: p.hh * 0.55, z: p.hl * 0.15 }, 2, 8, 5); g.pat = 1; }

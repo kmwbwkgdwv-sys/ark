@@ -84,7 +84,7 @@ export class FX {
       if (o.visual) continue;
       if (o.hostile) { // 生物の攻撃 → プレイヤー
         if (!G.isHost) continue;
-        for (const p of G.game.playerPositions()) { if (p.dead) continue; if (Math.hypot(p.x - o.x, p.z - o.z) < 0.8 && o.y > p.y && o.y < p.y + 2) { if (p.code === G.code) G.player.hurt(o.dmg, o.tor, '毒液'); else G.game.sendTo(p.code, { t: 'dmg', a: o.dmg, tor: o.tor, n: '毒液', blur: 1 }); if (p.code === G.code) G.ui.blur(); return true; } }
+        for (const p of G.game.playerPositions()) { if (p.dead) continue; if (Math.hypot(p.x - o.x, p.z - o.z) < 0.8 && o.y > p.y && o.y < p.y + 2) { if (p.code === G.code) G.player.hurt(o.dmg, o.tor, '毒液'); else G.game.sendTo(p.code, { t: 'dmg', a: o.dmg, tor: o.tor, n: '毒液', blur: 1 }); { const sh = G.cr.get(o.owner); if (sh && !sh.tamed) G.cr.defendOwner(p.code, sh); } if (p.code === G.code) G.ui.blur(); return true; } }
         continue;
       }
       if (o.owner !== G.code) continue;

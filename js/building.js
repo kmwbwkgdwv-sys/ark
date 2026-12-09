@@ -229,7 +229,12 @@ export class Build {
     return hit;
   }
   updateGhost(pl, it) {
-    const t = it.s, p = partOf(t), aim = this.aimPoint(); const g = this.ghost || (this.ghost = {}); g.t = t; g.show = true; g.ok = false; g.msg = '';
+    const t = it.s, p = partOf(t), aim = this.aimPoint(); const g = this.ghost || (this.ghost = {}); g.t = t; g.show = true; g.ok = false; g.msg = ''; g.convert = null;
+    // v11.6：ドア（出入口）を置いてある壁にねらって置くと、その壁が出入口＋ドアに変わる
+    if (p === 'door' || p === 'doorframe') { let w = aim.onStruct && aim.s && partOf(aim.s.t) === 'wall' ? [aim.id, aim.s] : null;
+      if (!w) { let bd2 = 1.7; for (const [id, q] of this.near(aim.x, aim.z, 2.5)) { if (partOf(q.t) !== 'wall' || aim.y < q.y - 0.5 || aim.y > q.y + 3.5) continue; const [lx, lz] = rotXZ(aim.x - q.x, aim.z - q.z, -q.r); if (Math.abs(lz) > 1.2) continue; const d = Math.abs(lx) * 0.6 + Math.abs(lz); if (Math.abs(lx) < 1.7 && d < bd2) { bd2 = d; w = [id, q]; } } }
+      if (w) { const [wid, q] = w; if (G.world.noBuild(q.x, q.z)) { g.msg = 'ここには建築できません'; return; } if (Math.hypot(q.x - pl.pos.x, q.z - pl.pos.z) > 11) { g.x = q.x; g.y = q.y; g.z = q.z; g.r = q.r; g.msg = '遠すぎます'; return; }
+        g.x = q.x; g.y = q.y; g.z = q.z; g.r = q.r; g.snap = true; g.stack = null; g.convert = wid; g.msg = p === 'door' ? 'この壁をドアにする' : 'この壁を出入口にする'; g.ok = true; return; } }
     // ソケット
     let best = null, bd = 2.8;
     for (const [, s] of this.near(aim.x, aim.z, 10)) for (const so of this.sockets(s)) { if (!so.kinds.includes(p)) continue; const d = Math.hypot(so.x - aim.x, so.z - aim.z) + Math.abs(so.y - aim.y) * 0.4; if (d < bd) { bd = d; best = so; } }
@@ -287,6 +292,10 @@ export class Build {
   placeGhost(pl, st, it) {
     const g = this.ghost; if (!g || !g.show) return; if (!g.ok) { G.ui.notify(g.msg || '設置できません'); return; }
     const t = it.s, id = 's' + uid(9), mat = matOf(t);
+    if (g.convert) { const w = this.st.get(g.convert); if (!w || partOf(w.t) !== 'wall') { G.ui.notify('壁が見つかりません'); return; } // v11.6：壁を出入口に作りかえて、ドアをはめる
+      const oldT = w.t; G.game.netStructUpdate(g.convert, { t: `${matOf(w.t)}_doorframe` }); this.dirty.add(oldT); Inv.removeStack(pl.inv, st.u, 1);
+      if (partOf(t) === 'door') G.game.netStruct(id, { t, x: w.x, y: w.y, z: w.z, r: w.r, hp: mat ? MATS[mat].hp : 600, pt: G.game.now(), by: G.code });
+      pl.addXp(1.5); G.game.saveSoon(); G.audio && G.audio.play('build'); G.ui.notify(partOf(t) === 'door' ? '🚪 壁をドアにした（✋／Eで開け閉め）' : '🚪 壁を出入口にした'); return; }
     const d = { t, x: +g.x.toFixed(3), y: +g.y.toFixed(3), z: +g.z.toFixed(3), r: +g.r.toFixed(4), hp: mat ? MATS[mat].hp : 600, pt: G.game.now(), by: G.code };
     if (CONTAINER[t]) d.inv = []; if (t === 'lamp') d.on = true;
     if (t === 'bag' || t === 'bed') d.name = `${G.player.name}の${t === 'bag' ? '寝袋' : 'ベッド'}`; if (t === 'tekport') d.name = `${G.player.name}のテレポーター${[...this.st.values()].filter(q => q.t === 'tekport').length + 1}`;
@@ -359,9 +368,9 @@ export class Build {
       if ((s.t === 'iforge' || s.t === 'forge') && s.on && ((s.fuelT || 0) > 0 || s.pw)) { for (let k = 0; k < (s.t === 'iforge' ? 3 : 1); k++) G.fx.p(s.x + rnd(-0.5, 0.5), s.y + top, s.z + rnd(-0.5, 0.5), rnd(-0.2, 0.2), rnd(1.5, 3), rnd(-0.2, 0.2), rnd(1.5, 3), [0.3, 0.29, 0.28], 0.35, rnd(0.4, 0.8), false, -0.2); if (Math.random() < 0.5) G.fx.p(s.x + rnd(-0.3, 0.3), s.y + 0.7, s.z + (s.t === 'iforge' ? 1.25 : 0.6), rnd(-0.5, 0.5), rnd(0.5, 1.6), rnd(0.2, 0.8), 0.5, [1, 0.6, 0.15], 1, 0.06, true, 3); snd('furnace', s.t === 'iforge' ? 2.2 : 3.2, 0.6); }
       else if (s.t === 'igrill' && s.on && ((s.fuelT || 0) > 0 || s.pw)) { if (Math.random() < 0.6) G.fx.p(s.x + rnd(-0.7, 0.7), s.y + 0.95, s.z + rnd(-0.4, 0.4), 0, rnd(0.6, 1.2), 0, 1.2, [0.85, 0.85, 0.85], 0.25, 0.3, false, -0.2); snd('sizzle', 2.6, 0.5); }
       else if (s.t === 'gen' && s.on && (s.fuelT || 0) > 0) { if (Math.random() < 0.5) G.fx.p(s.x + 0.55, s.y + 1.35, s.z - 0.2, rnd(-0.1, 0.1), rnd(0.8, 1.4), rnd(-0.1, 0.1), 1.4, [0.35, 0.35, 0.35], 0.3, 0.25, false, -0.2); snd('hum', 1.4, 0.35); }
-      else if (s.t === 'tekport' && (s.tpCd || 0) > G.game.now()) { const rem = s.tpCd - G.game.now(); if (rem < 45000) { const f = Math.max(0.12, Math.min(1, rem / 30000)); // v11.3：転送後の排熱（充電中）
+      else if (s.t === 'tekport' && (s.tpVt || 0) > G.game.now()) { const rem = s.tpVt - G.game.now(); if (rem < 15000) { const f = Math.max(0.12, Math.min(1, rem / 11000)); // v11.3：転送後の排熱（v11.6：見た目だけ・15秒）
           for (let k = 0; k < 6; k++) { if (Math.random() > 0.35 + f * 0.5) continue; const a = k / 6 * Math.PI * 2; G.fx.p(s.x + Math.sin(a) * 2.85, s.y + 1.8, s.z + Math.cos(a) * 2.85, Math.sin(a) * rnd(0.2, 0.8), rnd(1.5, 3.5) * f + 0.5, Math.cos(a) * rnd(0.2, 0.8), rnd(1, 2), [0.88, 0.92, 0.96], 0.35 * f + 0.1, rnd(0.25, 0.55)); }
-          if (Math.random() < 0.3 * f) G.fx.p(s.x + rnd(-2, 2), s.y + 0.4, s.z + rnd(-2, 2), 0, rnd(0.3, 0.8), 0, 0.6, [1, 0.55, 0.25], 0.8, 0.06, true); if (rem > 38000) snd('tpvent', 8, 0.7); } }
+          if (Math.random() < 0.3 * f) G.fx.p(s.x + rnd(-2, 2), s.y + 0.4, s.z + rnd(-2, 2), 0, rnd(0.3, 0.8), 0, 0.6, [1, 0.55, 0.25], 0.8, 0.06, true); if (rem > 11000) snd('tpvent', 8, 0.7); } }
       if (!busy) continue;
       if (s.t === 'smithy') { if (s._sT <= 0) for (let k = 0; k < 6; k++) G.fx.p(s.x + rnd(-0.2, 0.2), s.y + top + 0.05, s.z + rnd(-0.2, 0.2), rnd(-1.5, 1.5), rnd(1, 2.5), rnd(-1.5, 1.5), 0.35, [1, 0.75, 0.3], 1, 0.05, true, 6); snd('anvil', 0.95, 0.75); }
       else if (s.t === 'fab' || s.t === 'replicator') { const c = s.t === 'fab' ? [0.4, 0.85, 1] : [0.45, 1, 1]; for (let k = 0; k < 2; k++) G.fx.p(s.x + rnd(-0.5, 0.5), s.y + rnd(0.4, top), s.z + rnd(-0.4, 0.4), rnd(-0.6, 0.6), rnd(0.2, 1), rnd(-0.6, 0.6), 0.4, c, 1, 0.05, true); snd('hum', 1.6, 0.55); }
@@ -443,6 +452,6 @@ export class Build {
     const life = kind === 'bag' ? 1800000 : kind === 'stash' ? 6 * 3600000 : kind === 'supply' ? 900000 : kind === 'nest' ? 1200000 : 600000;
     // v9：落とした瞬間は手元（や死んだ場所の少し上）から重力で落ちて、地面で小さく跳ねる（見た目だけ。位置は最初から着地点）
     const from = o && o.from ? { fx: +o.from[0].toFixed(2), fy: +o.from[1].toFixed(2), fz: +o.from[2].toFixed(2) } : kind === 'bag' || kind === 'stash' || kind === 'item' || kind === 'loot' ? { fx: +x.toFixed(2), fy: +(gy + 1.3).toFixed(2), fz: +z.toFixed(2) } : {};
-    G.game.netDrop(id, { x: +x.toFixed(2), y: +gy.toFixed(2), z: +z.toFixed(2), kind, name, ...(owner ? { own: owner } : {}), items: Inv.serialize(rest), exp: G.game.now() + life, ry: Math.random() * 6, t0: G.game.now(), ...from });
+    G.game.netDrop(id, { x: +x.toFixed(2), y: +gy.toFixed(2), z: +z.toFixed(2), kind, name, ...(owner ? { own: owner } : {}), items: Inv.serialize(rest), exp: G.game.now() + life, ry: Math.random() * 6, t0: G.game.now(), ...from, ...(o && o.lay && !eggs.length ? { lay: o.lay } : {}) });
   }
 }
