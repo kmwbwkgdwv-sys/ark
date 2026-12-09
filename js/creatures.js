@@ -161,12 +161,18 @@ export class Creatures {
   // ・全員から180m以上離れた野生の生き物は消える（気絶中・テイム中・テイム済み・ボスは消えない）
   surfacePlayers(alive = true) { return G.game.playerPositions().filter(p => p.area === 's' && (!alive || !p.dead)); }
   nearestDist(x, z, pls) { let d = 1e9; for (const p of pls) { const q = Math.hypot(p.x - x, p.z - z); if (q < d) d = q; } return d; }
-  inSpawnRange(x, z, pls) { const d = this.nearestDist(x, z, pls); return d >= SPN.min && d <= SPN.max; }
+  // v11.4：湧きの設定（ホストの画質に合わせる）。近く（25〜130m）は今までより少し多め＋遠く（130m〜見える距離の手前）にも群れを置いて、遠くにも恐竜が見えるように
+  spnCfg() { const st = G.settings || {}, q = st.lite ? 0 : clamp((st.quality ?? 1) + 1, 1, 3); const far = [170, 210, 250, 290][q];
+    return { far, farN: [8, 12, 18, 24][q], nearN: [16, 20, 24, 26][q], world: [100, 130, 170, 200][q], despawn: far + 60 }; }
+  // v11.5：プレイヤーが見ている方向の背後（後ろ約130°）か。背後や近く（60m以内）には敵対する恐竜を湧かせない（後ろからの奇襲を減らす）
+  behindOf(pl, x, z) { const vy = pl.vy ?? pl.ry; if (vy == null) return false; const dx = x - pl.x, dz = z - pl.z, d = Math.hypot(dx, dz) || 1; return (Math.sin(vy) * dx + Math.cos(vy) * dz) / d < -0.42; }
+  behindAny(x, z, pls, R = 260) { for (const p of pls) if (Math.abs(p.x - x) < R && Math.abs(p.z - z) < R && Math.hypot(p.x - x, p.z - z) < R && this.behindOf(p, x, z)) return true; return false; }
+  inSpawnRange(x, z, pls) { const d = this.nearestDist(x, z, pls); return d >= SPN.min && d <= this.spnCfg().far; }
   // v10：2点の間が地形でさえぎられているか（岩陰に隠れる判定）
   losBlocked(x0, y0, z0, x1, y1, z1) { for (let k = 1; k < 8; k++) { const t = k / 8, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t, y = y0 + (y1 - y0) * t; if (G.world.terrainH(x, z) > y + 1) return true; } return false; }
   nearBase(x, z, r = SPN.safe) { for (const id of G.build.near(x, z, r)) { const s = G.build.st.get(id); if (s && Math.hypot(s.x - x, s.z - z) < r) return true; } return false; }
   despawnTick() {
-    const pls = this.surfacePlayers(false); const D = SPN.despawn;
+    const pls = this.surfacePlayers(false); const D = this.spnCfg().despawn;
     for (const c of [...this.list.values()]) {
       if (c.tamed || c.boss || c.ko || c.tame || c.carriedBy || c.rider || c.area !== 's') continue;
       let near = false; for (const p of pls) if (Math.abs(p.x - c.x) < D && Math.abs(p.z - c.z) < D && Math.hypot(p.x - c.x, p.z - c.z) < D) { near = true; break; }
@@ -175,20 +181,24 @@ export class Creatures {
   }
   playerSpawnTick(fast = false) {
     const W = G.world, pls = this.surfacePlayers(); if (!pls.length) return;
-    const per = G.settings && G.settings.lite ? SPN.perLite : SPN.per, worldCap = Math.min(SPN.world, Math.max(per + 4, per * pls.length));
+    const cf = this.spnCfg(), per = cf.nearN + cf.farN, worldCap = Math.min(cf.world, Math.max(per + 6, per * pls.length));
     let tot = 0; for (const c of this.list.values()) if (!c.tamed && !c.boss && !c.dead && c.area === 's') tot++;
     for (const pl of pls) {
       if (tot >= worldCap) return;
-      let land = 0, sea = 0; for (const c of this.list.values()) { if (c.tamed || c.boss || c.dead || c.area !== 's') continue; const dx = c.x - pl.x, dz = c.z - pl.z; if (Math.abs(dx) > SPN.max || Math.abs(dz) > SPN.max || Math.hypot(dx, dz) > SPN.max) continue; if (sx(c).swim) sea++; else land++; }
-      let packs = fast || land < per * 0.5 ? 2 : 1;
-      for (let k = 0; k < 14 && packs > 0; k++) {
-        const a = Math.random() * TAU, r = Math.sqrt(rnd(SPN.min * SPN.min, SPN.max * SPN.max)), x = pl.x + Math.cos(a) * r, z = pl.z + Math.sin(a) * r;
+      let near = 0, far = 0, sea = 0; for (const c of this.list.values()) { if (c.tamed || c.boss || c.dead || c.area !== 's') continue; const dx = c.x - pl.x, dz = c.z - pl.z; if (Math.abs(dx) > cf.far || Math.abs(dz) > cf.far) continue; const d = Math.hypot(dx, dz); if (d > cf.far) continue; if (sx(c).swim) sea++; else if (d < SPN.near) near++; else far++; }
+      // 近く・遠くのそれぞれで、足りなければ群れを出す（少ない時は一度に2〜3つ）
+      let pN = near >= cf.nearN ? 0 : fast || near < cf.nearN * 0.5 ? 3 : 1, pF = far >= cf.farN ? 0 : fast || far < cf.farN * 0.5 ? 2 : 1, pS = sea < SPN.ocean ? 1 : 0;
+      for (let k = 0; k < 30 && (pN > 0 || pF > 0 || pS > 0) && tot < worldCap; k++) {
+        const ring = pN > 0 && (pF <= 0 || k % 2 === 0) ? 0 : 1, r0 = ring ? SPN.near : SPN.min, r1 = ring ? cf.far : SPN.near;
+        const a = Math.random() * TAU, r = Math.sqrt(rnd(r0 * r0, r1 * r1)), x = pl.x + Math.cos(a) * r, z = pl.z + Math.sin(a) * r;
         if (x < BOUND.x0 + 30 || x > BOUND.x1 - 30 || z < BOUND.z0 + 30 || z > BOUND.z1 - 30 || W.zoneAt(x, z) || !this.inSpawnRange(x, z, pls)) continue;
         const h = W.terrainH(x, z);
-        if (h < -6) { if (sea >= SPN.ocean || h < -39) continue; const n = this.spawnPack(x, z, 'ocean'); if (n) { tot += n; sea += n; packs--; } continue; }
-        if (land >= per) continue;
-        if (h < 0.8 || W.noBuild(x, z) || W.slope(x, z) > 0.35) continue;
-        const n = this.spawnPack(x, z, this.spawnKey({ x, z, b: W.biomeAt(x, z) }), 's', null, this.nearBase(x, z)); if (n) { tot += n; land += n; packs--; }
+        const behind = this.behindAny(x, z, pls, cf.far + 10); if (behind && Math.random() < (ring ? 0.55 : 0.85)) continue; // 背後にはあまり湧かせない（湧いても敵対しない種類だけ）
+        const calm = behind || this.nearestDist(x, z, pls) < 60;
+        if (h < -6) { if (pS <= 0 || h < -39) continue; const n = this.spawnPack(x, z, 'ocean', 's', null, calm); if (n) { tot += n; sea += n; pS--; } continue; }
+        if ((ring ? pF : pN) <= 0) continue;
+        if (h < 0.8 || W.noBuild(x, z) || W.slope(x, z) > 0.4) continue;
+        const n = this.spawnPack(x, z, this.spawnKey({ x, z, b: W.biomeAt(x, z) }), 's', null, calm || this.nearBase(x, z)); if (n) { tot += n; if (ring) { far += n; pF--; } else { near += n; pN--; } }
       }
     }
   }
@@ -201,7 +211,7 @@ export class Creatures {
       if ((sp0.diff || 1) < 3) continue; const want = sp0.diff >= 4 ? 8 : 5; let k = 0;
       for (const c of this.list.values()) if (!c.tamed && !c.dead && c.area === 's' && sx(c).temper === 'aggressive' && sx(c).diet === 'carn' && Math.hypot(c.x - sp0.x, c.z - sp0.z) < 170) k++;
       if (k >= want) continue;
-      const a = Math.random() * Math.PI * 2, r = 60 + Math.random() * 80, x = sp0.x + Math.cos(a) * r, z = sp0.z + Math.sin(a) * r; if (!this.inSpawnRange(x, z, pls) || this.nearBase(x, z)) continue;
+      const a = Math.random() * Math.PI * 2, r = 60 + Math.random() * 80, x = sp0.x + Math.cos(a) * r, z = sp0.z + Math.sin(a) * r; if (!this.inSpawnRange(x, z, pls) || this.nearBase(x, z) || this.nearestDist(x, z, pls) < 60 || this.behindAny(x, z, pls)) continue;
       const b = G.world.biomeAt(x, z); if (b === B.OCEAN) continue; const reg = G.world.regionAt(x, z, b); const list = DEN[reg] || DEN[biomeKey(b)] || DEN.grass; const spn = list[Math.floor(Math.random() * list.length)];
       const S = SPECIES[spn]; const n = S.pack[1] > 1 ? rndi(Math.max(2, S.pack[0]), S.pack[1] + 1) : 1; let lead = null;
       for (let q = 0; q < n; q++) { const c = this.make(spn, x + rnd(-5, 5), z + rnd(-5, 5), { lv: Math.min(120, rndi(5, 18) * 5 + (sp0.diff - 3) * 15), area: 's', home: { x: sp0.x, z: sp0.z } }); if (!lead) lead = c; else c.herd = lead.id; this.announce(c); }
@@ -216,14 +226,14 @@ export class Creatures {
       const q = Math.random(), sp = q < 0.42 ? 'eel' : q < 0.78 ? 'mega' : 'mosa', S = SPECIES[sp]; if (!S || (S.deep && h > -20)) continue; const n = sp === 'eel' ? rndi(4, 8) : sp === 'mega' ? rndi(2, 4) : 1; let lead = null;
       for (let i = 0; i < n; i++) { const c = this.make(sp, x + rnd(-6, 6), z + rnd(-6, 6), { lv: 5 * rndi(20, 30), area: 's', home: { x, z }, y: h * 0.45 }); c.abyssSea = true; c.abyss = true; if (!lead) lead = c; else c.herd = lead.id; this.announce(c); } break; }
     for (const n of W.wyvNests) {
-      const nd = this.nearestDist(n.x, n.z, pls); if ((wy[n.id] || 0) < 2 && nd > 60 && nd < SPN.despawn - 15) { const sp = { f: 'wyv_fire', l: 'wyv_light', p: 'wyv_poison' }[n.el]; const c = this.make(sp, n.x + rnd(-12, 12), n.z + rnd(-12, 12), { lv: 5 * rndi(20, 38), area: 's', home: { x: n.x, z: n.z }, sex: (wy[n.id] || 0) === 0 ? 'F' : undefined }); c.nest = n.id; c.abyss = true; wy[n.id] = (wy[n.id] || 0) + 1; this.announce(c); }
+      const nd = this.nearestDist(n.x, n.z, pls); if ((wy[n.id] || 0) < 2 && nd > 60 && nd < this.spnCfg().despawn - 15) { const sp = { f: 'wyv_fire', l: 'wyv_light', p: 'wyv_poison' }[n.el]; const c = this.make(sp, n.x + rnd(-12, 12), n.z + rnd(-12, 12), { lv: 5 * rndi(20, 38), area: 's', home: { x: n.x, z: n.z }, sex: (wy[n.id] || 0) === 0 ? 'F' : undefined }); c.nest = n.id; c.abyss = true; wy[n.id] = (wy[n.id] || 0) + 1; this.announce(c); }
       // 巣：時々、受精卵が産み落とされる（Lvと属性つき）
       let has = null; for (const [id, d] of G.build.drops) if (d.wyn === n.id) has = d; const now = G.game.now();
       if (!has && now > (n.next || 0)) { n.next = now + rnd(10, 15) * 60000; /* v10：盗まれた後は10〜15分で、どこかの巣に新しい卵 */ const sp = { f: 'wyv_fire', l: 'wyv_light', p: 'wyv_poison' }[n.el], egg = Math.random() < 0.7;
         const st = [Inv.newStack('wood', 6)]; if (egg) { const lv = 5 * rndi(10, 38), /* v10：Lv50〜190 */ e = Inv.newStack('wegg_' + n.el, 1); e.x = { sp, lv, w: wildLevelPoints(lv), col: this.rollColors(sp), mut: 0, size: 'l' }; st.push(e); }
         G.build.dropItems(n.x, n.y, n.z, st, 'nest', 'ワイバーンの巣'); const id = [...G.build.drops.keys()].pop(), d = G.build.drops.get(id); if (d) { d.sp = sp; d.wyn = n.id; d.exp = now + 3600000; G.game.netDrop(id, d); } }
     }
-    if (alphaW < 1) { const n = W.wyvNests[Math.floor(Math.random() * W.wyvNests.length)]; if (n && this.nearestDist(n.x, n.z, pls) > 90 && this.nearestDist(n.x, n.z, pls) < SPN.despawn - 10) { const sp = pick(['wyv_fire', 'wyv_light', 'wyv_poison']); const a = this.make(sp, n.x, n.z, { lv: 190, alpha: true, area: 's', home: { x: n.x, z: n.z }, sex: 'F' }); a.abyss = true; this.announce(a); } }
+    if (alphaW < 1) { const n = W.wyvNests[Math.floor(Math.random() * W.wyvNests.length)]; if (n && this.nearestDist(n.x, n.z, pls) > 90 && this.nearestDist(n.x, n.z, pls) < this.spnCfg().despawn - 10) { const sp = pick(['wyv_fire', 'wyv_light', 'wyv_poison']); const a = this.make(sp, n.x, n.z, { lv: 190, alpha: true, area: 's', home: { x: n.x, z: n.z }, sex: 'F' }); a.abyss = true; this.announce(a); } }
   }
   // 気絶したメスのワイバーンからミルクを搾る（1回の気絶につき1度）
   milkWyvern(id, code) {
@@ -262,7 +272,7 @@ export class Creatures {
       this.tickCreature(c, dt, players, now);
     }
     for (const e of this.eggs.values()) this.tickEgg(e, dt);
-    this.spawnT -= dt; if (this.spawnT <= 0) { this.spawnT = 4; this.respawnTick(); }
+    this.spawnT -= dt; if (this.spawnT <= 0) { this.spawnT = 3; this.respawnTick(); }
     abilTick(dt); // v8：固有能力（水辺の強化・出血・野生の特技）
   }
   tickCreature(c, dt, players, now) {
@@ -1193,7 +1203,7 @@ const SP_RANK = { dodo: 1, parasaur: 1, trike: 1, ptera: 1, dilo: 1, galli: 1, l
   rex: 4, yuty: 4, mammoth: 4, direwolf: 4, ankylo: 4, doed: 4, quetz: 4, saber: 4, rhino: 4, allo: 4, plesio: 4, basilo: 4,
   giga: 5, mosa: 5, wyv_fire: 5, wyv_light: 5, wyv_poison: 5 };
 const DFOLD = [[0, 1.1, 0.5], [0, 1.5, -0.6]], PFOLD = [[0, 0.9, -0.9], [0, 1.2, 0]], BFOLD = [[0, 1.45, -0.15], [0, 1.5, 0.2]]; // 鳥は翼を背中に沿ってたたむ // 地上で翼をたたんだ形（ワイバーン／翼竜・鳥）
-const SPN = { min: 25, max: 130, despawn: 180, safe: 25, per: 18, perLite: 15, ocean: 6, world: 80 }; // v9：湧きの範囲（m）と上限
+const SPN = { min: 25, max: 130, near: 130, despawn: 180, safe: 25, per: 18, perLite: 15, ocean: 6, world: 80 }; // v9：湧きの範囲（m）と上限（v11.4：画質に合わせて spnCfg で広げる）
 function dangerOf(bk) { if (!bk) return 0; let d = 0; for (const k of bk.split('|')) d = Math.max(d, DANGER[k] ?? 1); return d; }
 // 振りかぶり→振り下ろし→戻しのキーフレーム（t:0〜1）。値は [肩の前後, 肩の開き, 肘, 胴のひねり, 胴の前傾]
 const SWING_K = [[0, 0, 0, 0, 0, 0], [0.36, -2.75, 0.25, -1.55, 0.42, -0.14], [0.47, -1.6, 0.1, -0.7, 0.05, 0.12], [0.56, -0.45, -0.15, -0.18, -0.42, 0.3], [0.72, -0.62, -0.08, -0.35, -0.3, 0.2], [1, 0, 0, 0, 0, 0]];

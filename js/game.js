@@ -476,7 +476,7 @@ export class Game {
     const lt = performance.now(), st = v.t ?? lt, d = lt - st; r.off = r.off == null || d < r.off ? d : r.off + (d - r.off) * 0.02;
     const T0 = st + r.off; r.buf = r.buf || []; if (r.buf.length && Math.hypot(v.x - r.buf[r.buf.length - 1].x, v.z - r.buf[r.buf.length - 1].z) > 40) r.buf.length = 0;
     if (!r.buf.length || T0 > r.buf[r.buf.length - 1].t) r.buf.push({ t: T0, x: v.x, y: v.y, z: v.z, r: v.r || 0 }); if (r.buf.length > 30) r.buf.shift();
-    r.tx = v.x; r.ty = v.y; r.tz = v.z; r.tr = v.r; r.a = v.a || 0; r.h = v.h || ''; r.mt = v.m ? v.m[0] : null; r.area = v.ar || 's'; r.dead = !!(r.a & 32); r.crouch = !!(r.a & 4); r.inWater = !!(r.a & 8); r.t = performance.now();
+    r.tx = v.x; r.ty = v.y; r.tz = v.z; r.tr = v.r; r.vy = v.c ?? v.r; r.a = v.a || 0; r.h = v.h || ''; r.mt = v.m ? v.m[0] : null; r.area = v.ar || 's'; r.dead = !!(r.a & 32); r.crouch = !!(r.a & 4); r.inWater = !!(r.a & 8); r.t = performance.now();
     { const dn = !!(r.a & 128); if (dn && !r.downed) { r.dnSince = G.t; if (G.ui && G.player && !G.player.dead) { G.ui.notify(`🆘 ${this.nameOf(k)} がダウン！ そばで✋（E）を長押しして蘇生`, 'death'); G.audio && G.audio.play('heart', 1); } } r.downed = dn; r.dn = dn ? v.dn || [60, 0] : null; }
     if (G.isHost && v.m) { const c = G.cr.get(v.m[0]); if (c && c.tamed) { c.x = v.m[1]; c.y = v.m[2]; c.z = v.m[3]; c.ry = v.m[4]; c.rider = k; c.remoteRide = true; c.spdNow = v.m[5] || 0; c.flying = !!v.m[6]; } }
     if (G.isHost && !v.m) for (const c of G.cr.list.values()) if (c.rider === k) { c.rider = null; c.remoteRide = false; }
@@ -486,8 +486,8 @@ export class Game {
   // ---------- ネットワーク補助 ----------
   playerPositions() {
     const p = G.player, out = [];
-    if (p) out.push({ code: G.code, hpf: p.hp / (p.maxHp || 100), x: p.pos.x, y: p.pos.y, z: p.pos.z, ry: p.yaw, dead: p.dead, mt: p.mount, crouch: p.crouch, area: this.areaOf(p.pos.x, p.pos.z), inWater: p.swim || p.under || (p.mount && (G.cr.get(p.mount) || {}).swimming), downed: !!p.downed, dnT: p.downed ? G.t - p.downed.t0 : 0 });
-    for (const r of G.remote.values()) if (r.ty > -900) out.push({ code: r.code, x: r.tx ?? r.x, y: r.ty ?? r.y, z: r.tz ?? r.z, ry: r.ry, dead: r.dead, mt: r.mt, crouch: r.crouch, area: r.area, inWater: r.inWater, downed: !!r.downed, dnT: r.downed ? G.t - (r.dnSince ?? G.t) : 0 });
+    if (p) out.push({ code: G.code, hpf: p.hp / (p.maxHp || 100), x: p.pos.x, y: p.pos.y, z: p.pos.z, ry: p.yaw, vy: G.input.I.camYaw, dead: p.dead, mt: p.mount, crouch: p.crouch, area: this.areaOf(p.pos.x, p.pos.z), inWater: p.swim || p.under || (p.mount && (G.cr.get(p.mount) || {}).swimming), downed: !!p.downed, dnT: p.downed ? G.t - p.downed.t0 : 0 });
+    for (const r of G.remote.values()) if (r.ty > -900) out.push({ code: r.code, x: r.tx ?? r.x, y: r.ty ?? r.y, z: r.tz ?? r.z, ry: r.ry, vy: r.vy ?? r.tr ?? r.ry, dead: r.dead, mt: r.mt, crouch: r.crouch, area: r.area, inWater: r.inWater, downed: !!r.downed, dnT: r.downed ? G.t - (r.dnSince ?? G.t) : 0 });
     return out;
   }
   areaOf(x, z) { const zn = this.world.zoneAt(x, z); if (!zn) return 's'; return zn.kind === 'cave' ? 'c' + zn.id : 'a' + zn.id; }
@@ -651,7 +651,7 @@ export class Game {
     if (inp.ui.drop) { const h = p.held(); if (h) p.drop(h.u, item(h.id).st > 1 ? 1 : null); }
     // 時間
     if (G.isHost) { G.tod += dt / G.DAY_LEN; if (G.tod >= 1) { G.tod -= 1; G.day++; } } else G.tod = (G.tod + dt / G.DAY_LEN) % 1;
-    if (this.warp) this.warpTick(dt, p); else p.update(dt, inp); this.tpTick(dt); // v11：ワープ中は操作できない
+    if (this.warp) this.warpTick(dt, p); else p.update(dt, inp); this.tpTick(dt); this.threatTick(dt); // v11：ワープ中は操作できない
     // 生物
     if (G.isHost) { G.cr.updateHost(dt); G.cr.flushTames(dt); G.build.tickStations(dt); this.hostTick(dt); }
     else G.cr.interpolate(dt);
@@ -734,7 +734,7 @@ export class Game {
     if (this.netT <= 0) {
       this.netT = 0.1; const h = p.heldItem();
       const a = (p.moving > 0.5 ? (p.sprint ? 2 : 1) : 0) | (p.crouch ? 4 : 0) | (p.swim || p.under ? 8 : 0) | (p.atkT > 0 ? 16 : 0) | (p.dead ? 32 : 0) | (p.ko || p.downed ? 64 : 0) | (p.downed ? 128 : 0) | ((p.whT || 0) > G.t ? 256 : 0);
-      const st = { x: +p.pos.x.toFixed(2), y: +p.pos.y.toFixed(2), z: +p.pos.z.toFixed(2), r: +p.yaw.toFixed(2), a, h: h ? h.id : '', ar: this.areaOf(p.pos.x, p.pos.z) };
+      const st = { x: +p.pos.x.toFixed(2), y: +p.pos.y.toFixed(2), z: +p.pos.z.toFixed(2), r: +p.yaw.toFixed(2), c: +(G.input.I.camYaw || 0).toFixed(2), a, h: h ? h.id : '', ar: this.areaOf(p.pos.x, p.pos.z) }; // c：見ている方向（ホストが背後に湧かせないため）
       if (p.downed) st.dn = [Math.ceil(p.downed.t), Math.round(p.downed.prog * 100)]; /* v11：ダウン中の残り秒数と蘇生の進み */
       if (p.mount) { const c = G.cr.get(p.mount); if (c) st.m = [c.id, +c.x.toFixed(2), +c.y.toFixed(2), +c.z.toFixed(2), +c.ry.toFixed(2), +(c.spdNow || 0).toFixed(1), c.flying ? 1 : 0]; }
       const js = JSON.stringify(st); if (js !== this.lastSent || (this.sentT || 0) > 1) { st.t = Math.round(performance.now()); net.db.set(net.rp('p/' + G.code), st); this.lastSent = js; this.sentT = 0; } else this.sentT = (this.sentT || 0) + 0.1;
@@ -1070,6 +1070,22 @@ export class Game {
       if (W.biomeAt(x, z) !== b) continue; const y = W.groundH(x, z) - 0.2, L = 26 + h * 40, w = 0.6 + h * 2.2;
       m4Compose(this.mat, x, y, z, rx, ry, 0, w, L, w); R.draw(this.shaftMesh, this.mat, { alpha: a0 * (1 - d / 40) * (0.6 + h * 1.8), add: true, emit: [0.5, 0.45, 0.32], noShadow: true });
     }
+  }
+  // v11.5：自分を狙って近づいてくる敵（画面の外・背後）を画面の端の赤い矢印で知らせる。背後から迫ると心音（スマホは振動）
+  threatTick(dt) {
+    this.thT = (this.thT || 0) - dt; if (this.thT > 0) return; this.thT = 0.2;
+    const el = this._thEl || (this._thEl = document.getElementById('threat')); if (!el) return;
+    const p = G.player, yaw = G.input.I.camYaw || 0, out = [], now = performance.now();
+    if (!p.dead && !this.warp) for (const c of G.cr.list.values()) {
+      if (c.tamed || c.dead || c.ko) { c._pd = null; continue; } const S = SPECIES[c.sp]; if (!S || S.temper !== 'aggressive' || S.boss) continue;
+      const dx = c.x - p.pos.x, dz = c.z - p.pos.z; if (Math.abs(dx) > 55 || Math.abs(dz) > 55) { c._pd = null; continue; } const d = Math.hypot(dx, dz); if (d > 55) { c._pd = null; continue; }
+      const tg = c.target, hunt = G.isHost ? !!tg && ((tg.k === 'p' && tg.id === G.code) || (tg.k === 'c' && tg.id === p.mount)) : c._pd != null && c._pd - d > 0.18 && (c.spdNow || 0) > 2.2; // ホスト以外は「近づいてくる速さ」で判断
+      c._pd = d; if (!hunt) continue; let rel = Math.atan2(dx, dz) - yaw; rel = Math.atan2(Math.sin(rel), Math.cos(rel)); if (Math.abs(rel) < 0.9) continue; out.push({ c, d, rel });
+    }
+    out.sort((a, b) => a.d - b.d); const key = out.slice(0, 3).map(o => o.c.id + ':' + Math.round(o.rel * 10) + ':' + Math.round(o.d / 5)).join('|'); if (key === this._thKey) return; this._thKey = key;
+    el.innerHTML = out.slice(0, 3).map(o => { const sx = -Math.sin(o.rel), sy = Math.cos(o.rel), op = clamp(1.25 - o.d / 55, 0.35, 1), sc = clamp(1.5 - o.d / 60, 0.8, 1.4); return `<div class="th${Math.abs(o.rel) > 2.2 ? ' back' : ''}" style="left:${(50 + sx * 36).toFixed(1)}%;top:${(48 - sy * 31).toFixed(1)}%;opacity:${op.toFixed(2)};transform:translate(-50%,-50%) rotate(${(-o.rel).toFixed(3)}rad) scale(${sc.toFixed(2)})"><i></i><b>${Math.round(o.d)}m</b></div>`; }).join('');
+    const back = out.find(o => Math.abs(o.rel) > 1.9 && o.d < 40 && now - (o.c._warn || 0) > 15000);
+    if (back) { back.c._warn = now; G.audio && G.audio.play('heart', 1); try { navigator.vibrate && navigator.vibrate([60, 60, 60]); } catch { } if (!this._thNote || now - this._thNote > 30000) { this._thNote = now; G.ui.notify(`⚠️ 後ろから ${(SPECIES[back.c.sp] || {}).n || '敵'} が迫っている！`, 'death'); } }
   }
   // v11.3：転送の円（光のドーム・走査リング・六角形の床・到着の光の柱）
   tpHexBuild(s) {

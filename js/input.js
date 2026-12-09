@@ -73,6 +73,17 @@ export class Input {
     // v7.1：画面（3D）とボタンの上で始まった指だけを受け持つ。メニューやインベントリの上の指はブラウザにそのまま任せるので、
     // 一覧のスクロールがゲームの処理待ちで引っかからない（以前はゲーム全体で受けて、スクロールのたびに処理待ちが入っていた）
     this.c.addEventListener('touchstart', ts, { passive: false }); zone.addEventListener('touchstart', ts, { passive: false });
+    // v11.5：スティックを押したまま、ほかの指で上のボタン（持ち物・地図など）・ホットバー・ミニマップを押せるように。
+    // 2本目の指のタップはブラウザが「クリック」にしてくれないことがあるので、指が触れた瞬間に反応させる（クリックの二重発動はしない）
+    const hudTap = (e) => {
+      if (this.layoutEdit || !G.started) return;
+      for (const t of e.changedTouches) {
+        const el = document.elementFromPoint(t.clientX, t.clientY); if (!el || el.closest('.panel,.modal,#title')) continue;
+        const tg = el.closest('[data-ui]') || el.closest('#hotbar [data-hot]') || el.closest('#minimap'); if (!tg) continue;
+        if (e.cancelable) e.preventDefault(); tg.classList.add('tapOn'); setTimeout(() => tg.classList.remove('tapOn'), 160); tg.click();
+      }
+    };
+    addEventListener('touchstart', hudTap, { passive: false, capture: true });
     addEventListener('touchmove', tm, { passive: true }); addEventListener('touchend', te); addEventListener('touchcancel', te);
   }
   btnDown(b, id) {
