@@ -372,8 +372,8 @@ export class Game {
   // v11.8：🌀テレポート（右上のボタン）。行き先＝目覚める場所（1〜8）から見た東西南北の少し先（海・崖・洞窟の入口は避けて近くの安全な陸地）
   navDest(i, dir) {
     const W = this.world, sp = W.spawns[i]; if (!sp) return null; const D = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] }[dir] || [1, 0], base = Math.atan2(D[0], D[1]);
-    for (const da of [0, 0.22, -0.22, 0.45, -0.45, 0.7, -0.7]) { const a = base + da, dx = Math.sin(a), dz = Math.cos(a);
-      for (const d of [160, 130, 200, 100, 240, 80, 290, 60]) { const x = sp.x + dx * d, z = sp.z + dz * d; if (x < -HALF + 120 || x > 2900 || z < -HALF + 120 || z > HALF - 120) continue;
+    for (const da of [0, 0.18, -0.18, 0.36, -0.36, 0.55, -0.55]) { const a = base + da, dx = Math.sin(a), dz = Math.cos(a);
+      for (const d of [600, 520, 680, 440, 760, 360, 300, 240, 180]) { /* v11.11：約600m先（東西南北ではっきり違う場所に） */ const x = sp.x + dx * d, z = sp.z + dz * d; if (x < -HALF + 120 || x > 2900 || z < -HALF + 120 || z > HALF - 120) continue;
         if (W.zoneAt(x, z) || W.terrainH(x, z) < 1 || W.slope(x, z) > 0.32 || W.noBuild(x, z) || !W.safeSpot(x, z)) continue;
         return { x: +x.toFixed(2), y: +W.groundH(x, z).toFixed(2), z: +z.toFixed(2), d }; } }
     return null;
