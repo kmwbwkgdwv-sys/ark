@@ -2,7 +2,7 @@
 import { G } from './state.js';
 import { SPECIES, calcStats, wildLevelPoints, tameFoodValue, canEat, PALETTE, MAX_TAME_LV, tameXpNeed, STAT_KEYS, PATTERN, canLevel, weightMul, speeds, incubRange, comfortFoods, growthStage } from './data/species.js';
 import { ITEMS, item, ENGRAMS } from './data/items.js';
-import { buildCreature, Rig, shade } from './models.js';
+import { buildCreature, Rig, shade, buildMisc } from './models.js';
 import { withDetail, Geo } from './engine/geom.js';
 import { m4, m4Compose, clamp, lerp, rnd, rndi, pick, angDiff, uid, TAU, hexToRgb } from './engine/math.js';
 import { SEA, WS, B, NODE, biomeKey, ABYSS, inAbyssW, BOUND } from './world.js';
@@ -11,6 +11,8 @@ import { ABIL, crWeight, dmgMul, takenMul, spdMul, abilTick, onBite, radarActive
 
 const FOODVAL = { berry: 25, rawmeat: 50, prime: 60, cookmeat: 30, cookprime: 45, spoiled: 15, kib: 90, wyv_milk: 70 };
 const EGG_ITEM = { s: 'egg_s', m: 'egg_m', l: 'egg_l' };
+// v11.9：ネットが効かない大型の生き物（ボス・ワイバーンも効かない）
+const NET_IMMUNE = new Set(['rex', 'giga', 'spino', 'yuty', 'acro', 'bronto', 'diplo', 'brachio', 'mammoth', 'paracer', 'quetz', 'mosa', 'plesio', 'basilo', 'krono', 'theri', 'megather']);
 const NOCT = new Set(['bat', 'spider', 'thyla', 'direwolf', 'saber', 'scorp', 'troodon']); // 夜行性：夜は好戦的、昼はおとなしく眠りがち
 const SCAV = new Set(['argent', 'compy', 'dimorph']); // 腐肉食：近くで生き物が死ぬと集まってくる
 const NEST = new Set(['raptor', 'dilo', 'carno', 'trike', 'pachy', 'parasaur', 'compy', 'galli', 'iguano', 'kentro', 'yuty']); // 野生の巣を作る
@@ -282,6 +284,8 @@ export class Creatures {
     if (s.atk.breath && !c.dead && !c.ko && c.target && !(c.brCd > 0) && !(c.fireT > 0)) { const tp = this.targetPos(c.target); if (tp) { const d = Math.hypot(tp.x - c.x, tp.z - c.z); if (d < 24 && d > 3) { c.ry = Math.atan2(tp.x - c.x, tp.z - c.z); c.fireT = 1.5; c.brCd = 6 + Math.random() * 3; c.breathK = s.atk.breath; } } } // 離れていてもブレスを吐く
     if (c.dead) { c.deadT = (c.deadT || 0) + dt; if (c.deadT > (c.tamed ? 300 : 180) || (c.carcass != null && c.carcass <= 0)) this.remove(c.id); return; }
     // 気絶値
+    if (c.netU) { if (c.ko || c.dead) c.netU = 0; else if (G.t >= c.netU) { c.netU = 0; c.netImmU = G.t + 30; G.game.netFx('netbreak', { x: +c.x.toFixed(1), y: +(c.y + 0.5).toFixed(1), z: +c.z.toFixed(1) }); } // v11.9：時間切れでネットが破れる（30秒はネットを警戒）
+      else { c.bolaT = Math.max(c.bolaT, 0.25); c.flying = false; c.vx = c.vz = 0; c.atkCd = Math.max(c.atkCd, 0.6); c.state = 'idle'; } } // 気絶するとネットは自動で外れる
     if (c.ko) { this.tickKO(c, dt, st); return; }
     if (c.tor > 0) c.tor = Math.max(0, c.tor - st.tor * 0.03 * dt);
     if (c.bolaT > 0) { c.bolaT -= dt; c.vx = c.vz = 0; }
@@ -576,6 +580,7 @@ export class Creatures {
     for (const o of this.list.values()) { if (o.dead || o.rider === G.code) continue; const dx = p.x - o.x, dz = p.z - o.z; if (Math.abs(dx) > 15 || Math.abs(dz) > 15) continue; const sc = this.scaleOf(o), orr = sx(o).r * sc * 0.7; if (p.y > o.y + sx(o).h * sc || p.y + 1.8 < o.y) continue; const d = Math.hypot(dx, dz), m = r + orr; if (d < m && d > 1e-3) { p.x = o.x + dx / d * m; p.z = o.z + dz / d * m; } }
   }
   attack(c, tp, st) {
+    if (c.netU > G.t) return; // v11.9：ネットに絡まっている間は攻撃できない
     const s = sx(c); c.atkCd = s.atk.cd * (c.alpha ? 0.8 : 1); c.atkT = 0.45; c.atkFlag = true;
     let dmg = s.me * st.me * rnd(0.85, 1.15) * (c.packLead ? 1.3 : c.packBuff ? 1.15 : 1) * dmgMul(c); if (c.baby) dmg *= 0.3; // 群れのボーナス・固有能力
     const t = c.target; if (!t) return;
@@ -644,6 +649,7 @@ export class Creatures {
     if (G.net.room && G.t - (this.bloodNetT || 0) > 0.3) { this.bloodNetT = G.t; G.game.netFx('blood', p, dir.map(v => +v.toFixed(2))); }
   }
   spit(c, tp, st) {
+    if (c.netU > G.t) return; // v11.9：ネットに絡まっている間は攻撃できない
     const s = sx(c); c.atkCd = s.atk.cd * 1.6; c.atkT = 0.4; c.atkFlag = true; const sc = this.scaleOf(c);
     const o = { x: c.x + Math.sin(c.ry) * s.r * sc, y: c.y + s.h * sc * 0.7, z: c.z + Math.cos(c.ry) * s.r * sc };
     const dx = tp.x - o.x, dy = tp.y + 1 - o.y, dz = tp.z - o.z, l = Math.hypot(dx, dy, dz) || 1;
@@ -654,6 +660,15 @@ export class Creatures {
   hit(id, h) { G.net.ev({ t: 'hit', id, ...h }, (e) => this.applyHit(e)); }
   applyHit(e) {
     const c = this.get(e.id); if (!c || c.dead) return;
+    if (e.net) { const s = sx(c), say = (m) => { if (e.from) G.game.sendTo(e.from, { t: 'note', m }); }; // v11.9→v11.10：ボス以外のすべてに効く
+      if (c.tamed && c.owner === e.from) return;
+      if (s.boss) { say(`🕸️ ${s.n} にはネットが効かない（ボス）`); G.game.netFx('netbreak', { x: +c.x.toFixed(1), y: +(c.y + s.h * this.scaleOf(c) * 0.5).toFixed(1), z: +c.z.toFixed(1) }); return; }
+      if (c.ko) { say(`🕸️ ${s.n} はもう気絶している`); return; }
+      if (c.netImmU > G.t) { say(`🕸️ ${s.n} は縄が切れたばかり：あと${Math.ceil(c.netImmU - G.t)}秒は再捕獲できない`); return; }
+      if (c.netU > G.t) { say(`🕸️ ${s.n} はもう拘束中（あと${Math.ceil(c.netU - G.t)}秒）`); return; }
+      const T = c.tamed ? 20 : 50; c.netU = G.t + T; c.netT0 = G.t; c.netMax = T; c.vx = c.vz = 0; c.bolaT = Math.max(c.bolaT, 0.3); c.atkCd = Math.max(c.atkCd, 1); c.dirty = true; if (!c.rider) c.flying = false;
+      if (c.rider) G.game.sendTo(c.rider, { t: 'netMount', id: c.id, T, from: e.from }); // 乗っている人の画面で動けなく（飛んでいれば墜落）
+      say(`🕸️ ${c.tamed ? (c.name || s.n) : s.n}（Lv${c.lv}）をネットで拘束した！ 約${T}秒${s.fly && !c.rider ? '・墜落させた' : ''}${c.tamed ? '' : '（麻酔矢・麻酔弾で気絶させよう）'}`); return; }
     if (e.bola) { const s = sx(c); if ((s.r * this.scaleOf(c) < 1.9 || (s.fly && s.r < 2.5)) && !s.boss && !(c.alpha && s.r > 1.2)) { c.bolaT = s.fly ? 10 : 8; c.target = c.target || (e.from ? { k: 'p', id: e.from } : null); G.game.netFx('bola', { x: c.x, y: c.y, z: c.z }); if (e.from) G.game.sendTo(e.from, { t: 'note', m: `🪀 ${s.n} をボーラで拘束した！${s.fly ? '（墜落）' : ''}` }); } else if (e.from) G.game.sendTo(e.from, { t: 'note', m: `🪀 ${s.n} は大きすぎてボーラが効かない` }); return; }
     this.damage(c, e.dmg || 0, e.tor || 0, { p: e.from, fx: e.fx, fz: e.fz });
   }
@@ -913,7 +928,7 @@ export class Creatures {
       c.net = { x: +a[1], y: +a[2], z: +a[3], ry: +a[4] / 100, t };
       if (c.netPrev == null) { c.x = c.net.x; c.y = c.net.y; c.z = c.net.z; c.ry = c.net.ry; }
       c.netPrev = true; c.spdNow = +a[5] / 10; c.ko = !!(fl & 1); c.dead = !!(fl & 2); if (fl & 4) c.atkT = 0.45; c.flying = !!(fl & 8); c.swimming = !!(fl & 16); c.riddenBy = fl & 32 ? 1 : 0; c.bolaT = fl & 64 ? 1 : 0; c.sleeping = !!(fl & 128); c.graze = fl & 256 ? 1 : 0; c.packLead = !!(fl & 1024); if (fl & 512 && !(c.roarT > 0)) { c.roarT = 1.4; this.roarSnd(c); }
-      c.hpPct = +a[7] / 100; c.lastSeen = t; c.lv = a[8] ? +a[8] : c.lv; c.torPct = a[9] ? +a[9] / 100 : 0;
+      c.hpPct = +a[7] / 100; c.lastSeen = t; c.lv = a[8] ? +a[8] : c.lv; c.torPct = a[9] ? +a[9] / 100 : 0; { const nl = a[10] ? +a[10] : 0, im = a[11] ? +a[11] : 0; if (nl && !(c.netU > G.t)) { c.netT0 = G.t; c.netMax = nl > 25 ? 50 : 20; } c.netU = nl ? G.t + nl : 0; c.netImmU = im ? G.t + im : 0; } // v11.9：ネットの残り時間・再捕獲できない残り時間
     }
     for (const c of this.list.values()) if (!seen.has(c.id) && c.rider !== G.code && t - (c.lastSeen || 0) > 3000 && !c.tamed) this.list.delete(c.id);
   }
@@ -923,7 +938,7 @@ export class Creatures {
       let near = false; for (const p of players) if (Math.abs(p.x - c.x) + Math.abs(p.z - c.z) < 330) { near = true; break; }
       if (!near) continue; const st = calcStats(c);
       const fl = (c.ko ? 1 : 0) | (c.dead ? 2 : 0) | (c.atkFlag ? 4 : 0) | (c.flying ? 8 : 0) | (c.swimming ? 16 : 0) | (c.rider ? 32 : 0) | (c.bolaT > 0 ? 64 : 0) | (c.sleeping ? 128 : 0) | (c.graze > 0 ? 256 : 0) | (c.roarFlag ? 512 : 0) | (c.packLead ? 1024 : 0); c.atkFlag = false; c.roarFlag = false;
-      out.push(`${c.id},${c.x.toFixed(1)},${c.y.toFixed(1)},${c.z.toFixed(1)},${Math.round(c.ry * 100)},${Math.round(Math.min(c.spdNow, 99) * 10)},${fl},${Math.round(clamp(c.hp / st.hp, 0, 1) * 100)},${c.lv}${c.tor > 0 ? ',' + Math.round(clamp(c.tor / st.tor, 0, 1) * 100) : ''}`);
+      out.push(`${c.id},${c.x.toFixed(1)},${c.y.toFixed(1)},${c.z.toFixed(1)},${Math.round(c.ry * 100)},${Math.round(Math.min(c.spdNow, 99) * 10)},${fl},${Math.round(clamp(c.hp / st.hp, 0, 1) * 100)},${c.lv}${c.tor > 0 || c.netU > G.t || c.netImmU > G.t ? ',' + Math.round(clamp(c.tor / st.tor, 0, 1) * 100) + ',' + (c.netU > G.t ? Math.ceil(c.netU - G.t) : 0) + ',' + (c.netImmU > G.t ? Math.ceil(c.netImmU - G.t) : 0) : ''}`);
     }
     return out.join(';');
   }
@@ -978,7 +993,8 @@ export class Creatures {
       A.pitch = (A.pitch || 0) + (pt - (A.pitch || 0)) * Math.min(1, dt * 5); A.dy = (A.dy || 0) + (dy - (A.dy || 0)) * Math.min(1, dt * 5);
       // v8：特技の動き（バレルロール・回転攻撃・転がる）
       const T2 = G.t, br = c.barrelT > T2 ? (1 - (c.barrelT - T2) / 0.7) * TAU : 0, sp2 = c.spinT > T2 ? (1 - (c.spinT - T2) / 0.8) * TAU : 0, rl = c.rolling && (c.spdNow || 0) > 0.5;
-      m4Compose(c.mat, c.x, c.y + (A.y || 0) + A.dy - (rl ? sx(c).h * sc * 0.22 : 0), c.z, -A.pitch, c.ry + sp2, (A.roll || 0) + br + (rl ? Math.sin(T2 * 16) * 0.14 : 0), sc); c.rig.compute(); c.dist2 = dd;
+      const nj = c.netU > G.t && !c.dead && !c.ko ? 1 : 0; // v11.9：網の中でもがく
+      m4Compose(c.mat, c.x, c.y + (A.y || 0) + A.dy - (rl ? sx(c).h * sc * 0.22 : 0) + nj * Math.abs(Math.sin(T2 * 9)) * 0.06 * sc, c.z, -A.pitch + nj * Math.sin(T2 * 7.3) * 0.08, c.ry + sp2 + nj * Math.sin(T2 * 11) * 0.16, (A.roll || 0) + br + (rl ? Math.sin(T2 * 16) * 0.14 : 0) + nj * Math.sin(T2 * 13.7) * 0.12, sc); c.rig.compute(); c.dist2 = dd;
       if (rl && Math.random() < 0.5) G.fx.p(c.x + rnd(-1, 1), c.y + 0.2, c.z + rnd(-1, 1), rnd(-1, 1), rnd(0.5, 1.5), rnd(-1, 1), 0.8, [0.55, 0.5, 0.42], 0.6, 0.25);
       list.push(c);
     }
@@ -992,7 +1008,10 @@ export class Creatures {
       if (shadow && c.dist2 > 150 * 150) continue;
       if (!R.visible(c.x, c.y + s.h * sc * 0.5, c.z, s.h * sc + s.r * sc * 2)) continue;
       const tint = shadow ? null : c.hitT > 0 ? [1.6, 0.7, 0.7] : c.alpha ? [1.15, 0.85, 0.85] : null;
-      if (!shadow && c.bolaT > 0 && !c.dead) { if (!this.bolaMesh) { const g = new Geo(); const pts = Array.from({ length: 17 }, (_, i) => { const a = i / 16 * Math.PI * 2; return [Math.cos(a), Math.sin(a * 3) * 0.08, Math.sin(a)]; }); g.tube(pts, 0.06, 0x8a6a3a, null, 0, 6, null, false); for (const a of [0, 2.1, 4.2]) g.ellipsoid(0.12, 0.12, 0.12, 0x7a7872, { x: Math.cos(a) * 1.05, z: Math.sin(a) * 1.05 }, 0, 6, 4); this.bolaMesh = G.R.mesh(g); }
+      if (!shadow && c.netU > G.t && !c.dead && !c.ko) { const nm = this.netMesh || (this.netMesh = G.R.mesh(withDetail(1, () => buildMisc('netMesh')))), M2 = this.netM || (this.netM = new Float32Array(16)); // v11.9：体に合わせた3Dの網（残り8秒で点滅して緩む）
+        const left = c.netU - G.t, k = clamp((G.t - (c.netT0 || 0)) / 0.3, 0, 1), sp = (0.35 + 0.65 * k * (2 - k)) * (left < 8 ? 1 + (8 - left) / 8 * 0.14 : 1), rr = (s.r * sc * 1.15 + 0.3) * sp, hh = (s.h * sc * 1.0 + 0.25) * sp, ln = (s.fly ? s.r * sc * 1.5 : s.r * sc * 1.55 + 0.3) * sp;
+        if (!(left < 8 && Math.floor(G.t * (left < 3 ? 9 : 5)) % 2)) { m4Compose(M2, c.x, c.y - 0.05, c.z, 0, c.ry + Math.sin(G.t * 13) * 0.04, 0, rr, hh, ln); R.draw(nm, M2); } }
+      else if (!shadow && c.bolaT > 0 && !c.dead) { if (!this.bolaMesh) { const g = new Geo(); const pts = Array.from({ length: 17 }, (_, i) => { const a = i / 16 * Math.PI * 2; return [Math.cos(a), Math.sin(a * 3) * 0.08, Math.sin(a)]; }); g.tube(pts, 0.06, 0x8a6a3a, null, 0, 6, null, false); for (const a of [0, 2.1, 4.2]) g.ellipsoid(0.12, 0.12, 0.12, 0x7a7872, { x: Math.cos(a) * 1.05, z: Math.sin(a) * 1.05 }, 0, 6, 4); this.bolaMesh = G.R.mesh(g); }
         const bm = this.bolaM || (this.bolaM = new Float32Array(16)); const rr = s.r * sc * 0.55; m4Compose(bm, c.x, G.world.groundH(c.x, c.z) + Math.min(0.8, s.h * sc * 0.18), c.z, 0, c.ry + G.t * 0.2, 0, rr, 1, rr); R.draw(this.bolaMesh, bm); }
       if (!shadow && c.alpha && !c.dead && c.dist2 < 110 * 110 && Math.random() < 0.6) { const r0 = s.r * sc; G.fx.p(c.x + rnd(-r0, r0), c.y + rnd(0.2, s.h * sc), c.z + rnd(-r0, r0), rnd(-0.3, 0.3), rnd(0.6, 1.6), rnd(-0.3, 0.3), rnd(0.8, 1.5), [1, 0.18, 0.06], 0.85, rnd(0.25, 0.5) * Math.max(1, sc * 0.6), true, -0.2); }
       if (!shadow && c.elite && !c.dead && !c.tamed && c.dist2 < 120 * 120 && Math.random() < 0.7) { const r0 = s.r * sc; G.fx.p(c.x + rnd(-r0, r0), c.y + rnd(0.1, s.h * sc * 1.1), c.z + rnd(-r0, r0), rnd(-0.2, 0.2), rnd(0.8, 1.9), rnd(-0.2, 0.2), rnd(0.9, 1.6), Math.random() < 0.5 ? [1, 0.82, 0.3] : [0.75, 0.5, 1], 0.9, rnd(0.18, 0.4) * Math.max(1, sc * 0.6), true, -0.25); }

@@ -273,6 +273,11 @@ export function buildMisc(type, color = 0xffffff, variant = 0) {
     case 'stoneProj': g.ellipsoid(0.08, 0.08, 0.08, 0x8d8d88); break;
     case 'spit': g.ellipsoid(0.15, 0.15, 0.25, 0x80ff40, {}, 0, 6, 4, 1); break;
     case 'fireball': g.ellipsoid(0.6, 0.6, 0.8, 0xff7020, {}, 0, 6, 4, 1); break;
+    case 'netP': g.ellipsoid(0.22, 0.2, 0.22, 0xb89868).ellipsoid(0.08, 0.08, 0.08, 0x5a5a52, { y: 0.18 }); break; // v11.9：たたんだネット弾
+    case 'netMesh': { const R = 0xa88a58; // v11.9：生き物にかぶせる網（半径1・高さ1）
+      for (let i = 1; i <= 6; i++) { const a = i / 7 * Math.PI / 2, rr = Math.cos(a), y = Math.sin(a); g.tube(Array.from({ length: 25 }, (_, k) => { const t = k / 24 * Math.PI * 2; return [Math.cos(t) * rr, y + Math.sin(t * 5 + i) * 0.015, Math.sin(t) * rr]; }), Array(25).fill(0.022), R, null, 0, 4); }
+      for (let k = 0; k < 16; k++) { const t = k / 16 * Math.PI * 2; g.tube(Array.from({ length: 9 }, (_, i) => { const a = i / 8 * Math.PI / 2; return [Math.cos(t) * Math.cos(a) * 1.02, Math.sin(a) * 1.02 - 0.05, Math.sin(t) * Math.cos(a) * 1.02]; }), Array(9).fill(0.022), R, null, 0, 4); }
+      for (let k = 0; k < 16; k++) { const t = k / 16 * Math.PI * 2; g.ellipsoid(0.06, 0.06, 0.06, 0x6a6a62, { x: Math.cos(t) * 1.02, y: -0.04, z: Math.sin(t) * 1.02 }); } break; }
     case 'bolaP': g.ellipsoid(0.1, 0.1, 0.1, 0x8d8d88).box(0.9, 0.03, 0.03, 0x8b5a2b); break;
     case 'bolaWrap': g.cyl(1.0, 1.0, 0.15, 0x8b5a2b, { y: 0.5 }, 0, 10, 0, false).cyl(1.0, 1.0, 0.15, 0x8b5a2b, { y: 1.2 }, 0, 10, 0, false); break;
     case 'ring': g.cyl(1, 1, 0.08, color, {}, 0, 24, 1, false); break;

@@ -403,14 +403,16 @@ export class Game {
   beacons() { if (this._bc) return this._bc; const r = this.world.abyssRuin; if (!r) return (this._bc = []); const x = r.x - 14, z = r.z + 26; return (this._bc = [{ id: 'abyss', n: '深淵の島のビーコン', x, z, y: this.world.groundH(x, z), col: 0x9a6aff }]); }
   // ===== v11：遠くの1体への個別命令 =====
   // 照準の先にいる自分（または共有）の恐竜／野生の生き物：v11.6で250m（望遠鏡・双眼鏡でのぞいている時は450m）。遠くの小さな恐竜も狙いやすいよう、照準のまわり少しまで拾う
-  aimCr(range, mine) {
+  aimCr(range, mine, any = false) {
     const ray = this.aimRay(), p = G.player, cd = this.camDist || 0, o = ray.o, dv = ray.d; let best = null, bs = 1e9;
-    for (const c of G.cr.list.values()) { if (c.dead || c.rider || c.id === p.mount) continue; if (mine ? !(c.tamed && (c.owner === G.code || c.shared)) : c.tamed || c.boss) continue;
+    for (const c of G.cr.list.values()) { if (c.dead || (c.rider && !any) || c.id === p.mount) continue; if (any ? c.tamed && c.owner === G.code : mine ? !(c.tamed && (c.owner === G.code || c.shared)) : c.tamed || c.boss) continue;
       const s = SPECIES[c.sp], sc = G.cr.scaleOf(c), vx = c.x - o[0], vy = c.y + s.h * sc * 0.5 - o[1], vz = c.z - o[2], t = vx * dv[0] + vy * dv[1] + vz * dv[2]; if (t < 0 || t > range + cd) continue;
       const px = vx - dv[0] * t, py = vy - dv[1] * t, pz = vz - dv[2] * t, perp = Math.hypot(px, py, pz), R = Math.max(s.r, s.h * 0.45) * sc * 1.1 + 0.25 + t * 0.022; if (perp > R) continue;
       const sc2 = perp / R + t / ((range + cd) * 3); if (sc2 < bs) { bs = sc2; best = c; } }
     this._aimSc = bs; return best;
   }
+  // v11.10：照準の先のプレイヤー（ネットガン用）
+  aimPlayer(range) { const ray = this.aimRay(), o = ray.o, dv = ray.d, cd = this.camDist || 0; let best = null, bt = 1e9; for (const r of G.remote.values()) { if (r.dead) continue; const vx = r.x - o[0], vy = r.y + 1 - o[1], vz = r.z - o[2], t = vx * dv[0] + vy * dv[1] + vz * dv[2]; if (t < 0 || t > range + cd) continue; const perp = Math.hypot(vx - dv[0] * t, vy - dv[1] * t, vz - dv[2] * t); if (perp < 0.7 + t * 0.015 && t < bt) { bt = t; best = r; } } return best; }
   cmdRange() { return G.player.scope ? 450 : 250; }
   // v11.6：ねらった自分の恐竜を呼んで、近くに来たら自動で乗る（遠くの恐竜をねらって ✋／E でも）
   callRide(c) { const s = SPECIES[c.sp]; if (!s.ride || c.baby) return false; G.cr.command(c, 'follow'); if (!G.cr.hasSaddle(c)) { this.cmdFx(c, 'こっちに来い'); G.ui.notify(`📣 ${c.name || s.n}を呼んだ（乗るには鞍が必要）`); return true; } this.callRideId = c.id; this.callRideT = G.t + 90; this.cmdFx(c, 'こっちに来い'); G.ui.notify(`📣 ${c.name || s.n}を呼んだ（そばに来たら自動で乗る）`); return true; }
@@ -562,6 +564,10 @@ export class Game {
       case 'bossWin': this.bossReward(v.boss); break;
       case 'mountFail': if (p.mount) { p.mount = null; G.ui.notify(v.m || '乗れませんでした'); } break;
       case 'revping': p.onRevivePing(v.from, v.med); break;
+      case 'netP': { if (p.dead) break; if (p.netImmU > G.t) { this.sendTo(v.from, { t: 'note', m: `🕸️ ${p.name} は縄が切れたばかり：あと${Math.ceil(p.netImmU - G.t)}秒は再捕獲できない` }); break; } if (p.netU > G.t) break; // v11.10：プレイヤーへのネット
+        p.netU = G.t + (v.T || 15); p.netT0 = G.t; p.netMax = v.T || 15; G.ui.notify(`🕸️ ${this.nameOf(v.from)} のネットに捕まった！（${v.T || 15}秒動けない・仲間に✋長押しで切ってもらえる）`, 'death'); G.audio && G.audio.play('nethit'); this.sendTo(v.from, { t: 'note', m: `🕸️ ${p.name} をネットで拘束した（${v.T || 15}秒）` }); break; }
+      case 'netcut': if (p.netU > G.t) { p.netU = 0; p.netImmU = G.t + 30; G.ui.notify(`🕸️ ${this.nameOf(v.by)} がネットを切ってくれた`); } break;
+      case 'netMount': { const c = G.cr.get(v.id); if (c && p.mount === c.id) { c.netU = G.t + (v.T || 20); c.netT0 = G.t; c.netMax = v.T || 20; G.ui.notify(`🕸️ 乗っている${c.name || SPECIES[c.sp].n}がネットに捕まった！（${v.T || 20}秒動けない）`, 'death'); } break; }
       case 'refund': for (const [id, q] of Object.entries(v.items || {})) if (q > 0) p.give(id, q); break;
       case 'craftXp': p.addXp(v.xp || 0); break;
       case 'note': G.ui.notify(v.m || ''); break;
@@ -579,6 +585,7 @@ export class Game {
       case 'dismount': C.applyDismount(e); break; case 'grab': C.applyGrab(e); break; case 'rideAtk': C.applyRideAtk(e); break; case 'special': applySpecial(e); break; case 'dinoGive': C.applyDinoGive(e); break; case 'strain': C.applyStrain(e); break;
       case 'summon': this.startBoss(e.boss, e.ob, e.from); break;
       case 'egg': this.hostPlaceEgg(e.e); break; case 'takeEgg': this.hostTakeEgg(e.id, e.from); break;
+      case 'netCut': this.hostNetCut(e); break; // v11.9
       case 'cryoIn': this.hostCryoIn(e); break; case 'cryoOut': this.hostCryoOut(e); break;
       case 'tpTames': this.hostTpTames(e); break; // v11：テレポートで恐竜も一緒に
       case 'craftReq': G.build.hostCraftReq(e); break; case 'craftCancel': G.build.hostCraftCancel(e); break; // v11：作業台のクラフト
@@ -718,7 +725,7 @@ export class Game {
     this.netTick(dt); this.electionTick(dt);
     // 応答のない他プレイヤー（通信が切れた人）を片付ける
     this.ghostT = (this.ghostT || 0) - dt; if (this.ghostT <= 0) { this.ghostT = 2; const now = performance.now(); for (const [k, r] of G.remote) if (r.t && now - r.t > 15000) { G.remote.delete(k); if (this.members) this.members.delete(k); for (const c of G.cr.list.values()) if (c.rider === k) { c.rider = null; c.remoteRide = false; } } }
-    this.reviveTick(dt, p); this.remoteCmdTick(dt);
+    this.reviveTick(dt, p); this.remoteCmdTick(dt); this.netCutTick(dt, p);
     if (p.scope && !p.mount && !this.fpSave) { this.fpSave = { fp: this.fp }; this.fp = true; } else if ((!p.scope || p.mount) && this.fpSave) { this.fp = this.fpSave.fp; this.fpSave = null; } // v11：のぞいている間は一人称
     // ターゲット
     this.target = p.dead || p.ko || p.mount || p.downed || this.revTgt ? null : this.pickTarget(this.aimRay(), 3.2, false);
@@ -731,6 +738,16 @@ export class Game {
     G.ui.update(dt);
   }
   // v11：近く（2m）でダウンしている仲間がいれば、✋（E）長押しで蘇生（0.3秒ごとに合図を送る。相手側で進みを数える）
+  // v11.9：ネットに絡まった生き物のそばで ✋／E を長押し（1.5秒）＝ネットを切って解放する
+  netCutTick(dt, p) {
+    const t = this.target, c = t && t.k === 'cr' ? t.o : null; this.netCutTgt = null; this.netCutP = null;
+    if ((!c || !(c.netU > G.t)) && !p.dead && !p.downed && !p.mount && !(p.netU > G.t)) { let best = null, bd = 2.6; for (const r of G.remote.values()) { if (!(r.a & 512) || r.dead) continue; const d = Math.hypot(r.x - p.pos.x, r.z - p.pos.z); if (d < bd && Math.abs(r.y - p.pos.y) < 2) { bd = d; best = r; } } // ネットに捕まった仲間を助ける
+      if (best) { this.netCutP = best; if (G.input.I.useHeld && !G.ui.open) { this.netCut = (this.netCut || 0) + dt; if (this.netCut >= 1.5) { this.netCut = 0; this.sendTo(best.code, { t: 'netcut', by: G.code }); G.audio && G.audio.play('netbreak'); G.ui.notify(`🕸️ ${this.nameOf(best.code)} のネットを切った`); } } else this.netCut = 0; return; } }
+    if (!c || !(c.netU > G.t) || c.ko || c.dead || p.dead || p.downed || p.mount) { this.netCut = 0; return; }
+    const s = SPECIES[c.sp], d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z); if (d > s.r * G.cr.scaleOf(c) + 4) { this.netCut = 0; return; } this.netCutTgt = c;
+    if (G.input.I.useHeld && !G.ui.open) { this.netCut = (this.netCut || 0) + dt; if (this.netCut >= 1.5) { this.netCut = 0; G.net.ev({ t: 'netCut', id: c.id, from: G.code }, (e) => this.hostNetCut(e)); G.audio && G.audio.play('netbreak'); } } else this.netCut = 0;
+  }
+  hostNetCut(e) { const c = G.cr.get(e.id); if (!c || !(c.netU > G.t)) return; c.netU = 0; c.netImmU = G.t + 30; c.bolaT = 0; this.netFx('netbreak', { x: +c.x.toFixed(1), y: +(c.y + 0.5).toFixed(1), z: +c.z.toFixed(1) }); if (e.from) this.sendTo(e.from, { t: 'note', m: `🕸️ ${SPECIES[c.sp].n} のネットを切って解放した` }); }
   reviveTick(dt, p) {
     this.revTgt = null; if (p.dead || p.downed || p.mount || p.ko) return;
     let best = null, bd = 2.3; for (const r of G.remote.values()) { if (!r.downed || r.dead) continue; const d = Math.hypot(r.x - p.pos.x, r.z - p.pos.z); if (d < bd && Math.abs(r.y - p.pos.y) < 2) { bd = d; best = r; } }
@@ -767,7 +784,7 @@ export class Game {
     this.netT -= dt;
     if (this.netT <= 0) {
       this.netT = 0.1; const h = p.heldItem();
-      const a = (p.moving > 0.5 ? (p.sprint ? 2 : 1) : 0) | (p.crouch ? 4 : 0) | (p.swim || p.under ? 8 : 0) | (p.atkT > 0 ? 16 : 0) | (p.dead ? 32 : 0) | (p.ko || p.downed ? 64 : 0) | (p.downed ? 128 : 0) | ((p.whT || 0) > G.t ? 256 : 0);
+      const a = (p.moving > 0.5 ? (p.sprint ? 2 : 1) : 0) | (p.crouch ? 4 : 0) | (p.swim || p.under ? 8 : 0) | (p.atkT > 0 ? 16 : 0) | (p.dead ? 32 : 0) | (p.ko || p.downed ? 64 : 0) | (p.downed ? 128 : 0) | ((p.whT || 0) > G.t ? 256 : 0) | (p.netU > G.t ? 512 : 0);
       const st = { x: +p.pos.x.toFixed(2), y: +p.pos.y.toFixed(2), z: +p.pos.z.toFixed(2), r: +p.yaw.toFixed(2), c: +(G.input.I.camYaw || 0).toFixed(2), a, h: h ? h.id : '', ar: this.areaOf(p.pos.x, p.pos.z) }; // c：見ている方向（ホストが背後に湧かせないため）
       if (p.downed) st.dn = [Math.ceil(p.downed.t), Math.round(p.downed.prog * 100)]; /* v11：ダウン中の残り秒数と蘇生の進み */
       if (p.mount) { const c = G.cr.get(p.mount); if (c) st.m = [c.id, +c.x.toFixed(2), +c.y.toFixed(2), +c.z.toFixed(2), +c.ry.toFixed(2), +(c.spdNow || 0).toFixed(1), c.flying ? 1 : 0]; }
@@ -990,6 +1007,7 @@ export class Game {
   heldMeshFor(mdl) { if (!mdl) return null; if (this.heldMesh[mdl] === undefined) { const g = ITEMS[mdl] ? withDetail(1.3, () => buildHeldItem(mdl)) : buildHeld(mdl); this.heldMesh[mdl] = g ? G.R.mesh(g) : null; } return this.heldMesh[mdl]; }
   drawHuman(R, rig, mesh, x, y, z, ry, held, opts, sc = 1) {
     m4Compose(this.mat, x, y, z, 0, ry, 0, sc); const bones = rig.compute(); const clipY = opts && opts.clipY != null ? opts.clipY : null; R.drawSkinned(mesh, this.mat, bones, { tint: opts && opts.tint, pat: HUMAN_PAT, spec: 0.12, clipY });
+    if (opts && opts.net && !R.inShadow && !(opts.net < 4 && Math.floor(G.t * 8) % 2)) { const nm = G.cr.netMesh || (G.cr.netMesh = G.R.mesh(withDetail(1, () => buildMisc('netMesh')))), M2 = this.netPM || (this.netPM = new Float32Array(16)); m4Compose(M2, x, y - 0.05, z, 0, ry + Math.sin(G.t * 12) * 0.05, 0, 0.6 * sc, 2.05 * sc, 0.6 * sc); R.draw(nm, M2); } // v11.10：ネットに捕まったプレイヤー
     if (opts && opts.mark && !R.inShadow) { const rm = this.tpMM || (this.tpMM = new Float32Array(16)); rm.set(this.mat); for (let q = 0; q < 12; q++) if (q % 4 !== 3) rm[q] *= 1.07; R.drawSkinned(mesh, rm, bones, { alpha: 0.24 + Math.sin(G.t * 6) * 0.08, add: true, tint: [0, 0, 0], emit: [0.3, 0.95, 1.2] }); } // v11.3：転送の円の中の人を水色に縁取り
     if (rig === this.pRig) { m4Mul(this.mat2, this.mat, rig.bone(7)); this.dbgHand = [this.mat2[12] + this.mat2[4] * -0.36, this.mat2[13] + this.mat2[5] * -0.36, this.mat2[14] + this.mat2[6] * -0.36]; m4Mul(this.mat2, this.mat, rig.bone(5)); this.dbgHandL = [this.mat2[12] + this.mat2[4] * -0.36, this.mat2[13] + this.mat2[5] * -0.36, this.mat2[14] + this.mat2[6] * -0.36]; }
     if (held) { const hm = this.heldMeshFor(held); if (hm) { m4Mul(this.mat2, this.mat, rig.bone(7)); const off = m4(); m4Compose(off, 0.032, -0.352, 0.004, 0.3, 0, 0); const o2 = m4(); m4Mul(o2, this.mat2, off); R.draw(hm, o2, clipY != null ? { clipY } : undefined); return [o2[12], o2[13], o2[14]]; } }
@@ -1025,7 +1043,7 @@ export class Game {
       const atk = p.atkT > 0 ? Math.sin((1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.5)) * Math.PI) : 0;
       const melee = !p.mount && (!it || !['ranged', 'throw', 'food', 'water'].includes(it.cat)), swing = melee && p.atkT > 0 ? 1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.55) : null;
       humanAnim(A, p.walkPh * 3.2, Math.min(1, moving / 4), atk, G.t, moving > 0.3, { aim: it && (it.cat === 'ranged') && (G.input.I.aim || p.atkT > 0), hold: !!it, swim: p.swim, sit: !!p.mount, crouch: p.crouch && !p.mount, ko: p.ko || !!p.downed, wh: (p.whT || 0) > G.t, swing, fist: !it && p.atkT > 0 });
-      const myY = p.pos.y + (p.mount ? -0.55 : 0), myO = this.tpHuman('me', myY, p.hurtT > 0 ? { tint: [1.5, 0.7, 0.7] } : null);
+      const myN = p.netU > G.t, myY = p.pos.y + (p.mount ? -0.55 : 0), myO = this.tpHuman('me', myY, p.hurtT > 0 || myN ? { ...(p.hurtT > 0 ? { tint: [1.5, 0.7, 0.7] } : {}), ...(myN ? { net: p.netU - G.t } : {}) } : null);
       if (myO !== null || !(this.warp && this.warp.st === 'load')) out.push({ me: true, rig: A, mesh: this.pModel, x: p.pos.x, y: myY, z: p.pos.z, ry: p.mount ? (G.cr.get(p.mount) || {}).ry || p.yaw : p.yaw, sc: p.look && p.look.h || 1, held: it ? it.id : null, opts: myO });
     }
     for (const r of G.remote.values()) {
@@ -1036,7 +1054,7 @@ export class Game {
       const rIt = r.h ? ITEMS[r.h] : null, rRanged = rIt && ['ranged', 'throw'].includes(rIt.cat);
       r.rig.reset(); humanAnim(r.rig, r.ph * 3.2, r.mt ? 0 : clamp((r.spd || 0) / 4, 0, 1), rRanged && atkOn ? 0.8 : 0, G.t, (r.spd || 0) > 0.4, { hold: !!r.h, sit: !!r.mt, crouch: !!(r.a & 4), swim: !!(r.a & 8) && !r.mt, ko: !!(r.a & 64), wh: !!(r.a & 256), aim: rRanged && atkOn, swing: !rRanged && r.swT > 0 ? r.swT : null });
       let x = r.x, y = r.y, z = r.z, ry = r.ry; if (r.mt) { const c = G.cr.get(r.mt); if (c) { const s = G.cr.seatPos(c); x = s.x; y = s.y - 0.55; z = s.z; ry = c.ry; } }
-      const ro = this.tpHuman('p:' + r.code, y, null); if (ro === null && this.tpE.has('p:' + r.code)) continue;
+      const ro = this.tpHuman('p:' + r.code, y, r.a & 512 ? { net: 99 } : null); if (ro === null && this.tpE.has('p:' + r.code)) continue;
       out.push({ rig: r.rig, mesh: m.mesh, x, y, z, ry, held: r.h || null, opts: ro, sc: r.look && r.look.h || 1 });
     }
   }

@@ -41,6 +41,9 @@ export class FX {
     if (G.player && G.game) { const d = Math.hypot(p.x - G.player.pos.x, p.z - G.player.pos.z); if (d < 60) G.game.shake = Math.max(G.game.shake || 0, (1 - d / 60) * 0.9); }
   }
   remoteFx(k, p, d) {
+    if (k === 'netshot') { this.projectile({ x: p.x, y: p.y, z: p.z, vx: d[0], vy: d[1], vz: d[2], g: 9.8, dmg: 0, tor: 0, owner: '', kind: 'netP', visual: true, life: 4 }); G.audio && G.audio.play3d && G.audio.play3d('netgun', p.x, p.y, p.z, 1, 0.8); return; } // v11.9
+    if (k === 'netpop') { this.netBurst(p); G.audio && G.audio.play3d && G.audio.play3d('nethit', p.x, p.y, p.z, 1, 1); return; }
+    if (k === 'netbreak') { this.netBurst(p, 0.7, true); G.audio && G.audio.play3d && G.audio.play3d('netbreak', p.x, p.y, p.z, 1, 1); return; }
     if (k === 'tpIn') { G.game && G.game.tpArrive && G.game.tpArrive(p, d); return; } // v11.3：転送の到着（光の柱＋再構成）
     if (k === 'tpOut') { G.game && G.game.tpLeave && G.game.tpLeave(p, d); return; }
     if (k === 'spit') this.projectile({ x: p.x, y: p.y, z: p.z, vx: d[0], vy: d[1], vz: d[2], g: 6, dmg: 0, tor: 0, owner: 'x', kind: 'spit', hostile: true, visual: true });
@@ -71,13 +74,13 @@ export class FX {
   }
   stepProj(o, dt) {
     o.age += dt; if (o.age > o.life) return true;
-    const sub = Math.max(1, Math.ceil(Math.hypot(o.vx, o.vy, o.vz) * dt / 0.8)); const h = dt / sub;
+    const sub = Math.max(1, Math.ceil(Math.hypot(o.vx, o.vy, o.vz) * dt / (o.hitR ? 0.4 : 0.8))); const h = dt / sub;
     for (let k = 0; k < sub; k++) {
       o.vy -= o.g * h; o.x += o.vx * h; o.y += o.vy * h; o.z += o.vz * h;
       if (o.kind === 'spit' || o.kind === 'fireball') { if (Math.random() < 0.3) this.p(o.x, o.y, o.z, 0, 0, 0, 0.3, o.kind === 'spit' ? [0.5, 1, 0.3] : [1, 0.5, 0.1], 0.6, 0.15, true); }
       if (o.kind === 'rocket' && Math.random() < 0.6) { this.p(o.x, o.y, o.z, rnd(-0.3, 0.3), rnd(-0.3, 0.3), rnd(-0.3, 0.3), 0.25, [1, 0.6, 0.15], 0.9, 0.3, true); this.p(o.x, o.y, o.z, rnd(-0.3, 0.3), rnd(0.2, 0.6), rnd(-0.3, 0.3), 1.2, [0.5, 0.48, 0.45], 0.35, 0.5, false, -0.3); }
       if (o.kind === 'tek' && Math.random() < 0.5) this.p(o.x, o.y, o.z, 0, 0, 0, 0.18, [0.4, 0.95, 1], 0.8, 0.12, true);
-      const gnd = G.world.groundH(o.x, o.z); if (o.y <= gnd) { if (o.boom) this.explodeAt(o, gnd); else if (!o.boomV) this.burst({ x: o.x, y: gnd + 0.1, z: o.z }, [0.5, 0.45, 0.35], 4, 1.5); return true; }
+      const gnd = G.world.groundH(o.x, o.z); if (o.y <= gnd) { if (o.net) this.netBurst({ x: o.x, y: gnd + 0.2, z: o.z }, 0.5); if (o.boom) this.explodeAt(o, gnd); else if (!o.boomV) this.burst({ x: o.x, y: gnd + 0.1, z: o.z }, [0.5, 0.45, 0.35], 4, 1.5); return true; }
       if (o.y < SEA && !G.world.zoneAt(o.x, o.z)) { o.vx *= 0.9; o.vy *= 0.9; o.vz *= 0.9; }
       // 構造物
       if (G.build.raycast(o.x, o.y, o.z, 0, 0, 0, 0)) { if (o.boom) this.explodeAt(o, o.y); return true; }
@@ -88,12 +91,15 @@ export class FX {
         continue;
       }
       if (o.owner !== G.code) continue;
+      if (o.net) for (const q of G.game.playerPositions()) { if (q.code === G.code || q.dead || q.mt) continue; if (Math.hypot(q.x - o.x, q.z - o.z) < 0.75 + o.hitR * 0.5 && o.y > q.y - 0.2 && o.y < q.y + 2.1) { // v11.10：プレイヤーにもネット
+          G.game.sendTo(q.code, { t: 'netP', T: 15, from: G.code }); this.netBurst({ x: o.x, y: o.y, z: o.z }); G.game.netFx('netpop', { x: +o.x.toFixed(1), y: +o.y.toFixed(1), z: +o.z.toFixed(1) }, null, true); G.audio && G.audio.play('nethit'); return true; } }
       for (const c of G.cr.list.values()) {
-        if (c.dead || c.rider === G.code) continue; const s = SPECIES[c.sp], sc = G.cr.scaleOf(c);
-        const cy = c.y + s.h * sc * 0.5, rad = Math.max(s.r, s.h * 0.45) * sc;
+        if (c.dead || c.rider === G.code) continue; if (o.net && c.tamed && c.owner === G.code) continue; const s = SPECIES[c.sp], sc = G.cr.scaleOf(c); // 自分の恐竜はネットが通り抜ける
+        const cy = c.y + s.h * sc * 0.5, rad = Math.max(s.r, s.h * 0.45) * sc + (o.hitR || 0); // ボーラ・ネットは広がるので当たりやすい
         const dx = o.x - c.x, dy = o.y - cy, dz = o.z - c.z; if (dx * dx + dy * dy + dz * dz > rad * rad) continue;
         if (o.boom) { this.explodeAt(o, o.y); return true; }
-        if (c.tamed && !c.boss) return true;
+        if (c.tamed && !c.boss && !o.net) return true;
+        if (o.net) { G.cr.hit(c.id, { dmg: 0, tor: 0, from: G.code, net: true }); this.netBurst({ x: o.x, y: o.y, z: o.z }); G.game.netFx('netpop', { x: +o.x.toFixed(1), y: +o.y.toFixed(1), z: +o.z.toFixed(1) }, null, true); G.audio && G.audio.play('nethit'); return true; } // v11.9：ネット弾
         G.cr.hit(c.id, { dmg: o.dmg * (o.bola ? 0 : 1), tor: o.tor, from: G.code, fx: G.player.pos.x, fz: G.player.pos.z, bola: !!o.bola });
         if (o.bola || !(o.dmg > 0)) this.burst({ x: o.x, y: o.y, z: o.z }, [0.7, 0.1, 0.1], 8); else { const l = Math.hypot(o.vx, o.vz) || 1; this.blood({ x: o.x, y: o.y, z: o.z }, [o.vx / l, 0, o.vz / l], 10); } if (!o.bola) this.dmgText({ x: o.x, y: o.y, z: o.z }, o.dmg, o.tor ? '#7fd0ff' : '#ffd36a');
         G.audio && G.audio.play('hit'); return true;
@@ -101,6 +107,8 @@ export class FX {
     }
     return false;
   }
+  // v11.9：網が広がる（命中）・破れる時のロープの切れ端
+  netBurst(p, k = 1, brk = false) { for (let i = 0; i < 26 * k; i++) { const a = Math.random() * 6.283, sp = rnd(2, 6) * k; this.p(p.x, p.y, p.z, Math.cos(a) * sp, rnd(0.5, 3.5) * (brk ? 1.3 : 1), Math.sin(a) * sp, rnd(0.4, 0.9), brk ? [0.62, 0.5, 0.32] : [0.75, 0.62, 0.42], 1, rnd(0.05, 0.11), false, 6); } }
   explodeAt(o, y) { if (o.owner === G.code && G.game.explode) G.game.explode(o.x, y + 0.3, o.z, o.boom, o.dmg); }
   render(R, dt) {
     if (this.splats.length) { const m = this.splatMesh(); for (const S of this.splats) { const k = Math.min(1, S.t * 6); m4Compose(this.mat, S.x, S.y + 0.02, S.z, 0, S.ry, 0, S.r * (0.4 + 0.6 * k)); R.draw(m, this.mat, { alpha: 0.85 * Math.min(1, (S.life - S.t) / 4), spec: 0.9, noShadow: true }); } }

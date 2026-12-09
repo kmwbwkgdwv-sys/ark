@@ -862,3 +862,7 @@ table.keys td{padding:3px 4px;border-bottom:1px solid rgba(120,170,200,.18);vert
 table.keys td:first-child{white-space:nowrap;width:1%}
 table.keys kbd{display:inline-block;background:#1c3346;border:1px solid #4a7a9a;border-bottom-width:2px;border-radius:5px;padding:1px 6px;font-family:inherit;font-size:11px;color:#e8f6ff}
 .spawnList.tpNavL{display:block}
+
+/* v11.10：ネットガンでねらった相手の状態 */
+#netAim{position:absolute;left:50%;top:calc(50% + 22px);transform:translateX(-50%);padding:3px 10px;border-radius:8px;font-size:12px;font-weight:700;white-space:nowrap;pointer-events:none;background:rgba(10,20,30,.6);border:1px solid #6a8aa0;color:#e8f4ff;text-shadow:0 1px 2px #000;z-index:20}
+#netAim.ok{border-color:#7fd87f;color:#c8ffc8}#netAim.no{border-color:#ff7a5a;color:#ffd0c0}#netAim.on{border-color:#e0c070;color:#ffe9a8}

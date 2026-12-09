@@ -44,6 +44,9 @@ export function nodeYield(n, hv, mult) {
   return out;
 }
 
+// v11.9：重力のある弾を、ねらった点に届かせる初速（届かない遠さなら45°で最大まで飛ばす）
+export function ballistic(o, tp, v, g) { const dx = tp.x - o.x, dy = tp.y - o.y, dz = tp.z - o.z, d = Math.hypot(dx, dz) || 0.001; const v2 = v * v, disc = v2 * v2 - g * (g * d * d + 2 * dy * v2);
+  const ang = disc >= 0 ? Math.atan((v2 - Math.sqrt(disc)) / (g * d)) : Math.PI / 4, c = Math.cos(ang); return [dx / d * v * c, v * Math.sin(ang), dz / d * v * c]; }
 export class Player {
   constructor() {
     this.name = 'サバイバー'; this.look = null; this.lvl = 1; this.xp = 0; this.pts = 0; this.ep = 6;
@@ -242,6 +245,7 @@ export class Player {
 
   // ---------- 毎フレーム ----------
   update(dt, I) {
+    if (this.netU > G.t) I = { ...I, mx: 0, mz: 0, jump: false, jumpPressed: false, attack: false, attackPressed: false, sprint: false, specialPressed: false, reloadPressed: false, grabPressed: false }; // v11.10：ネットに捕まっている間は動けない・攻撃できない
     this.playT += dt; this.cd = Math.max(0, this.cd - dt); this.atkT = Math.max(0, this.atkT - dt); this.hurtT = Math.max(0, this.hurtT - dt);
     if (this.pendingHit) { this.pendingHit.t -= dt; if (this.pendingHit.t <= 0) { const h = this.pendingHit; this.pendingHit = null; this.meleeHit(h.held, h.it); } }
     if (this.dead) return;
@@ -253,6 +257,7 @@ export class Player {
     if (this.ko) { this.tor = Math.max(0, this.tor - dt * 4); if (this.tor < this.maxTor * 0.35) { this.ko = false; G.ui.notify('意識が戻った'); } }
     else this.tor = Math.max(0, this.tor - dt * 1.5);
     if (this.bolaT > 0) this.bolaT -= dt;
+    if (this.netU) { if (this.dead || G.t >= this.netU) { this.netU = 0; this.netImmU = G.t + 30; G.game.netFx('netbreak', { x: +this.pos.x.toFixed(1), y: +(this.pos.y + 1).toFixed(1), z: +this.pos.z.toFixed(1) }); if (!this.dead) G.ui.notify('🕸️ ネットが破れて動けるようになった'); } else this.bolaT = Math.max(this.bolaT, 0.2); }
     if (this.carriedBy) { // 飛行恐竜につかまれて運ばれている
       const f = G.cr.get(this.carriedBy); if (!f || f.dead) this.carriedBy = null;
       else { const cp = G.cr.clawPos(f); this.pos.x = cp.x; this.pos.z = cp.z; this.pos.y = Math.max(G.world.groundH(cp.x, cp.z), cp.y - 1.75); this.vel.x = this.vel.y = this.vel.z = 0; this.moving = 0; this.onGround = false; this.zone = G.world.zoneAt(this.pos.x, this.pos.z); }
@@ -362,7 +367,7 @@ export class Player {
     if (this.reloadT > 0) { this.reloadT -= dt; if (this.reloadT <= 0) this.finishReload(); }
     if (it && it.cat === 'struct' && !this.mount) G.build.updateGhost(this, it); else G.build.hideGhost();
     if (I.rotatePressed && it && it.cat === 'struct') G.build.rotateGhost();
-    if (this.mount) { if (I.specialPressed) { const c = G.cr.get(this.mount); if (c && !riderSpecial(c, this)) G.ui.notify('この恐竜には特技がない'); } if (I.attack && this.cd <= 0) this.mountAttack(); return; }
+    if (this.mount && (G.cr.get(this.mount) || {}).netU > G.t) { /* ネットで動けない恐竜は特技・攻撃もできない */ } else if (this.mount) { if (I.specialPressed) { const c = G.cr.get(this.mount); if (c && !riderSpecial(c, this)) G.ui.notify('この恐竜には特技がない'); } if (I.attack && this.cd <= 0) this.mountAttack(); return; }
     const fire = it && it.auto ? I.attack : I.attackPressed || (I.attack && (!it || it.cat === 'tool'));
     if (!fire || this.cd > 0) return;
     if (!it || it.cat === 'tool') return this.melee(held, it);
@@ -426,6 +431,10 @@ export class Player {
     const ray = this.aimRay(); const hand = { x: this.pos.x + Math.cos(this.yaw) * -0.3, y: this.pos.y + 1.45, z: this.pos.z + Math.sin(this.yaw) * 0.3 };
     const tp = G.game.aimPoint(ray, 300); let dx = tp.x - hand.x, dy = tp.y - hand.y, dz = tp.z - hand.z; const l = Math.hypot(dx, dy, dz) || 1;
     const sp = it.rng || 60; const spread = it.spread || (it.auto ? 0.012 : 0.004);
+    if (it.net) { // v11.9：ネットガン：重みのある放物線（ねらった所に落ちるよう角度を自動で上げる）
+      const v = ballistic(hand, tp, 34, 9.8); G.fx.projectile({ x: hand.x, y: hand.y, z: hand.z, vx: v[0], vy: v[1], vz: v[2], g: 9.8, dmg: 0, tor: 0, owner: G.code, kind: 'netP', net: true, hitR: 0.9, life: 4 });
+      G.game.netFx('netshot', hand, v.map(q => +q.toFixed(2)), true); G.audio && G.audio.play('netgun'); G.game.shake = Math.max(G.game.shake || 0, 0.08);
+      held.d -= 1 / it.dur; if (held.d <= 0) { Inv.removeStack(this.inv, held.u); G.ui.notify(`${it.n} が壊れた`); } return; }
     if (it.pellets || it.boom || it.tek) { // v11：ショットガン（散弾）・ロケット弾（爆発）・TEKライフル（光線）
       const n = it.pellets || 1; dx /= l; dy /= l; dz /= l;
       for (let k = 0; k < n; k++) { const ex = dx + rnd(-spread, spread), ey = dy + rnd(-spread, spread), ez = dz + rnd(-spread, spread);
@@ -443,8 +452,8 @@ export class Player {
   }
   throwItem(held, it) {
     this.cd = it.cd; this.atkT = 0.3; const ray = this.aimRay(); const tp = G.game.aimPoint(ray, 60);
-    const o = { x: this.pos.x, y: this.pos.y + 1.6, z: this.pos.z }; let dx = tp.x - o.x, dy = tp.y - o.y + 2, dz = tp.z - o.z; const l = Math.hypot(dx, dy, dz);
-    G.fx.projectile({ ...o, vx: dx / l * 28, vy: dy / l * 28, vz: dz / l * 28, g: 9.8, dmg: it.dmg, tor: 0, owner: G.code, kind: 'bolaP', bola: true });
+    const o = { x: this.pos.x, y: this.pos.y + 1.6, z: this.pos.z }, v = ballistic(o, tp, 30, 9.8); // v11.9：ねらった所にちゃんと届くよう、距離に合わせて角度を決める
+    G.fx.projectile({ ...o, vx: v[0], vy: v[1], vz: v[2], g: 9.8, dmg: it.dmg, tor: 0, owner: G.code, kind: 'bolaP', bola: true, hitR: 0.7 });
     Inv.removeStack(this.inv, held.u, 1);
   }
   // ---------- インタラクト ----------
@@ -477,7 +486,8 @@ export class Player {
     const dash = I.sprint && !this.mexh && this.mst > 1;
     // v9：種族ごとの4つの基礎速度（歩き・走り・泳ぎ・飛行）× 移動速度の倍率（％）
     const SPD = speeds(c.sp), air = sp.fly && c.flying, wet = !sp.swim && !sp.fly && c.swimming;
-    let spd = (air ? (dash ? SPD.fly * 1.35 : SPD.fly) : wet ? SPD.swim * (dash ? 1.25 : 1) : dash ? SPD.sprint : SPD.walk * (this.mexh ? 1 : 1.3)) * st.sp * spdMul(c); if (c.baby) spd = 0;
+    if (c.netU && G.t >= c.netU) { c.netU = 0; G.ui.notify('🕸️ 恐竜のネットが破れた'); } const nt = c.netU > G.t; // v11.10：乗っている恐竜がネットに捕まると動けない（飛んでいれば墜落）
+    let spd = (air ? (dash ? SPD.fly * 1.35 : SPD.fly) : wet ? SPD.swim * (dash ? 1.25 : 1) : dash ? SPD.sprint : SPD.walk * (this.mexh ? 1 : 1.3)) * st.sp * spdMul(c); if (c.baby || nt) spd = 0;
     const cw = crWeight(c); spd *= weightMul(cw, st.wt); if (cw > st.wt) { spd = 0; if (!this.mowN || G.t - this.mowN > 6) { this.mowN = G.t; G.ui.notify(`🏋️ ${c.name || sp.n} は重量オーバーで動けない（${Math.round(cw)}/${Math.round(st.wt)}）`); } }
     const moving = Math.abs(I.mz) + Math.abs(I.mx) > 0.2, big = Math.sqrt(Math.max(1, sp.r * scale));
     if (dash && moving && !air) { this.mst = Math.max(0, this.mst - (st.st / 26) * dt); this.mrest = 1.2; }
@@ -500,17 +510,17 @@ export class Player {
     const gnd = Math.max(W.groundH(c.x, c.z), G.build.groundAt(c.x, c.z, c.y));
     if (sp.fly) {
       // 離陸：脚で地面を蹴り、翼を大きく広げて上昇（最初の2〜3回は激しく羽ばたく：アニメーション側）
-      if (!c.flying && I.jump && !this.mexh && this.mst > 5 && !c.baby) { c.flying = true; c.vy = 8.5 / Math.sqrt(heavy); this.mst = Math.max(0, this.mst - st.st * 0.03); }
+      if (!c.flying && I.jump && !this.mexh && !nt && this.mst > 5 && !c.baby) { c.flying = true; c.vy = 8.5 / Math.sqrt(heavy); this.mst = Math.max(0, this.mst - st.st * 0.03); }
       if (c.flying) {
         const hsp = Math.hypot(c.vx, c.vz); let tvy;
-        if (this.mexh) tvy = -6.5; // スタミナ切れ：滑空しながら強制着陸
+        if (nt) tvy = -14; else if (this.mexh) tvy = -6.5; // スタミナ切れ：滑空しながら強制着陸（ネットなら墜落）
         else if (I.jump) tvy = 7.5 / Math.sqrt(heavy); else if (I.crouch) tvy = -9 - 7 * c.diveK;
         else if (want > 0 && Math.abs(effP) > 0.12) tvy = clamp(Math.sin(effP) * Math.max(hsp, 4) * 1.05, -24, 8); // カメラの上下の向きへ飛ぶ
         else if (!moving) tvy = 0; else tvy = -0.35; // ホバリング／ゆるい滑空
         c.vy = (c.vy || 0) + (tvy - (c.vy || 0)) * Math.min(1, dt * 2.2 / Math.sqrt(heavy));
         const hg = c.y - gnd; if (hg < 3.5 && c.vy < -2.5 && c.diveK < 0.6 && !this.mexh) c.vy = Math.max(c.vy, -2.5 - hg * 0.8); /* 着地前は減速（ブレーキの羽ばたき） */ else if (hg < 2.5 && c.vy < -6) c.vy = -6; // 急降下のまま地面に近づいたら少しだけ引き起こす
         c.y += c.vy * dt; c.y = Math.min(c.y, 320);
-        if (c.y <= gnd + 0.05) { c.y = gnd; if (!I.jump || this.mexh) { c.flying = false; c.vy = 0; c.diveK = 0; } else c.vy = Math.max(0, c.vy); }
+        if (c.y <= gnd + 0.05) { c.y = gnd; if (!I.jump || this.mexh || nt) { c.flying = false; c.vy = 0; c.diveK = 0; } else c.vy = Math.max(0, c.vy); }
         // 飛んでいる間のスタミナ：上昇・ホバリングは多く、滑空は少なく、急降下はほぼ使わない
         const drain = c.diveK > 0.5 ? st.st / 400 : I.jump ? st.st / 45 : !moving ? st.st / 55 : dash ? st.st / 28 : st.st / 140;
         this.mst = Math.max(0, this.mst - drain * dt);

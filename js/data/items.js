@@ -90,6 +90,7 @@ tool('binoc', { n: '双眼鏡', ic: '', cat: 'optic', zoom: 7, orng: 500, dur: 6
 tool('gps', { n: 'GPS', ic: '🛰️', cat: 'gadget', gps: true, dur: 9999, mdl: 'gps', w: 0.3, desc: '持ち物にあると、画面に現在地の座標と方角が出る。地図にも正確な位置と座標が出る' });
 tool('det', { n: 'C4の起爆装置', ic: '', cat: 'gadget', det: true, dur: 9999, mdl: 'det', w: 0.3, desc: '持って攻撃ボタン：自分が仕掛けたC4（300m以内）をすべて爆発させる' });
 tool('shotgun', { n: 'ポンプアクションショットガン', ic: '', cat: 'ranged', ammo: ['shell'], dmg: 1, rng: 140, cd: 0.95, dur: 300, mdl: 'shotgun', mag: 6, gun: true, pellets: 7, spread: 0.055, w: 5, desc: '散弾を7発まとめて撃つ。近いほど強い' });
+tool('netgun', { n: 'ネットガン', ic: '🕸️', cat: 'ranged', ammo: ['netshot'], dmg: 0, rng: 36, cd: 1.4, dur: 150, mdl: 'netgun', mag: 1, gun: true, net: true, w: 6, desc: '捕獲用ネット弾を放物線で撃ち出す。当たった生き物を約50秒その場に拘束（飛んでいれば墜落）。ボス以外のすべての生き物に効き、プレイヤーも15秒捕まえられる' }); // v11.9
 tool('rocketl', { n: 'ロケットランチャー', ic: '🚀', cat: 'ranged', ammo: ['rocket'], dmg: 1, rng: 75, cd: 1.6, dur: 120, mdl: 'rocketl', mag: 1, gun: true, boom: 6, w: 9, desc: '着弾すると半径6mが爆発。石や金属の建物も壊せる' });
 tool('tekrifle', { n: 'TEKライフル', ic: '', cat: 'ranged', ammo: ['eshard'], dmg: 1, rng: 420, cd: 0.32, dur: 900, mdl: 'tekrifle', mag: 25, gun: true, tek: true, w: 4, desc: 'エレメントの欠片で撃つ光線銃。弾がほぼまっすぐ飛ぶ' });
 def('c4', { n: 'C4爆薬', ic: '🧨', w: 1, st: 20, cat: 'c4', desc: '持って攻撃ボタンで、ねらった所（6m以内）に仕掛ける。起爆装置で爆発（半径7m・建物にも大ダメージ）' });
@@ -103,6 +104,7 @@ ammo('dart_t', '麻酔ダーツ', '🎯', { dmg: 25, tor: 260 });
 ammo('bullet_a', '高度なライフル弾', '🔸', { dmg: 38 });
 ammo('shell', 'ショットガンの散弾', '', { dmg: 24 });
 ammo('rocket', 'ロケット弾', '', { dmg: 520, w: 2 });
+ammo('netshot', '捕獲用ネット弾', '🕸️', { dmg: 0, w: 1, st: 20, desc: 'ネットガンに装填。命中すると大きな網が広がって相手を包む' }); // v11.9
 ammo('eshard', 'エレメントの欠片', '', { dmg: 85, w: 0.02, desc: 'TEKライフルの弾。TEK防具（ジェット・ダッシュ・暗視）の動力にもなる' });
 
 // ---- 防具 (頭/胴/手/脚/足) ----
@@ -349,6 +351,8 @@ R('c4', 1, { gunpowder: 12, polymer: 1, spark: 5, elec: 1 }, 'fab', 85, 24, 3, 1
 R('det', 1, { ingot: 10, elec: 6, polymer: 4, crystal: 6 }, 'fab', 85, 10, 3, 10);
 R('rocketl', 1, { ingot: 80, polymer: 30, elec: 20, crystal: 15, paste: 30 }, 'fab', 88, 30, 8, 50);
 R('rocket', 1, { ingot: 4, gunpowder: 20, polymer: 4, crystal: 2 }, 'fab', 88, 14, 3, 6);
+R('netgun', 1, { ingot: 60, polymer: 12, hide: 40, fiber: 80, wood: 20 }, 'smithy', 42, 18, 6, 30); // v11.9：ネットガン
+R('netshot', 2, { wood: 2, fiber: 30, ingot: 3, polymer: 1 }, 'smithy', 42, 6, 2, 4);
 R('st_turret', 1, { ingot: 140, elec: 70, polymer: 50, crystal: 20, paste: 50 }, 'fab', 90, 32, 10, 60);
 // ---- v11：Lv100以上（TEK） ----
 R('cryopod', 1, { polymer: 15, crystal: 15, elec: 10, ingot: 20, element: 1 }, 'replicator', 106, 30, 6, 40);
@@ -392,7 +396,7 @@ export const PREREQ = {};
   add('binoc', 'spyglass'); add('st_igrill', 'st_campfire'); add('shotgun', 'rifle'); add('shell', 'shotgun'); add('st_gen', 'st_fab'); add('st_lamp', 'st_gen'); add('st_fridge', 'st_gen'); add('st_iforge', 'st_forge', 'st_gen'); add('st_chem', 'st_mortar', 'st_gen'); add('c4', 'gunpowder'); add('det', 'c4');
   add('rocketl', 'ar'); add('rocket', 'rocketl'); add('st_turret', 'st_gen', 'bullet_a'); add('gps', 'elec'); add('cryopod', 'st_replicator'); add('st_replicator', 'st_fab'); add('tekrifle', 'st_replicator'); add('st_tekport', 'st_replicator'); add('saddle_arthro', 'saddle_scorp');
   for (const sl of ['head', 'chest', 'hands', 'legs', 'feet']) { add(`haz_${sl}`, `cloth_${sl}`); add(`tek_${sl}`, 'st_replicator', `flak_${sl}`); }
-  add('saddle_giga', 'saddle_rex'); add('saddle_quetz', 'saddle_argent'); add('saddle_yuty', 'saddle_rex'); add('saddle_brachio', 'saddle_bronto'); add('saddle_acro', 'saddle_carno'); add('saddle_krono', 'saddle_plesio'); add('saddle_deinon', 'saddle_raptor'); add('saddle_styraco', 'saddle_trike'); add('saddle_pachyrh', 'saddle_trike'); // v11.7
+  add('saddle_giga', 'saddle_rex'); add('saddle_quetz', 'saddle_argent'); add('saddle_yuty', 'saddle_rex'); add('netgun', 'xbow'); add('netshot', 'netgun'); add('saddle_brachio', 'saddle_bronto'); add('saddle_acro', 'saddle_carno'); add('saddle_krono', 'saddle_plesio'); add('saddle_deinon', 'saddle_raptor'); add('saddle_styraco', 'saddle_trike'); add('saddle_pachyrh', 'saddle_trike'); // v11.7
   const E = new Map(ENGRAMS.map(r => [r.out, r]));
   for (const k of Object.keys(PREREQ)) { const r = E.get(k); PREREQ[k] = r ? [...new Set(PREREQ[k])].filter(q => E.has(q) && E.get(q).lv <= r.lv && q !== k) : []; if (!PREREQ[k].length) delete PREREQ[k]; } }
 
