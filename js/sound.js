@@ -76,7 +76,7 @@ export class Audio {
     try { if (L.positionX) { L.positionX.value = p[0]; L.positionY.value = p[1]; L.positionZ.value = p[2]; L.forwardX.value = f[0]; L.forwardY.value = f[1]; L.forwardZ.value = f[2]; L.upX.value = 0; L.upY.value = 1; L.upZ.value = 0; } else { L.setPosition(p[0], p[1], p[2]); L.setOrientation(f[0], f[1], f[2], 0, 1, 0); } } catch { }
   }
   play3d(k, x, y, z, v = 1, pitch = 1) {
-    if (!this.ctx || !G.player) return; const L = this.lp, d = Math.hypot(x - L.x, y - L.y, z - L.z), maxD = k === 'roar' ? 260 : k === 'boom' ? 400 : k === 'warp' ? 160 : k === 'stomp' ? 140 : k === 'flap' ? 120 : k === 'turret' ? 140 : 90; if (d > maxD) return;
+    if (!this.ctx || !G.player) return; const L = this.lp, d = Math.hypot(x - L.x, y - L.y, z - L.z), maxD = k === 'roar' ? 260 : k === 'boom' ? 400 : k === 'warp' || k === 'tpcharge' || k === 'tpland' ? 160 : k === 'tpvent' ? 110 : k === 'stomp' ? 140 : k === 'flap' ? 120 : k === 'turret' ? 140 : 90; if (d > maxD) return;
     this.play(k, v, pitch, { pos: [x, y, z], maxD, d });
   }
   // ---- 効果音 ----
@@ -124,6 +124,10 @@ export class Audio {
       case 'beep': this.osc('square', 1900, t, 0.06, 0.08 * v, { ...P, wet: 0.05 }); break;
       // v11：テレポート（上がっていく光の音＋低いうなり＋空間がゆがむ音）
       case 'warp': { this.osc('sine', 180 * pitch, t, 1.1, 0.28 * v, { ...P, wet: 0.5, rev: 'canyon', a: 0.05 }, 1400 * pitch); this.osc('sawtooth', 90 * pitch, t, 0.9, 0.08 * v, { ...P, wet: 0.4, rev: 'canyon', a: 0.1 }, 45); this.nz(W, t, 1.0, 0.18 * v, 'bandpass', 2400, 1.5, { ...P, wet: 0.5, rev: 'canyon', a: 0.3 }, 6000); for (let i = 0; i < 5; i++) this.osc('sine', rnd(1800, 3200) * pitch, t + 0.15 + i * 0.12, 0.25, 0.05 * v, { ...P, wet: 0.5, rev: 'canyon', a: 0.01 }); break; }
+      // v11.3：転送の充電（5秒かけて低いうなりが高く強くなる）・着地・排熱
+      case 'tpcharge': { this.osc('sawtooth', 42, t, 5.1, 0.13 * v, { ...P, wet: 0.35, rev: 'canyon', a: 4.7 }, 150); this.osc('sine', 84, t, 5.1, 0.22 * v, { ...P, wet: 0.3, rev: 'canyon', a: 4.6 }, 330); this.osc('sine', 330, t + 1.5, 3.6, 0.05 * v, { ...P, wet: 0.4, rev: 'canyon', a: 3.3 }, 1500); this.nz(PK, t, 5.1, 0.12 * v, 'bandpass', 300, 2, { ...P, wet: 0.35, rev: 'canyon', a: 4.8 }, 3800); for (let i = 0; i < 5; i++) this.osc('sine', 900 + i * 240, t + i, 0.12, 0.04 * v, { ...P, wet: 0.3, a: 0.005 }); break; }
+      case 'tpland': { this.osc('sine', 260, t, 0.55, 0.35 * v, { ...P, wet: 0.4, rev: 'canyon', a: 0.005 }, 55); this.nz(BR, t, 0.4, 0.4 * v, 'lowpass', 300, 0.8, { ...P, wet: 0.3 }); this.osc('sine', 1400, t + 0.05, 0.9, 0.07 * v, { ...P, wet: 0.6, rev: 'canyon', a: 0.02 }, 2600); this.nz(W, t, 0.8, 0.12 * v, 'bandpass', 5000, 1.5, { ...P, wet: 0.5, rev: 'canyon', a: 0.01 }, 1800); break; }
+      case 'tpvent': { this.nz(W, t, 2.6, 0.3 * v, 'highpass', 2600, 0.7, { ...P, wet: 0.25, a: 0.03 }, 900); this.nz(PK, t, 1.6, 0.2 * v, 'bandpass', 700, 1, { ...P, wet: 0.2, a: 0.05 }); this.osc('sine', 110, t, 1.2, 0.12 * v, { ...P, wet: 0.2 }, 60); break; }
       // v11：作業台・炉の作業音
       case 'anvil': this.metal(t, 0.35 * v, rnd(1700, 2100)); this.nz(PK, t, 0.05, 0.25 * v, 'bandpass', 3200, 2, { ...P, wet: 0.2 }); this.osc('sine', 180, t, 0.08, 0.2 * v, { ...P, wet: 0.1 }, 90); break;
       case 'furnace': this.nz(BR, t, 2.4, 0.22 * v, 'lowpass', 320, 0.7, { ...P, wet: 0.15, a: 0.5 }); this.nz(W, t + 0.2, 1.6, 0.06 * v, 'bandpass', 900, 1, { ...P, wet: 0.1, a: 0.4 }); for (let i = 0; i < 3; i++) this.nz(PK, t + rnd(0, 1.8), 0.03, 0.08 * v, 'highpass', 2500, 0.7, { ...P, wet: 0.1 }); break;

@@ -54,7 +54,7 @@ export class Game {
     this.mat = m4(); this.mat2 = m4(); this.camDist = 4.2; this.fp = G.settings.fpv !== false; this.target = null; this.night = 0; this.saveT = 4; this.netSaveT = 8; this.netT = 0; this.snapT = 0; this.metaT = 0; this.supplyT = 240; this.lastTime = 0; this.arts = {}; this.boss = null; this.tmT = 0; this.crateT = 30;
     this.pRig = new Rig(humanBones()); this.pModel = null; this.heldMesh = {}; this.remoteModels = new Map(); this.viewDist = G.settings.lite ? 210 : [260, 380, 520][G.settings.quality] || 380;
     this.farDist = G.settings.lite ? 430 : [620, 860, 1150][G.settings.quality] || 860; // 地形・遠景の描画距離（広い島を見渡せるように）
-    this.fadeT = 0; this.labels = [];
+    this.fadeT = 0; this.labels = []; this.tps = new Map(); this.tpE = new Map(); this.tpMark = new Set(); this.tpPil = [];
     addEventListener('resize', () => { this.R.resize(); applyLayout(); }); applyLayout();
   }
   now() { return G.net.now(); }
@@ -208,68 +208,175 @@ export class Game {
     for (const c of list) { if (['aggressive', 'neutral', 'passive'].includes(cmd)) G.cr.command(c, 'aggr', cmd); else G.cr.command(c, cmd, val); }
     G.ui.notify(`📣 ${list.length === 1 ? (list[0].name || SPECIES[list[0].sp].n) : list.length + '体'}に「${N[cmd]}」`); G.audio && G.audio.play('whistle');
   }
-  // ===== v11：テレポート（ファストトラベル・TEKテレポーター・オベリスクの転送ネットワーク） =====
-  // 光の粒が集まる → 暗転 → 行き先の地形を読み込み終えてから → 少し上空に現れて操作を戻す
+  // ===== v11.3：SF風の転送（スキャン円 → 5秒カウントダウン → 分解 → 光のトンネル → 再構成） =====
+  // 転送は「セッション」としてルームに書き込み、全員が同じ円・カウントダウン・分解を見る。0になった瞬間に円の中にいる人が各自で飛ぶ
+  tpBusy(src) { const now = this.now(); for (const s of this.tps.values()) if (s.src === src && now < s.t0 + s.D + (s.cd || 0)) return s; return null; }
+  tpStart(s) {
+    const p = G.player, now = this.now(); if (this.warp || p.dead || p.downed) return false;
+    Object.assign(s, { id: 'tp' + uid(7), by: G.code, bn: p.name || '', t0: Math.round(now + 350), D: TP_D, x: +s.x.toFixed(2), y: +s.y.toFixed(2), z: +s.z.toFixed(2) });
+    for (const k of Object.keys(s)) if (s[k] === undefined) s[k] = null;
+    this.tps.set(s.id, s); if (G.net.room) G.net.db.set(G.net.rp('tps/' + s.id), s).catch(() => { });
+    G.ui.close && G.ui.open && G.ui.close(); G.ui.notify(`🌀 転送シーケンス開始：光の円の中にいる全員が 5秒後に転送されます`, 'lv'); return true;
+  }
+  tpOn(k, v) { if (!v) return; const o = this.tps.get(k); if (o) Object.assign(o, v); else this.tps.set(k, { ...v, id: k }); }
+  tpOff(k) { const s = this.tps.get(k); if (s && this.now() < s.t0 + s.D + 2500) return; if (s) this.tpDispose(s); this.tps.delete(k); }
+  tpDispose(s) { if (s._hex) { for (const m of s._hex) G.R.disposeMesh(m); s._hex = null; } }
+  // 円の中にいるか（高さもだいたい同じ所）
+  tpIn2(s, x, y, z, pad = 0) { return Math.hypot(x - s.x, z - s.z) <= s.r + pad && Math.abs(y - s.y) < 6 + s.r * 0.5; }
+  tpInside(s) { const p = G.player; if (p.dead || p.downed || p.zone || this.warp) return false; return this.tpIn2(s, p.pos.x, p.pos.y, p.pos.z, p.mount ? 1.2 : 0.3); }
+  tpTick(dt) {
+    const p = G.player, pc = performance.now(); let ov = null; this.tpMark.clear();
+    if (this.tps.size) {
+      const now = this.now();
+      for (const s of [...this.tps.values()]) {
+        const el = now - s.t0, end = s.t0 + s.D + Math.max(s.cd || 0, 4000);
+        if (now > end + 1500) { this.tps.delete(s.id); this.tpDispose(s); if (G.net.room && (s.by === G.code || G.isHost)) G.net.db.remove(G.net.rp('tps/' + s.id)).catch(() => { }); continue; }
+        const dd = Math.hypot(p.pos.x - s.x, p.pos.z - s.z);
+        if (el < s.D) {
+          const k = clamp(el / s.D, 0, 1), inside = this.tpInside(s);
+          if (!s._snd && dd < 120) { s._snd = 1; if (el < 1500) G.audio && G.audio.play3d && G.audio.play3d('tpcharge', s.x, s.y + 1, s.z, 1, 1); }
+          if (dd < s.r + 30) { if (dd < s.r + 6) this.shake = Math.max(this.shake, (0.02 + k * k * 0.45) * (inside ? 1 : 0.5)); if (!ov || inside) ov = { s, inside, n: Math.max(1, Math.ceil((s.D - Math.max(0, el)) / 1000)) }; }
+          if (dd < 220) { // 円の中の対象を水色に光らせる
+            if (inside) this.tpMark.add('me');
+            for (const [code, r] of G.remote) if (!r.dead && this.tpIn2(s, r.x, r.y, r.z, 0.3)) this.tpMark.add('p:' + code);
+            for (const c of G.cr.list.values()) { if (!c.tamed || c.dead || Math.abs(c.x - s.x) > s.r + 8 || Math.abs(c.z - s.z) > s.r + 8) continue; const S = SPECIES[c.sp]; if (this.tpIn2(s, c.x, c.y, c.z, S.r * G.cr.scaleOf(c) * 0.5)) this.tpMark.add('c:' + c.id); }
+            const n = (this.lite ? 1 : 2) + Math.floor(k * (this.lite ? 3 : 7)); for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, rr = Math.sqrt(Math.random()) * s.r; G.fx.p(s.x + Math.cos(a) * rr, s.y + 0.1, s.z + Math.sin(a) * rr, 0, rnd(1.2, 3.5) * (1 + k), 0, rnd(0.7, 1.4), Math.random() < 0.3 ? [0.85, 1, 1] : [0.3, 0.75, 1], 0.9, rnd(0.06, 0.14) * (0.8 + s.r * 0.04), true); }
+          }
+        } else if (!s._f) { s._f = 1; this.tpFire(s); }
+        if (s._f && G.isHost && !s._mv && el >= s.D + 900) { s._mv = 1; this.tpHostMove(s); }
+        // 転送後：排熱（オベリスク・ビーコン。TEKテレポーターは建物側で）
+        if (s.vent && el > s.D + 1200 && el < s.D + (s.cd || 0) && dd < 200) { const f = clamp(1 - (el - s.D - 1200) / 12000, 0.08, 1);
+          if (!s._vs) { s._vs = 1; G.audio && G.audio.play3d && G.audio.play3d('tpvent', s.x, s.y + 1, s.z, 1, 1); }
+          if (Math.random() < f) for (let v = 0; v < 6; v++) { if (Math.random() > 0.5) continue; const a = v / 6 * 6.283 + 0.3, rr = Math.min(s.r, s.pf || s.r) * 0.92; G.fx.p(s.x + Math.cos(a) * rr, s.y + 0.3, s.z + Math.sin(a) * rr, Math.cos(a) * rnd(0.3, 1), rnd(2, 4.5) * f + 0.6, Math.sin(a) * rnd(0.3, 1), rnd(1.2, 2.4), [0.86, 0.9, 0.95], 0.45 * f + 0.1, rnd(0.35, 0.8)); } }
+      }
+    }
+    this.tpOverlay(ov); this.tpFxTick(pc);
+  }
+  // 0になった瞬間：見えている仲間・恐竜は分解を始め、自分が円の中なら飛ぶ
+  tpFire(s) {
+    const p = G.player, pc = performance.now(), inside = this.tpInside(s), dd = Math.hypot(p.pos.x - s.x, p.pos.z - s.z);
+    if (dd < s.r + 60) { G.audio && G.audio.play3d && G.audio.play3d('warp', s.x, s.y + 1, s.z, 1, 0.85); this.tpFlashT = pc; s._fl = pc; }
+    for (const [code, r] of G.remote) if (!r.dead && this.tpIn2(s, r.x, r.y, r.z, 0.3) && !this.tpE.has('p:' + code)) this.tpE.set('p:' + code, { mode: 'out', t0: pc, x0: r.x, z0: r.z, y0: r.y, h: 1.9 });
+    s._cap = [];
+    for (const c of G.cr.list.values()) { if (!c.tamed || c.dead) continue; const S = SPECIES[c.sp], sc = G.cr.scaleOf(c); if (!this.tpIn2(s, c.x, c.y, c.z, S.r * sc * 0.5)) continue;
+      this.tpE.set('c:' + c.id, { mode: 'out', t0: pc, x0: c.x, z0: c.z, y0: c.y, h: S.h * sc, cr: 1 }); if (!c.rider && c.id !== p.mount) s._cap.push(c.id); }
+    if (inside) this.tpGoSelf(s);
+  }
+  tpGoSelf(s) {
+    const p = G.player, f = s.k === 'tek' ? 1 : 0.5; let ox = (p.pos.x - s.x) * f, oz = (p.pos.z - s.z) * f, d = s.dest, note = '';
+    if (s.k === 'boss') { const ar = this.world.arenas && this.world.arenas.find(a => a.id === s.boss); if (!ar) return; d = { x: ar.x, y: ar.y, z: ar.z + ar.r * 0.6 }; ox = clamp(ox, -6, 6); oz = clamp(oz, -3, 3); }
+    if (!d) return;
+    if (s.k === 'bed') { const items = p.stripAll(); if (items.length) { const a = s.ry || 0; G.build.dropItems(s.x + Math.sin(a) * 1.4, s.y, s.z + Math.cos(a) * 1.4, items, 'stash', p.name, G.code); note = '（持ち物は元のベッドの足元の青い荷物袋に）'; } this.refreshPlayerModel(); this.saveSoon();
+      if (s.by === G.code) this.tribeLog('travel', `🛏️ ${p.name} が ${s.nm || 'ベッド'} へファストトラベル`); }
+    const ic = { tek: '🌀', bed: '🛏️', ob: '🗿' }[s.k] || '🌀', who = s.by !== G.code && s.bn ? `${s.bn} の転送で ` : '';
+    const msg = s.k === 'boss' ? `⚔️ ${(SPECIES[s.boss] || {}).n || '守護者'} との戦いが始まった！（制限時間20分）` : `${ic} ${who}${s.nm || '行き先'} へ転送した${note}`;
+    this.warpTo({ x: d.x + ox, y: d.y, z: d.z + oz }, { keepMount: true, msg, tp: 1 });
+  }
+  // ホスト：円の中にいた恐竜を行き先へ（乗られている恐竜は乗り手といっしょに動く）。守護者の召喚・寝袋の片付けもホストが行う
+  tpHostMove(s) {
+    const ids = (s._cap || []).filter(id => { const c = G.cr.get(id); return c && c.tamed && !c.dead && !c.rider; }).slice(0, s.k === 'boss' ? 20 : 30);
+    if (s.k === 'boss') { this.startBoss(s.boss, s.ob, s.by, true); const ar = this.world.arenas.find(a => a.id === s.boss); if (ar && ids.length) this.hostTpTames({ ids, x: ar.x, z: ar.z + ar.r * 0.6, y: ar.y, area: 'a' + s.boss, from: s.by }); }
+    else if (ids.length && s.dest) { if (s.k === 'tek') this.hostTpTames({ ids, dx: s.dest.x - s.x, dz: s.dest.z - s.z, x: s.dest.x, z: s.dest.z, y: s.dest.y, from: s.by }); else this.hostTpTames({ ids, x: s.dest.x, z: s.dest.z, y: s.dest.y, from: s.by }); }
+    if (s.bag && s.dst && G.build.st.get(s.dst)) this.netStructRemove(s.dst);
+  }
+  // 分解・非表示・再構成の進み具合（下から上へ消え、上から下へ現れる）
+  tpFxTick(pc) {
+    for (const [key, e] of this.tpE) {
+      const k = (pc - e.t0) / 900;
+      if (e.mode === 'out') { if (k >= 1) { e.mode = 'hide'; e.t0 = pc; } }
+      else if (e.mode === 'hide') {
+        if (e.cr) { const c = G.cr.get(key.slice(2)); if (!c || c.dead) { this.tpE.delete(key); continue; } if (Math.hypot(c.x - e.x0, c.z - e.z0) > 12) { e.mode = 'in'; e.t0 = pc; this.tpPillar(c.x, c.y, c.z, false); } }
+        if (pc - e.t0 > 7000) { e.mode = 'in'; e.t0 = pc; }
+      } else if (k >= 1) { this.tpE.delete(key); continue; }
+      // 境目から光の粒
+      if (e.mode !== 'hide' && Math.random() < 0.85) { let x, y, z; if (e.cr) { const c = G.cr.get(key.slice(2)); if (!c) continue; x = c.x; y = c.y; z = c.z; } else { const r = G.remote.get(key.slice(2)); if (!r) continue; x = r.x; y = r.y; z = r.z; }
+        const cy = e.mode === 'out' ? y - 0.3 + (e.h + 0.6) * k : y + e.h + 0.3 - (e.h + 0.6) * k, w = Math.max(0.5, e.h * 0.45);
+        for (let i = 0; i < 3; i++) { const a = Math.random() * 6.283, rr = rnd(0.2, 1) * w; if (e.mode === 'out') G.fx.p(x + Math.cos(a) * rr, cy, z + Math.sin(a) * rr, Math.cos(a) * rnd(0.3, 1.5), rnd(1.5, 4), Math.sin(a) * rnd(0.3, 1.5), rnd(0.5, 1), [0.6, 0.95, 1], 1, 0.07, true);
+          else G.fx.p(x + Math.cos(a) * rr * 2.5, cy + rnd(0.5, 2), z + Math.sin(a) * rr * 2.5, -Math.cos(a) * rr * 3, rnd(-2.5, -1), -Math.sin(a) * rr * 3, 0.45, [0.7, 1, 1], 1, 0.07, true); } }
+    }
+  }
+  // 人の描画オプション（転送中の分解・非表示・円の中の水色の縁取り）。null＝描かない
+  tpHuman(key, y, opts) {
+    let clip = null;
+    if (key === 'me') { const w = this.warp; if (w) { if (w.st === 'load') return null; const k = clamp(w.t / 0.9, 0, 1); clip = w.st === 'out' ? y - 0.3 + 2.4 * k : y + 2.1 - 2.4 * k; } }
+    else { const e = this.tpE.get(key); if (e) { if (e.mode === 'hide') return null; const k = clamp((performance.now() - e.t0) / 900, 0, 1); clip = e.mode === 'out' ? y - 0.3 + 2.4 * k : y + 2.1 - 2.4 * k; } }
+    const mark = this.tpMark.has(key); if (clip == null && !mark) return opts || null;
+    return { ...(opts || {}), clipY: clip, mark };
+  }
+  // ほかの人の到着（光の柱と再構成）
+  tpArrive(p, d) { const code = d && d[0]; this.tpPillar(p.x, p.y, p.z, true); if (code && code !== G.code) { const e = this.tpE.get('p:' + code); if (!e || e.mode !== 'in') this.tpE.set('p:' + code, { mode: 'in', t0: performance.now(), x0: p.x, z0: p.z, y0: p.y, h: 1.9 }); } }
+  tpLeave(p, d) { const code = d && d[0]; if (!code || code === G.code || this.tpE.has('p:' + code)) return; this.tpE.set('p:' + code, { mode: 'out', t0: performance.now(), x0: p.x, z0: p.z, y0: p.y, h: 1.9 }); }
+  tpPillar(x, y, z, snd) { this.tpPil.push({ x, y, z, t0: performance.now() }); if (this.tpPil.length > 12) this.tpPil.shift(); if (snd) G.audio && G.audio.play3d && G.audio.play3d('tpland', x, y + 1, z, 1, 1); for (let i = 0; i < 26; i++) { const a = Math.random() * 6.283, r = rnd(1.5, 3.5); G.fx.p(x + Math.cos(a) * r, y + rnd(0.2, 2.6), z + Math.sin(a) * r, -Math.cos(a) * r * 1.8, rnd(-0.5, 0.5), -Math.sin(a) * r * 1.8, 0.55, [0.7, 1, 1], 1, 0.09, true); } }
+  // カウントダウン・閃光・光のトンネル（画面の重ね絵）
+  tpOverlay(ov) {
+    const el = this._tpEl || (this._tpEl = { c: document.getElementById('tpCount'), f: document.getElementById('tpFlash'), t: document.getElementById('tpTunnel') }); if (!el.c) return;
+    if (ov) { const s = ov.s, key = `${ov.n}|${ov.inside}|${s.id}`; if (this._tpKey !== key) { this._tpKey = key;
+        el.c.className = 'tpCount ' + (ov.inside ? 'in' : 'out');
+        el.c.innerHTML = `<div class="tpDest">🌀 転送先：${esc(s.k === 'boss' ? '守護者の間（' + ((SPECIES[s.boss] || {}).n || '') + '）' : s.nm || '')}</div><div class="tpNum" style="animation:none">${ov.n}</div><div class="tpMsg">この範囲内の全員が転送されます</div><div class="tpSt">${ov.inside ? '🟢 転送範囲内（円から出ると転送されません）' : '⚠️ 範囲外：円の中に入ると一緒に転送されます'}</div>${s.k === 'bed' && ov.inside ? '<div class="tpSt warn">🎒 持ち物と装備はこのベッドに残ります</div>' : ''}`;
+        const nm = el.c.querySelector('.tpNum'); if (nm) { void nm.offsetWidth; nm.style.animation = ''; } if (ov.inside) G.audio && G.audio.play('beep', 0.5, 0.8 + (5 - ov.n) * 0.12); } }
+    else if (this._tpKey) { this._tpKey = null; el.c.className = 'tpCount hidden'; }
+    const pc = performance.now(), fk = this.tpFlashT ? 1 - (pc - this.tpFlashT) / 700 : 0; el.f.style.opacity = fk > 0 ? Math.min(1, fk * 1.4).toFixed(3) : 0;
+    const w = this.warp; let tk = 0; if (w) tk = w.st === 'out' ? clamp((w.t - 0.55) / 0.35, 0, 1) : w.st === 'load' ? 1 : clamp(1 - w.t / 0.55, 0, 1);
+    if (tk !== this._tunK) { this._tunK = tk; el.t.style.opacity = tk.toFixed(3); el.t.classList.toggle('on', tk > 0); }
+  }
+  // ===== テレポートの実体（分解 → 光のトンネルの間に行き先を読み込む → 光の柱の中で再構成して操作を戻す） =====
   warpTo(dest, o = {}) {
     const p = G.player; if (this.warp || p.dead) return; if (!o.keepMount && p.mount) p.dismount(true); p.ride2 = null; p.scope = 0;
     this.warp = { st: 'out', t: 0, t0: performance.now(), dest, o }; G.input.uiBlock = true; G.ui.close && G.ui.open && G.ui.close();
-    this.netFx('warp', { x: p.pos.x, y: p.pos.y, z: p.pos.z }, [0]);
+    if (!o.tp) { this.tpFlashT = performance.now(); G.audio && G.audio.play3d && G.audio.play3d('warp', p.pos.x, p.pos.y + 1, p.pos.z, 1, 0.9); }
+    if (p.mount && !this.tpE.has('c:' + p.mount)) { const c = G.cr.get(p.mount); if (c) { const S = SPECIES[c.sp], sc = G.cr.scaleOf(c); this.tpE.set('c:' + c.id, { mode: 'out', t0: performance.now(), x0: c.x, z0: c.z, y0: c.y, h: S.h * sc, cr: 1 }); } }
+    this.netFx('tpOut', { x: p.pos.x, y: p.pos.y, z: p.pos.z }, [G.code], true);
   }
   warpTick(dt, p) {
     const w = this.warp; w.t = (performance.now() - w.t0) / 1000; // 実時間で進める（重い端末でも止まらない）
-    if (w.st === 'out') { this.fadeT = Math.min(1, w.t / 0.7); if (Math.random() < 0.9) for (let k = 0; k < 3; k++) { const a = Math.random() * 6.28, r = rnd(1.5, 3); G.fx.p(p.pos.x + Math.cos(a) * r, p.pos.y + rnd(0, 2.2), p.pos.z + Math.sin(a) * r, -Math.cos(a) * r * 2, rnd(-0.3, 0.6), -Math.sin(a) * r * 2, 0.5, [0.5, 0.95, 1], 1, 0.08, true); }
-      if (w.t > 0.8) { w.st = 'load'; w.t0 = performance.now(); const d = w.dest, mt = w.o.keepMount && p.mount ? G.cr.get(p.mount) : null;
-        const zone = this.world.zoneAt(d.x, d.z); const gy = Math.max(zone ? d.y : this.world.groundH(d.x, d.z), d.y ?? -1e9);
+    if (w.st === 'out') { for (let k = 0; k < 3; k++) { const a = Math.random() * 6.28, r = rnd(0.3, 0.8), y = p.pos.y - 0.3 + 2.4 * Math.min(1, w.t / 0.9); G.fx.p(p.pos.x + Math.cos(a) * r, y, p.pos.z + Math.sin(a) * r, Math.cos(a) * r * 2, rnd(1.5, 4), Math.sin(a) * r * 2, 0.7, [0.55, 0.95, 1], 1, 0.08, true); }
+      if (w.t > 0.9) { w.st = 'load'; w.t0 = performance.now(); w.t = 0; const d = w.dest, mt = w.o.keepMount && p.mount ? G.cr.get(p.mount) : null;
+        const zone = this.world.zoneAt(d.x, d.z); let gy = zone ? d.y : this.world.groundH(d.x, d.z); if (!zone) gy = Math.max(gy, G.build.groundAt(d.x, d.z, (d.y ?? gy) + 1)); if (d.y != null && !zone && d.y > gy && d.y - gy < 4) gy = d.y; if (zone && d.y == null) gy = this.world.groundH(d.x, d.z);
         if (mt) { mt.x = d.x; mt.z = d.z; mt.y = gy + (mt.flying ? 3 : 0.3); mt.vx = mt.vz = 0; mt.home = { x: d.x, z: d.z }; const sp = G.cr.seatPos(mt); p.pos = { x: sp.x, y: sp.y, z: sp.z }; }
-        else p.pos = { x: d.x, y: gy + 0.9, z: d.z }; p.vel = { x: 0, y: 0, z: 0 }; p.zone = zone; p.ifrU = G.t + 3; } }
-    else if (w.st === 'load') { this.fadeT = 1; const d = w.dest; const left = this.world.preloadAround ? this.world.preloadAround(d.x, d.z, 420, 4) : 0; if ((!left && w.t > 0.3) || w.t > 3) { w.st = 'in'; w.t0 = performance.now(); this.netFx('warp', { x: p.pos.x, y: p.pos.y, z: p.pos.z }, [1]); if (w.o.msg) G.ui.notify(w.o.msg, 'lv'); } }
-    else if (w.st === 'in') { this.fadeT = Math.max(0, 1 - w.t / 0.6); p.vel.y = Math.max(p.vel.y, -2); if (w.t > 0.6) { this.warp = null; G.input.uiBlock = false; if (G.isHost) for (let k = 0; k < 3; k++) G.cr.playerSpawnTick(true); } }
+        else p.pos = { x: d.x, y: gy + 0.6, z: d.z }; p.vel = { x: 0, y: 0, z: 0 }; p.zone = zone; p.ifrU = G.t + 3; } }
+    else if (w.st === 'load') { const d = w.dest; const left = this.world.preloadAround ? this.world.preloadAround(d.x, d.z, 420, 4) : 0; p.vel = { x: 0, y: 0, z: 0 };
+      if ((!left && w.t > 1.2) || w.t > 3.5) { w.st = 'in'; w.t0 = performance.now(); w.t = 0; this.netFx('tpIn', { x: p.pos.x, y: p.pos.y - (p.mount ? 0 : 0.6), z: p.pos.z }, [G.code]); if (p.mount) { const e = this.tpE.get('c:' + p.mount); if (e) { e.mode = 'in'; e.t0 = performance.now(); } } if (w.o.msg) G.ui.notify(w.o.msg, 'lv'); } }
+    else if (w.st === 'in') { p.vel.y = Math.max(p.vel.y, -2); if (w.t > 0.9) { this.warp = null; G.input.uiBlock = false; if (G.isHost) for (let k = 0; k < 3; k++) G.cr.playerSpawnTick(true); } }
   }
   // 恐竜もいっしょに：ホストが動かす（dx,dz で相対移動、または x,z のまわりに並べる）
   hostTpTames(e) { let k = 0; for (const id of e.ids || []) { const c = G.cr.get(id); if (!c || !c.tamed || c.dead) continue; if (c.rider && c.rider !== e.from) continue;
       let x, z; if (e.dx != null) { x = c.x + e.dx; z = c.z + e.dz; } else { const a = k * 2.399, r = 5 + Math.sqrt(k) * 4; x = e.x + Math.cos(a) * r; z = e.z + Math.sin(a) * r; } k++;
-      const S = SPECIES[c.sp]; c.x = x; c.z = z; c.y = this.world.groundH(x, z) + (S.fly && c.flying ? 3 : 0); c.vx = c.vz = 0; c.home = { x, z }; c.area = this.world.zoneAt(x, z) ? c.area : 's'; c.dirty = true; c.target = null; }
-    this.netFx('warp', { x: e.x ?? 0, y: 0, z: e.z ?? 0 }, [2]); }
-  // 自分（または共有）の、ついてきている恐竜（r以内・最大n体）。乗っている恐竜は別に動かす
+      const S = SPECIES[c.sp], zn = this.world.zoneAt(x, z); let gy = this.world.groundH(x, z); if (zn && e.y != null) gy = e.y; else if (!zn && e.y != null) gy = Math.max(gy, G.build.groundAt(x, z, e.y + 1));
+      c.x = x; c.z = z; c.y = gy + (S.fly && c.flying ? 3 : 0); c.vx = c.vz = 0; c.home = { x, z }; c.area = e.area || (zn ? c.area : 's'); c.dirty = true; c.target = null; if (e.area) { c.rider = null; c.remoteRide = false; } }
+    if (k && e.x != null) this.netFx('tpIn', { x: e.x, y: e.y ?? this.world.groundH(e.x, e.z), z: e.z }, null, true); }
+  // 自分（または共有）の、ついてきている恐竜（r以内・最大n体）
   followTames(x, z, r = 40, n = 12) { const p = G.player; return [...G.cr.list.values()].filter(c => c.tamed && !c.dead && c.id !== p.mount && !c.rider && (c.owner === G.code || c.shared) && c.cmd === 'follow' && c.follow === G.code && Math.hypot(c.x - x, c.z - z) < r).slice(0, n).map(c => c.id); }
-  // ベッド・寝袋のファストトラベル：体だけが移動（持ち物は元のベッドの足元の荷物袋に）。乗っている恐竜と、ついてきている恐竜はいっしょに転送
-  fastTravel(srcId, dstId) {
+  // ベッド・寝袋のファストトラベル：ベッドのまわりに転送の円。円の中の人は体だけが移動（持ち物は元のベッドの足元の荷物袋に）。円の中の恐竜もいっしょ
+  fastTravel(srcId, dstId, sz = 0) {
     const p = G.player, B = G.build, src = B.st.get(srcId), dst = B.st.get(dstId), now = this.now();
-    if (this.warp) return; // ワープ中
-    if (!src || !dst || srcId === dstId) return G.ui.notify('行き先が見つかりません'); if (p.dead || p.downed) return; if (p.zone) return G.ui.notify('洞窟や守護者の間からは使えません');
-    if (Math.hypot(src.x - p.pos.x, src.z - p.pos.z) > 6) return G.ui.notify('ベッドのそばで使ってください');
+    if (this.warp) return; if (!src || !dst || srcId === dstId) return G.ui.notify('行き先が見つかりません'); if (p.dead || p.downed) return; if (p.zone) return G.ui.notify('洞窟や守護者の間からは使えません');
+    if (Math.hypot(src.x - p.pos.x, src.z - p.pos.z) > 8) return G.ui.notify('ベッドのそばで使ってください');
+    if (this.tpBusy(srcId)) return G.ui.notify('このベッドは転送中です');
     if ((src.tpCd || 0) > now) return G.ui.notify(`このベッドはクールタイム中（あと${fmtCd(src.tpCd - now)}）`); if ((dst.tpCd || 0) > now) return G.ui.notify(`行き先のベッドはクールタイム中（あと${fmtCd(dst.tpCd - now)}）`);
-    const tames = this.followTames(src.x, src.z, 40, 12); const mt = p.mount;
-    const items = p.stripAll(); if (items.length) B.dropItems(src.x + Math.sin(src.r || 0) * 1.4, src.y, src.z + Math.cos(src.r || 0) * 1.4, items, 'stash', p.name, G.code); this.refreshPlayerModel(); this.saveSoon();
-    this.netStructUpdate(srcId, { tpCd: now + BED_CD }); if (dst.t === 'bag') this.netStructRemove(dstId); else this.netStructUpdate(dstId, { tpCd: now + BED_CD });
-    const a = (dst.r || 0) + Math.PI / 2, dest = { x: dst.x + Math.sin(a) * 1.6, y: dst.y + 0.6, z: dst.z + Math.cos(a) * 1.6 };
-    if (tames.length) G.net.ev({ t: 'tpTames', ids: tames, x: dst.x, z: dst.z, from: G.code }, (e) => this.hostTpTames(e));
-    this.warpTo(dest, { keepMount: !!mt, msg: `🛏️ ${dst.name || '行き先'} へファストトラベルした${items.length ? '（持ち物は元のベッドの足元の青い荷物袋に）' : ''}${tames.length ? `・恐竜${tames.length}体もいっしょ` : ''}${dst.t === 'bag' ? '・寝袋は消えた' : ''}` });
-    this.tribeLog('travel', `🛏️ ${p.name} が ${dst.name || 'ベッド'} へファストトラベル`);
+    const r = TP_SIZES.bed[sz] || TP_SIZES.bed[0], a = (dst.r || 0) + Math.PI / 2;
+    const ok = this.tpStart({ k: 'bed', src: srcId, dst: dstId, bag: dst.t === 'bag' ? 1 : 0, x: src.x, y: src.y, z: src.z, ry: src.r || 0, r, pf: 0, nm: dst.name || structName(dst.t), dest: { x: +(dst.x + Math.sin(a) * 1.6).toFixed(2), y: +(dst.y + 0.6).toFixed(2), z: +(dst.z + Math.cos(a) * 1.6).toFixed(2) } });
+    if (!ok) return; const t = now + 350 + TP_D; this.netStructUpdate(srcId, { tpCd: t + BED_CD }); if (dst.t !== 'bag') this.netStructUpdate(dstId, { tpCd: t + BED_CD });
   }
-  // TEKテレポーター：パッドの上の自分・持ち物・乗っている恐竜・まわり（8m）の自分の恐竜・パッドに乗っている仲間をまとめて転送（エレメント1つ）
-  tekTeleport(srcId, dstId) {
+  // TEKテレポーター：パッドのまわりに円（小・中・大でエレメント1・2・3）。円の中の人・恐竜をまとめて転送。転送後は排熱しながら充電（45秒）
+  tekTeleport(srcId, dstId, sz = 0) {
     const p = G.player, B = G.build, src = B.st.get(srcId), dst = B.st.get(dstId), now = this.now();
-    if (this.warp) return; // ワープ中
-    if (!src || !dst || srcId === dstId) return G.ui.notify('行き先が見つかりません'); if (p.dead || p.downed) return;
-    if (Math.hypot(src.x - p.pos.x, src.z - p.pos.z) > (p.mount ? 5 : 3.3)) return G.ui.notify('テレポーターのパッド（光る円）の上に乗ってください');
-    if ((src.tpCd || 0) > now || (dst.tpCd || 0) > now) return G.ui.notify(`充電中（あと${fmtCd(Math.max(src.tpCd || 0, dst.tpCd || 0) - now)}）`);
-    if (Inv.count(src.inv || [], 'element') > 0) { Inv.removeItem(src.inv, 'element', 1); this.netStructUpdate(srcId, { inv: Inv.serialize(src.inv) }); } else if (Inv.count(p.inv, 'element') > 0) Inv.removeItem(p.inv, 'element', 1); else return G.ui.notify('エレメントが1つ必要です（テレポーターの中か持ち物に）');
-    const dx = dst.x - src.x, dz = dst.z - src.z;
-    const tames = [...G.cr.list.values()].filter(c => c.tamed && !c.dead && c.id !== p.mount && !c.rider && (c.owner === G.code || c.shared) && Math.hypot(c.x - src.x, c.z - src.z) < 8).slice(0, 20).map(c => c.id);
-    if (tames.length) G.net.ev({ t: 'tpTames', ids: tames, dx, dz, from: G.code }, (e) => this.hostTpTames(e));
-    for (const r of G.remote.values()) if (!r.dead && Math.hypot(r.x - src.x, r.z - src.z) < 3.4) this.sendTo(r.code, { t: 'tpGo', x: r.x + dx, y: dst.y + 0.6, z: r.z + dz, m: `🌀 ${p.name} のテレポートで ${dst.name || '行き先'} へ転送された` });
-    this.netStructUpdate(srcId, { tpCd: now + TEK_CD }); this.netStructUpdate(dstId, { tpCd: now + TEK_CD });
-    this.warpTo({ x: p.pos.x + dx, y: dst.y + 0.6, z: p.pos.z + dz }, { keepMount: true, msg: `🌀 ${dst.name || 'テレポーター'} へ転送した${tames.length ? `（恐竜${tames.length}体もいっしょ）` : ''}` });
+    if (this.warp) return; if (!src || !dst || srcId === dstId) return G.ui.notify('行き先が見つかりません'); if (p.dead || p.downed) return;
+    const r = TP_SIZES.tek[sz] || TP_SIZES.tek[0], cost = sz + 1;
+    if (Math.hypot(src.x - p.pos.x, src.z - p.pos.z) > r + 6) return G.ui.notify('テレポーターのそばで操作してください');
+    if (this.tpBusy(srcId) || (src.tpCd || 0) > now || (dst.tpCd || 0) > now) return G.ui.notify(`充電中（あと${fmtCd(Math.max(src.tpCd || 0, dst.tpCd || 0) - now)}）`);
+    const have = Inv.count(src.inv || [], 'element') + Inv.count(p.inv, 'element'); if (have < cost) return G.ui.notify(`エレメントが${cost}つ必要です（テレポーターの中か持ち物に）`);
+    let need = cost; const inS = Math.min(need, Inv.count(src.inv || [], 'element')); if (inS > 0) { Inv.removeItem(src.inv, 'element', inS); need -= inS; this.netStructUpdate(srcId, { inv: Inv.serialize(src.inv) }); } if (need > 0) Inv.removeItem(p.inv, 'element', need);
+    const ok = this.tpStart({ k: 'tek', src: srcId, dst: dstId, x: src.x, y: src.y + 0.32, z: src.z, r, pf: 3.0, nm: dst.name || 'テレポーター', dest: { x: +dst.x.toFixed(2), y: +(dst.y + 0.32).toFixed(2), z: +dst.z.toFixed(2) } });
+    if (!ok) return; const t = now + 350 + TP_D; this.netStructUpdate(srcId, { tpCd: t + TEK_CD }); this.netStructUpdate(dstId, { tpCd: t + TEK_CD }); this.saveSoon();
   }
-  // オベリスク・ビーコンの転送ネットワーク：自分・持ち物・乗っている恐竜・ついてきている恐竜（30m以内）。深淵の島への遠征はLv50から
-  obTravel(fromPos, key) {
-    if (this.warp) return; // ワープ中
-    const p = G.player, now = this.now(); if (p.dead || p.downed) return; if ((p.obCd || 0) > now) return G.ui.notify(`転送ネットワークは充電中（あと${fmtCd(p.obCd - now)}）`);
-    let d = null, nm = ''; if (key === 'abyss') { if (p.lvl < 50) return G.ui.notify('深淵の島への遠征はLv50から'); const b = this.beacons()[0]; d = { x: b.x + rnd(-4, 4), y: b.y, z: b.z + 8 + rnd(-2, 2) }; nm = '深淵の島'; }
-    else { const o = this.world.obelisks.find(q => q.id === key); if (!o) return; d = { x: o.x + rnd(-6, 6), y: o.y, z: o.z + 14 + rnd(-2, 2) }; nm = o.n; }
-    const tames = this.followTames(fromPos.x, fromPos.z, 30, 12); if (tames.length) G.net.ev({ t: 'tpTames', ids: tames, x: d.x, z: d.z, from: G.code }, (e) => this.hostTpTames(e));
-    p.obCd = now + 60000; this.warpTo(d, { keepMount: true, msg: `🗿 ${nm} へ転送した${tames.length ? `（恐竜${tames.length}体もいっしょ）` : ''}` });
+  // オベリスク・ビーコンの転送ネットワーク（円の中の人・恐竜）。深淵の島への遠征はLv50から。使ったオベリスクは1分の充電
+  obTravel(fromPos, key, sz = 0) {
+    if (this.warp) return; const p = G.player; if (p.dead || p.downed) return;
+    const src = 'ob:' + (fromPos.id || 'x'), busy = this.tpBusy(src); if (busy) return G.ui.notify(`転送ネットワークは充電中（あと${fmtCd(busy.t0 + busy.D + (busy.cd || 0) - this.now())}）`);
+    let d = null, nm = ''; if (key === 'abyss') { if (p.lvl < 50) return G.ui.notify('深淵の島への遠征はLv50から'); const b = this.beacons()[0]; if (!b) return; d = { x: b.x, y: b.y, z: b.z + 8 }; nm = '深淵の島'; }
+    else { const o = this.world.obelisks.find(q => q.id === key); if (!o) return; d = { x: o.x, y: o.y + 0.8, z: o.z + 14 }; nm = o.n; }
+    const isOb = fromPos.id !== 'abyss', r = TP_SIZES.ob[sz] || TP_SIZES.ob[0];
+    this.tpStart({ k: 'ob', src, x: fromPos.x, y: isOb ? fromPos.y + 0.8 : fromPos.y, z: fromPos.z, r, pf: isOb ? 9.5 : 0, cd: 60000, vent: 1, nm, dest: { x: +d.x.toFixed(2), y: +d.y.toFixed(2), z: +d.z.toFixed(2) } });
   }
   // 深淵の島のビーコン（帰り道）
   beacons() { if (this._bc) return this._bc; const r = this.world.abyssRuin; if (!r) return (this._bc = []); const x = r.x - 14, z = r.z + 26; return (this._bc = [{ id: 'abyss', n: '深淵の島のビーコン', x, z, y: this.world.groundH(x, z), col: 0x9a6aff }]); }
@@ -358,6 +465,7 @@ export class Game {
     G.pins.sub(net);
     net.sub(net.rp('nd'), { add: (k, v) => this.nodeNet(k, v), chg: (k, v) => this.nodeNet(k, v) });
     net.sub(net.rp('fx'), { add: (k, v) => { if (v.by !== me) G.fx.remoteFx(v.k, v.p, v.d); } });
+    net.sub(net.rp('tps'), { add: (k, v) => this.tpOn(k, v), chg: (k, v) => this.tpOn(k, v), rem: (k) => this.tpOff(k) }); // v11.3：転送セッション
     net.sub(net.rp('to/' + me), { add: (k, v) => { this.onMsg(v); net.db.remove(net.rp('to/' + me + '/' + k)); } });
     net.sub(net.rp('meta'), { cb: (m) => this.onRoomMeta(m) });
     this.subRole(host);
@@ -543,7 +651,7 @@ export class Game {
     if (inp.ui.drop) { const h = p.held(); if (h) p.drop(h.u, item(h.id).st > 1 ? 1 : null); }
     // 時間
     if (G.isHost) { G.tod += dt / G.DAY_LEN; if (G.tod >= 1) { G.tod -= 1; G.day++; } } else G.tod = (G.tod + dt / G.DAY_LEN) % 1;
-    if (this.warp) this.warpTick(dt, p); else p.update(dt, inp); // v11：ワープ中は操作できない
+    if (this.warp) this.warpTick(dt, p); else p.update(dt, inp); this.tpTick(dt); // v11：ワープ中は操作できない
     // 生物
     if (G.isHost) { G.cr.updateHost(dt); G.cr.flushTames(dt); G.build.tickStations(dt); this.hostTick(dt); }
     else G.cr.interpolate(dt);
@@ -797,19 +905,22 @@ export class Game {
     if (!res.committed) return G.ui.notify('他の誰かが先に取った'); this.arts[cv.id] = res.val; G.player.give(cv.ent.art, 1); G.player.addXp(300 * cv.ent.diff); G.ui.notify(`✨ ${item(cv.ent.art).n} を手に入れた！`, 'lv'); G.audio && G.audio.play('level'); this.saveSoon();
   }
   // ---------- ボス戦 ----------
-  summon(ob) {
+  // v11.3：守護者の間へ：オベリスクに転送の円（円の中の仲間・恐竜（最大20体）がいっしょに飛ぶ）。0になった時にホストが守護者を呼び出す
+  summon(ob, sz = 0) {
     const req = BOSS_REQ[ob.boss], p = G.player; if (!Inv.hasAll(p.inv, req)) return G.ui.notify('捧げ物が足りません');
-    if (this.boss && !this.boss.done) return G.ui.notify('既に守護者との戦いが行われています');
+    if (this.boss && !this.boss.done) return G.ui.notify('既に守護者との戦いが行われています'); if (this.warp || p.dead || p.downed) return;
+    const src = 'ob:' + ob.id, busy = this.tpBusy(src); if (busy) return G.ui.notify(`オベリスクは充電中（あと${fmtCd(busy.t0 + busy.D + (busy.cd || 0) - this.now())}）`);
     for (const [id, q] of Object.entries(req)) Inv.removeItem(p.inv, id, q); this.saveSoon();
-    G.net.ev({ t: 'summon', boss: ob.boss, ob: ob.id, from: G.code }, (e) => this.startBoss(e.boss, e.ob, e.from));
+    this.tpStart({ k: 'boss', src, boss: ob.boss, ob: ob.id, x: ob.x, y: ob.y + 0.8, z: ob.z, r: TP_SIZES.ob[sz] || TP_SIZES.ob[0], pf: 9.5, cd: 60000, vent: 1, nm: SPECIES[ob.boss].n, dest: null });
   }
-  startBoss(bossId, obId, from) {
+  startBoss(bossId, obId, from, noTp = false) {
     if (this.boss && !this.boss.done) return; const ob = this.world.obelisks.find(o => o.id === obId); const ar = this.world.arenas.find(a => a.id === bossId);
     this.boss = { id: bossId, ob: obId, start: this.now(), end: this.now() + 20 * 60000, won: false, done: false, by: from };
     const c = G.cr.make(bossId, ar.x, ar.z - ar.r * 0.45, { lv: 120 + G.remote.size * 30, area: 'a' + bossId, home: { x: ar.x, z: ar.z } }); c.y = ar.y + (SPECIES[bossId].fly ? 6 : 0); c.ry = 0; c.flying = !!SPECIES[bossId].fly;
     const st = calcStats(c); c.hp = st.hp * (1 + G.remote.size * 0.5); c.hpMax = c.hp; this.bossCr = c.id; this.netCreatureInfo(c);
     // 転送：オベリスク付近のプレイヤーと恐竜（最大20体）
     let n = 0; const entry = { x: ar.x, y: ar.y, z: ar.z + ar.r * 0.6 };
+    if (noTp) { this.broadcastNote(`🗿 ${ob.n} が起動した！ 守護者の間への転送が始まった`, ob.x, ob.z, true); return; }
     for (const pl of this.playerPositions()) { if (pl.dead || Math.hypot(pl.x - ob.x, pl.z - ob.z) > 50) continue; this.sendTo(pl.code, { t: 'tp', x: entry.x + rnd(-4, 4), y: entry.y, z: entry.z + rnd(-2, 2), m: `⚔️ ${SPECIES[bossId].n} との戦いが始まった！（制限時間20分）` });
       for (const t of G.cr.list.values()) { if (n >= 20) break; if (!t.tamed || t.dead || t.baby || t.owner !== pl.code) continue; if (Math.hypot(t.x - ob.x, t.z - ob.z) > 60) continue; if (t.cmd !== 'follow' && !t.rider) continue; t.x = entry.x + rnd(-14, 14); t.z = entry.z + rnd(-6, 6); t.y = ar.y; t.area = 'a' + bossId; t.home = { x: t.x, z: t.z }; t.rider = null; t.remoteRide = false; n++; } }
     this.broadcastNote(`🗿 ${ob.n} が起動した！ 恐竜 ${n} 体が転送された`, ob.x, ob.z, true);
@@ -844,9 +955,10 @@ export class Game {
     const g = withDetail(Math.max(1.3, G.detail.cr), () => buildPlayer(eq, look)); this.pGeo = g; this.pGeoKey = JSON.stringify([eq, look]); if (this.pModel) G.R.disposeMesh(this.pModel); this.pModel = G.R.mesh(g); this.lastInfo = null; }
   heldMeshFor(mdl) { if (!mdl) return null; if (this.heldMesh[mdl] === undefined) { const g = ITEMS[mdl] ? withDetail(1.3, () => buildHeldItem(mdl)) : buildHeld(mdl); this.heldMesh[mdl] = g ? G.R.mesh(g) : null; } return this.heldMesh[mdl]; }
   drawHuman(R, rig, mesh, x, y, z, ry, held, opts, sc = 1) {
-    m4Compose(this.mat, x, y, z, 0, ry, 0, sc); const bones = rig.compute(); R.drawSkinned(mesh, this.mat, bones, { tint: opts && opts.tint, pat: HUMAN_PAT, spec: 0.12 });
+    m4Compose(this.mat, x, y, z, 0, ry, 0, sc); const bones = rig.compute(); const clipY = opts && opts.clipY != null ? opts.clipY : null; R.drawSkinned(mesh, this.mat, bones, { tint: opts && opts.tint, pat: HUMAN_PAT, spec: 0.12, clipY });
+    if (opts && opts.mark && !R.inShadow) { const rm = this.tpMM || (this.tpMM = new Float32Array(16)); rm.set(this.mat); for (let q = 0; q < 12; q++) if (q % 4 !== 3) rm[q] *= 1.07; R.drawSkinned(mesh, rm, bones, { alpha: 0.24 + Math.sin(G.t * 6) * 0.08, add: true, tint: [0, 0, 0], emit: [0.3, 0.95, 1.2] }); } // v11.3：転送の円の中の人を水色に縁取り
     if (rig === this.pRig) { m4Mul(this.mat2, this.mat, rig.bone(7)); this.dbgHand = [this.mat2[12] + this.mat2[4] * -0.36, this.mat2[13] + this.mat2[5] * -0.36, this.mat2[14] + this.mat2[6] * -0.36]; m4Mul(this.mat2, this.mat, rig.bone(5)); this.dbgHandL = [this.mat2[12] + this.mat2[4] * -0.36, this.mat2[13] + this.mat2[5] * -0.36, this.mat2[14] + this.mat2[6] * -0.36]; }
-    if (held) { const hm = this.heldMeshFor(held); if (hm) { m4Mul(this.mat2, this.mat, rig.bone(7)); const off = m4(); m4Compose(off, 0.032, -0.352, 0.004, 0.3, 0, 0); const o2 = m4(); m4Mul(o2, this.mat2, off); R.draw(hm, o2); return [o2[12], o2[13], o2[14]]; } }
+    if (held) { const hm = this.heldMeshFor(held); if (hm) { m4Mul(this.mat2, this.mat, rig.bone(7)); const off = m4(); m4Compose(off, 0.032, -0.352, 0.004, 0.3, 0, 0); const o2 = m4(); m4Mul(o2, this.mat2, off); R.draw(hm, o2, clipY != null ? { clipY } : undefined); return [o2[12], o2[13], o2[14]]; } }
     return null;
   }
   // 一人称：自分の腕と手に持った道具を画面手前に描く
@@ -879,7 +991,8 @@ export class Game {
       const atk = p.atkT > 0 ? Math.sin((1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.5)) * Math.PI) : 0;
       const melee = !p.mount && (!it || !['ranged', 'throw', 'food', 'water'].includes(it.cat)), swing = melee && p.atkT > 0 ? 1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.55) : null;
       humanAnim(A, p.walkPh * 3.2, Math.min(1, moving / 4), atk, G.t, moving > 0.3, { aim: it && (it.cat === 'ranged') && (G.input.I.aim || p.atkT > 0), hold: !!it, swim: p.swim, sit: !!p.mount, crouch: p.crouch && !p.mount, ko: p.ko || !!p.downed, wh: (p.whT || 0) > G.t, swing, fist: !it && p.atkT > 0 });
-      out.push({ me: true, rig: A, mesh: this.pModel, x: p.pos.x, y: p.pos.y + (p.mount ? -0.55 : 0), z: p.pos.z, ry: p.mount ? (G.cr.get(p.mount) || {}).ry || p.yaw : p.yaw, sc: p.look && p.look.h || 1, held: it ? it.id : null, opts: p.hurtT > 0 ? { tint: [1.5, 0.7, 0.7] } : null });
+      const myY = p.pos.y + (p.mount ? -0.55 : 0), myO = this.tpHuman('me', myY, p.hurtT > 0 ? { tint: [1.5, 0.7, 0.7] } : null);
+      if (myO !== null || !(this.warp && this.warp.st === 'load')) out.push({ me: true, rig: A, mesh: this.pModel, x: p.pos.x, y: myY, z: p.pos.z, ry: p.mount ? (G.cr.get(p.mount) || {}).ry || p.yaw : p.yaw, sc: p.look && p.look.h || 1, held: it ? it.id : null, opts: myO });
     }
     for (const r of G.remote.values()) {
       if (r.dead || r.y < -900) continue; if (Math.hypot(r.x - cam[0], r.z - cam[2]) > vd) continue;
@@ -889,7 +1002,8 @@ export class Game {
       const rIt = r.h ? ITEMS[r.h] : null, rRanged = rIt && ['ranged', 'throw'].includes(rIt.cat);
       r.rig.reset(); humanAnim(r.rig, r.ph * 3.2, r.mt ? 0 : clamp((r.spd || 0) / 4, 0, 1), rRanged && atkOn ? 0.8 : 0, G.t, (r.spd || 0) > 0.4, { hold: !!r.h, sit: !!r.mt, crouch: !!(r.a & 4), swim: !!(r.a & 8) && !r.mt, ko: !!(r.a & 64), wh: !!(r.a & 256), aim: rRanged && atkOn, swing: !rRanged && r.swT > 0 ? r.swT : null });
       let x = r.x, y = r.y, z = r.z, ry = r.ry; if (r.mt) { const c = G.cr.get(r.mt); if (c) { const s = G.cr.seatPos(c); x = s.x; y = s.y - 0.55; z = s.z; ry = c.ry; } }
-      out.push({ rig: r.rig, mesh: m.mesh, x, y, z, ry, held: r.h || null, opts: null, sc: r.look && r.look.h || 1 });
+      const ro = this.tpHuman('p:' + r.code, y, null); if (ro === null && this.tpE.has('p:' + r.code)) continue;
+      out.push({ rig: r.rig, mesh: m.mesh, x, y, z, ry, held: r.h || null, opts: ro, sc: r.look && r.look.h || 1 });
     }
   }
   drawPeople(R) {
@@ -911,7 +1025,7 @@ export class Game {
       if (!shadow) { if (W.lavaMesh) R.draw(W.lavaMesh, null, { emit: [0.25 + Math.sin(G.t * 1.7) * 0.05, 0.06, 0] }); G.decor.render(R); this.renderSpecial(R); }
     } else if (zone.kind === 'cave') { if (!shadow) { this.world.ensureCave(zone); R.draw(zone.back, null); R.draw(zone.mesh, null); R.draw(zone.floor, null); this.renderCave(R, zone); } }
     else { R.draw(zone.floor, null); R.draw(zone.mesh, null); }
-    G.build.render(R); if (!shadow) G.pins.render(R);
+    G.build.render(R); if (!shadow) { G.pins.render(R); this.renderTp(R); }
     if (this.bonePiles && this.bonePiles.length) { if (!this.boneMesh) this.boneMesh = R.mesh(buildMisc('bones')); const now = performance.now(); this.bonePiles = this.bonePiles.filter(b => now - b.t0 < 45000);
       for (const b of this.bonePiles) { const k = (now - b.t0) / 45000, sink = k > 0.75 ? (k - 0.75) / 0.25 : 0; m4Compose(this.mat, b.x, b.y - sink * 0.5 * b.s, b.z, 0, b.ry, 0, b.s); R.draw(this.boneMesh, this.mat); } } // v10：採り尽くした死体の骨
     for (const e of G.cr.eggs.values()) { if (!this.eggMesh) this.eggMesh = {}; const k = e.col ? e.col[0] : 0xe8e0c8; if (!this.eggMesh[k]) this.eggMesh[k] = R.mesh(buildMisc('egg', k)); m4Compose(this.mat, e.x, e.y, e.z, 0, 0, 0, e.size === 'l' ? 1.6 : e.size === 's' ? 0.8 : 1.2); R.draw(this.eggMesh[k], this.mat); }
@@ -957,6 +1071,40 @@ export class Game {
       m4Compose(this.mat, x, y, z, rx, ry, 0, w, L, w); R.draw(this.shaftMesh, this.mat, { alpha: a0 * (1 - d / 40) * (0.6 + h * 1.8), add: true, emit: [0.5, 0.45, 0.32], noShadow: true });
     }
   }
+  // v11.3：転送の円（光のドーム・走査リング・六角形の床・到着の光の柱）
+  tpHexBuild(s) {
+    const K = 6, sz = s.r / (K * 1.732 + 0.6), gs = Array.from({ length: K + 1 }, () => new Geo());
+    for (let q = -K; q <= K; q++) for (let rr = -K; rr <= K; rr++) { const d = (Math.abs(q) + Math.abs(rr) + Math.abs(q + rr)) / 2; if (d > K) continue;
+      const x = sz * 1.5 * q, z = sz * 1.732 * (rr + q / 2), dc = Math.hypot(x, z); if (dc > s.r - sz * 0.3) continue;
+      const wx = s.x + x, wz = s.z + z; let y = this.world.groundH(wx, wz); y = Math.max(y, G.build.groundAt(wx, wz, s.y + 0.6)); if (s.pf && dc < s.pf) y = Math.max(y, s.y); if (Math.abs(y - s.y) > 5) y = s.y;
+      gs[d].cyl(sz * 0.84, sz * 0.84, 0.02, d % 2 ? 0x4ab8ff : 0x8ae4ff, { x, y: y - s.y + (s.pf && dc < s.pf ? 0.1 : 0.06), z }, 0, 6, 1, true); gs[d].cyl(sz * 0.6, sz * 0.6, 0.02, 0x1a6aff, { x, y: y - s.y + (s.pf && dc < s.pf ? 0.11 : 0.07), z }, 0, 6, 1, true); }
+    return gs.map(g => g.p.length ? G.R.mesh(g) : null);
+  }
+  renderTp(R) {
+    const pc = performance.now(), cam = this.cam, mt = this.tpMat || (this.tpMat = m4());
+    if (!this.tps.size && !this.tpPil.length) return;
+    const M = this.tpM || (this.tpM = withDetail(1, () => ({ dome: R.mesh(buildMisc('tpdome')), band: R.mesh(buildMisc('tpband')) }))), A = (v) => Math.max(0, Math.min(0.97, v));
+    if (this.tps.size) { const now = this.now();
+      for (const s of this.tps.values()) {
+        const el = now - s.t0; if (el > s.D + 2600 || Math.hypot(s.x - cam[0], s.z - cam[2]) > 420) continue;
+        const k = clamp(el / s.D, 0, 1), rise = clamp((el + 350) / 900, 0, 1), e = rise * rise * (3 - 2 * rise), r = s.r;
+        let fade = 1, fl = 0; if (el > s.D) { const q = (el - s.D) / 2600; fade = Math.max(0, 1 - q * 1.25); fl = Math.max(0, 1 - (el - s.D) / 550); }
+        m4Compose(mt, s.x, s.y - 0.05, s.z, 0, G.t * 0.15, 0, r, r * e * (el > s.D ? 1 + (el - s.D) / 2600 * 0.35 : 1), r);
+        R.draw(M.dome, mt, { alpha: A((0.2 + 0.16 * k + Math.sin(G.t * 9) * 0.02 + fl * 0.6) * fade), add: true, tint: [0.3, 0.7, 1] });
+        m4Compose(mt, s.x, s.y - 0.2, s.z, 0, 0, 0, r, (0.5 + 0.6 * k) * e, r); R.draw(M.band, mt, { alpha: A((0.3 + 0.3 * k) * fade), add: true, tint: [0.4, 0.85, 1] });
+        for (let i = 0; i < 2; i++) { const ph = (G.t * (0.4 + k * 1.1) + i * 0.5) % 1, hy = (i ? 1 - ph : ph) * 0.96 * e, rr = Math.sqrt(Math.max(0, 1 - hy * hy)) * r;
+          m4Compose(mt, s.x, s.y + hy * r, s.z, 0, 0, 0, rr, 0.1 + r * 0.008, rr); R.draw(M.band, mt, { alpha: A(0.45 * fade * e), add: true, tint: [0.6, 0.95, 1] }); }
+        const hex = s._hex || (s._hex = withDetail(1, () => this.tpHexBuild(s))), K = hex.length; m4Compose(mt, s.x, s.y, s.z, 0, 0, 0);
+        for (let i = 0; i < K; i++) { if (!hex[i]) continue; const lit = clamp(k * (K + 0.5) - (K - 1 - i), 0, 1), wave = 0.5 + 0.5 * Math.sin(G.t * (5 + k * 12) + i * 1.3); // 外側から中心へ順に光る
+          R.draw(hex[i], mt, { alpha: A((0.06 + lit * 0.22 + wave * 0.12 * lit + fl * 0.4) * fade * e), add: true, tint: [0.18, 0.62, 1] }); }
+        if (fl > 0) { m4Compose(mt, s.x, s.y, s.z, 0, 0, 0, r * 0.97, r * 0.9, r * 0.97); R.draw(M.dome, mt, { alpha: A(fl * 0.75), add: true, tint: [1, 1, 1] }); }
+      } }
+    if (this.tpPil.length) { this.tpPil = this.tpPil.filter(q => pc - q.t0 < 1700);
+      for (const q of this.tpPil) { const t = (pc - q.t0) / 1700, a = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85, w = 1.4 * (1 - t * 0.5);
+        m4Compose(mt, q.x, q.y - 0.5, q.z, 0, 0, 0, w, 45, w); R.draw(M.band, mt, { alpha: A(a * 0.85), add: true, tint: [0.85, 1, 1] });
+        m4Compose(mt, q.x, q.y - 0.5, q.z, 0, 0, 0, w * 2.2, 28, w * 2.2); R.draw(M.band, mt, { alpha: A(a * 0.25), add: true, tint: [0.35, 0.8, 1] });
+        m4Compose(mt, q.x, q.y + 0.05, q.z, 0, 0, 0, 1 + t * 6, 0.3, 1 + t * 6); R.draw(M.band, mt, { alpha: A((1 - t) * 0.6), add: true, tint: [0.7, 1, 1] }); } }
+  }
   renderSpecial(R) {
     const W = this.world, M = W.mesh, cam = this.cam;
     for (const o of W.obelisks) { m4Compose(this.mat, o.x, o.y + 18 + Math.sin(G.t * 0.5) * 0.8, o.z, 0, G.t * 0.05, 0); R.draw(M.obelisk[o.id], this.mat); m4Compose(this.mat, o.x, o.y - 0.4, o.z, 0, 0, 0); R.draw(M.terminal[o.id], this.mat); }
@@ -973,7 +1121,9 @@ export class Game {
   }
 }
 // v11：テレポートのクールタイム（ベッド4分・TEKテレポーター10秒）と、残り時間の表示
-const BED_CD = 4 * 60000, TEK_CD = 10000;
+const BED_CD = 4 * 60000, TEK_CD = 45000, TP_D = 5000;
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const TP_SIZES = { tek: [3.3, 6, 10], ob: [6, 12, 20], bed: [3, 6, 10] };
 export const fmtCd = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 // v11：建物の衝突ボックス（回転つき）と視線の交差。最初に当たる距離を返す
 function rayStructBox(ray, s, boxes, pad = 0) {

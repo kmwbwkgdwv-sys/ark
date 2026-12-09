@@ -7,7 +7,7 @@ import { SPECIES, calcStats, STAT_KEYS, STAT_N, tameFoodValue, canEat, MAX_TAME_
 import { eggTime } from './creatures.js';
 import { NOTES } from './data/notes.js';
 import { xpNeed, PSTAT, MAX_LV, INV_SLOTS } from './player.js';
-import { BOSS_REQ, fmtCd } from './game.js';
+import { BOSS_REQ, fmtCd, TP_SIZES } from './game.js';
 import { partOf, structName, CONTAINER, ELEC, NEEDPOW } from './building.js';
 import { BIOME_N, HALF, SEA, MAIN_HALF, WS } from './world.js';
 import { fmtCode } from './net.js';
@@ -301,9 +301,10 @@ export class UI {
       case 'engTab': this.engTab = d.t; break;
       case 'mapZoom': this.mapZ = this.mapZ === 2 ? 1 : 2; break;
       case 'travel': { const id = (cont && cont.id) || (this.open && this.open.id); this.close(); this.showTravel(id); return; }
-      case 'travelGo': this.modal.classList.add('hidden'); G.input.uiBlock = false; G.game.fastTravel(d.s, d.d); return;
-      case 'tekGo': if (cont) G.game.tekTeleport(cont.id, d.d); return;
-      case 'obTp': { const o = this.open || {}; const pos = o.beacon ? G.game.beacons()[0] : G.world.obelisks.find(x => x.id === o.ob); if (!pos || Math.hypot(pos.x - p.pos.x, pos.z - p.pos.z) > 40) { this.notify('オベリスク（ビーコン）のそばで使ってください'); return; } this.close(); G.game.obTravel(pos, d.d); return; }
+      case 'travelGo': this.modal.classList.add('hidden'); G.input.uiBlock = false; G.game.fastTravel(d.s, d.d, this.tpSize || 0); return;
+      case 'tekGo': if (cont) G.game.tekTeleport(cont.id, d.d, this.tpSize || 0); return;
+      case 'tpSize': this.tpSize = +d.d || 0; if (d.m) { this.showTravel(d.m); return; } break; // v11.3：転送の範囲（小・中・大）
+      case 'obTp': { const o = this.open || {}; const pos = o.beacon ? G.game.beacons()[0] : G.world.obelisks.find(x => x.id === o.ob); if (!pos || Math.hypot(pos.x - p.pos.x, pos.z - p.pos.z) > 40) { this.notify('オベリスク（ビーコン）のそばで使ってください'); return; } this.close(); G.game.obTravel(pos, d.d, this.tpSize || 0); return; }
       case 'rename': { const id = (cont && cont.id) || (this.open && this.open.id), v = ($('#renIn') || {}).value; const s2 = G.build.st.get(id); if (!s2 || !v) break; const nm = v.trim().slice(0, 16); if (!nm) break; G.game.netStructUpdate(id, { name: nm }); this.notify(`名前を「${nm}」にした`); break; }
       case 'use': { const s = this.selStack(); if (!s) break; const it = item(s.id), bp = it.bp || (s.x && s.x.bp); if (bp) { for (const o of bp) p.eng.add(o); Inv.removeStack(p.inv, s.u, 1); this.notify(`設計図を使った：${bp.map(o => item(o).n).join('・')}を作れるようになった`, 'lv'); G.audio && G.audio.play('unlock'); } else if (it.cat === 'armor') p.equip(s.u); else if (it.cat === 'food') p.consume(s); else if (it.cat === 'water') { if (s.d > 0.05) { s.d = Math.max(0, s.d - 0.25); p.wa = Math.min(p.maxWa, p.wa + 25); } } break; }
       case 'hot': { const s = this.selStack(); if (s && this.sel.src === 'p') p.setHot(+d.i, s.u); this.renderHotbar(true); break; }
@@ -329,7 +330,7 @@ export class UI {
       case 'ride': { const c = G.cr.get(o.id); if (c) { this.close(); G.cr.tryMount(c); return; } break; }
       case 'dinoInv': this.openPanel('inv', { cont: { k: 'dino', id: o.id }, tab: 'cont' }); return;
       case 'back': { const c = cont && G.cr.get(cont.id); if (c) { this.openCreature(c); return; } break; }
-      case 'summon': { const ob = G.world.obelisks.find(x => x.id === o.ob); G.game.summon(ob); this.close(); return; }
+      case 'summon': { const ob = G.world.obelisks.find(x => x.id === o.ob); G.game.summon(ob, this.tpSize || 0); return; }
       case 'spawnSel': this.showSpawn(false); return;
       case 'spawn': { const i = d.i; let sp; if (i[0] === 'r' && i.length < 4) { sp = G.world.safeAround(G.world.spawns[+i.slice(1)]); /* 崖の上や崖の途中で目覚めないように */ } else { const s = G.build.st.get(i); if (!s) break; sp = { x: s.x + 1.5, y: s.y, z: s.z }; if (s.t === 'bag') { const left = (s.uses ?? 3) - 1; if (left <= 0) { G.game.netStructRemove(i); this.notify('🛏️ 簡易ベッドが壊れた'); } else { const { _k, ...d } = s; G.game.netStruct(i, { ...d, uses: left }); this.notify(`🛏️ 簡易ベッド：あと${left}回`); } } }
         p.respawn(sp); this.modal.classList.add('hidden'); G.input.uiBlock = false; G.input.I.camYaw = Math.atan2(-sp.x, -sp.z); this.notify('目を覚ました…ここはどこだ？'); if (G.isHost) setTimeout(() => { for (let k = 0; k < 4; k++) G.cr.playerSpawnTick(true); }, 300); return; } // v9：目覚めた場所のまわりにすぐ生き物を出す
@@ -653,20 +654,24 @@ export class UI {
   }
   // v11：ベッド・テレポーターの名前を変える
   renameHtml(s) { return `<div class="renm"><input id="renIn" maxlength="16" value="${esc(s.name || '')}" placeholder="名前"><button data-a="rename" class="mini">名前を変える</button></div>`; }
-  // v11：TEKテレポーター：行き先の一覧（エレメント1つで転送）
+  // v11.3：転送の範囲（小・中・大）の選択
+  tpSizeHtml(kind, modal = '') { const sz = this.tpSize || 0, R = TP_SIZES[kind]; return `<div class="tpSize">${['小', '中', '大'].map((n, i) => `<button data-a="tpSize" data-d="${i}" ${modal ? `data-m="${modal}"` : ''} class="${i === sz ? 'on' : ''}">${n}<small>半径${R[i]}m${kind === 'tek' ? `・エレメント${i + 1}` : ''}</small></button>`).join('')}</div>`; }
+  tpCoord(x, z) { return `${(50 + z / (HALF * 2) * 100).toFixed(1)}, ${(50 + x / (HALF * 2) * 100).toFixed(1)}`; }
+  // v11：TEKテレポーター：行き先の一覧（コンソール）
   tekHtml(id, s) {
-    const p = G.player, now = G.game.now(), cd = (s.tpCd || 0) - now, el = Inv.count(s.inv, 'element') + Inv.count(p.inv, 'element'), on = Math.hypot(s.x - p.pos.x, s.z - p.pos.z) <= (p.mount ? 5 : 3.3);
-    let h = `<div class="sumline">パッド（光る円）の上の自分・持ち物・乗っている恐竜・まわり8mの自分の恐竜・パッドに乗っている仲間を、まとめて転送します。1回にエレメント1つ（この中か持ち物から）。今：エレメント ${el}${cd > 0 ? `・⏳充電中 ${fmtCd(cd)}` : ''}${on ? '' : '・<b class="bad">パッドの上に乗ってください</b>'}</div>${this.renameHtml(s)}`;
+    const p = G.player, now = G.game.now(), cd = (s.tpCd || 0) - now, el = Inv.count(s.inv, 'element') + Inv.count(p.inv, 'element'), sz = this.tpSize || 0, cost = sz + 1, busy = G.game.tpBusy(id);
+    let h = `<div class="ctitle">🌀 転送コンソール</div><div class="sumline">光の円の中にいる全員（仲間・乗っている恐竜・テイムした恐竜）を5秒後にまとめて転送します。円から出ると転送されません。今：エレメント ${el}${cd > 0 ? `・⏳充電中 ${fmtCd(cd)}` : ''}${busy && !cd ? '・転送シーケンス中' : ''}</div>`;
+    h += `<div class="sumline dim">転送サイズ</div>${this.tpSizeHtml('tek')}${this.renameHtml(s)}`;
     const list = [...G.build.st].filter(([k, q]) => q.t === 'tekport' && k !== id);
     if (!list.length) h += '<div class="empty">ほかのTEKテレポーターがありません（行き先にもう1台置こう）</div>';
-    for (const [k, q] of list) { const qc = Math.max(cd, (q.tpCd || 0) - now); h += `<div class="tpRow"><b>🌀 ${esc(q.name || 'テレポーター')}</b><small>${esc(G.game.nameOf(q.by))}・${Math.round(Math.hypot(q.x - s.x, q.z - s.z))}m</small><button data-a="tekGo" data-d="${k}" class="mini" ${qc > 0 || !el || !on ? 'disabled' : ''}>${qc > 0 ? '⏳' + fmtCd(qc) : '転送'}</button></div>`; }
+    for (const [k, q] of list) { const qc = Math.max(cd, (q.tpCd || 0) - now); h += `<div class="tpRow"><b>🌀 ${esc(q.name || 'テレポーター')}</b><small class="co">📍${this.tpCoord(q.x, q.z)}</small><small>${esc(G.game.nameOf(q.by))}・${Math.round(Math.hypot(q.x - s.x, q.z - s.z))}m</small><button data-a="tekGo" data-d="${k}" class="mini" ${qc > 0 || el < cost || busy ? 'disabled' : ''}>${qc > 0 ? '⏳' + fmtCd(qc) : el < cost ? `エレメント${cost}` : '転送開始'}</button></div>`; }
     return h;
   }
   // v11：ファストトラベルの行き先を選ぶ画面（地図つき）
   showTravel(srcId) {
     const src = G.build.st.get(srcId); if (!src) return; const now = G.game.now(), p = G.player; const marks = [{ key: srcId, x: src.x, z: src.z, n: '今', col: '#ff6a6a', bed: true }];
     let h = `<h2>🛏️ ファストトラベル</h2><div class="spawnWrap"><div class="spawnMap"><canvas id="spawnC" width="480" height="480"></canvas></div><div class="spawnList">`;
-    h += `<div class="sub small">体と、乗っている恐竜・ついてきている恐竜だけが移動します。<b>持ち物と装備はこのベッドの足元の荷物袋（青い光）に残ります</b></div>`;
+    h += `<div class="sub small">ベッドのまわりに光の円が出て、5秒後に<b>円の中の全員（仲間・恐竜も）</b>が移動します。<b>持ち物と装備はこのベッドの足元の荷物袋（青い光）に残ります</b></div>${this.tpSizeHtml('bed', srcId)}`;
     let i = 0; for (const [k, q] of G.build.st) { if ((q.t !== 'bed' && q.t !== 'bag') || k === srcId) continue; i++; const cd = (q.tpCd || 0) - now, d = Math.round(Math.hypot(q.x - p.pos.x, q.z - p.pos.z));
       marks.push({ key: k, x: q.x, z: q.z, n: 'B' + i, col: cd > 0 ? '#888' : q.t === 'bag' ? '#ffb46a' : '#ffd36a', bed: true });
       h += `<button data-a="travelGo" data-s="${srcId}" data-d="${k}" class="bed spw" data-mk="${k}" ${cd > 0 ? 'disabled' : ''}><b><span class="snum bed">B${i}</span>${esc(q.name || structName(q.t))}</b><small>${esc(G.game.nameOf(q.by))}・${d}m${q.t === 'bag' ? '・使うと消える寝袋' : ''}${cd > 0 ? `・⏳クールタイム ${fmtCd(cd)}` : ''}</small></button>`; }
@@ -683,28 +688,32 @@ export class UI {
     if (s.t === 'bed' || s.t === 'bag') { const cd = (s.tpCd || 0) - G.game.now();
       h += `<div class="sumline">死亡時にここから目覚められます${s.t === 'bag' ? '（寝袋は3回で壊れる。ファストトラベルの行き先にすると1回で消える）' : ''}</div>`;
       h += `<div class="sumline">${s.by ? `持ち主：${esc(G.game.nameOf(s.by))}` : ''}</div>${this.renameHtml(s)}`;
-      if (s.t === 'bed') h += `<div class="rb"><button data-a="travel" class="big" ${cd > 0 ? 'disabled' : ''}>🛏️ ファストトラベル${cd > 0 ? `（⏳${fmtCd(cd)}）` : ''}</button></div><div class="sumline dim">ほかのベッド・寝袋（仲間のも）へ移動。体と、乗っている恐竜・ついてきている恐竜（40m以内）だけが移動し、持ち物と装備はこのベッドの足元の荷物袋に残ります。使ったベッドは4分のクールタイム</div>`; }
+      if (s.t === 'bed') h += `<div class="rb"><button data-a="travel" class="big" ${cd > 0 ? 'disabled' : ''}>🛏️ ファストトラベル${cd > 0 ? `（⏳${fmtCd(cd)}）` : ''}</button></div><div class="sumline dim">ほかのベッド・寝袋（仲間のも）へ移動。ベッドのまわりの光の円の中にいる全員（仲間・恐竜も）が5秒後にいっしょに移動し、持ち物と装備はこのベッドの足元の荷物袋に残ります。使ったベッドは4分のクールタイム</div>`; }
     if (s.t === 'torchstand') h += `<button data-a="toggleOn">${s.on ? '消す' : '点ける'}</button>`;
     if (s.t === 'lamp') h += `<div class="sumline">${G.build.powered(s) ? '⚡ 電気が来ています' : '⚠️ 電気が来ていません（30m以内に動いている発電機が必要）'}</div><button data-a="toggleOn">${s.on ? '💡 消す' : '💡 点ける'}</button>`;
     if (s.t === 'c4') h += `<div class="sumline">🧨 起爆装置を持って攻撃ボタンで爆発。取り壊すとC4が戻ります</div>`;
     h += `<div class="rb"><button data-a="demolish" class="danger">取り壊す（素材50%返却）</button></div></div>`; return h;
   }
   rObelisk() {
-    const o = G.world.obelisks.find(x => x.id === this.open.ob); const req = BOSS_REQ[o.boss], p = G.player, bs = SPECIES[o.boss];
-    let h = `<div class="phead"><b>🗿 ${o.n}</b><button data-a="close" class="x">✕</button></div><div class="pbody"><div class="ctitle">守護者：${bs.n}</div><div class="sumline">アーティファクトと捧げ物を持ってオベリスクに近づき召喚すると、50m以内の仲間と「ついてこい」状態の恐竜（最大20体）と共に守護者の間へ転送されます。制限時間20分。</div><div class="foods">`;
+    const o = G.world.obelisks.find(x => x.id === this.open.ob); const req = BOSS_REQ[o.boss], p = G.player, bs = SPECIES[o.boss], busy = G.game.tpBusy('ob:' + o.id), cd = busy ? busy.t0 + busy.D + (busy.cd || 0) - G.game.now() : 0;
+    let h = `<div class="phead"><b>🗿 ${o.n}　転送ターミナル</b><button data-a="close" class="x">✕</button></div><div class="pbody"><div class="sumline">オベリスクのまわりに光の円が出て、5秒後に<b>円の中の全員（仲間・テイムした恐竜も）</b>が転送されます。円から出ると転送されません。${cd > 0 ? `<b>⏳充電中 ${fmtCd(cd)}</b>` : ''}</div>`;
+    h += `<div class="sumline dim">転送サイズ</div>${this.tpSizeHtml('ob')}`;
+    h += `<div class="tpOpt"><div class="ctitle">⚔️ BOSSアリーナ挑戦：${bs.n}</div><div class="sumline dim">捧げ物を使って守護者の間へ（恐竜は最大20体）。制限時間20分</div><div class="foods">`;
     for (const [id, q] of Object.entries(req)) { const have = Inv.count(p.inv, id); h += `<div class="${have >= q ? 'ok' : 'bad'}">${iconHTML(id)} ${item(id).n} ${have}/${q}</div>`; }
-    const can = Inv.hasAll(p.inv, req); const b = G.game.boss;
-    h += `</div>${b && !b.done ? `<div class="sumline bad">現在 ${SPECIES[b.id].n} と戦闘中</div>` : ''}<div class="rb"><button data-a="summon" class="big" ${can ? '' : 'disabled'}>⚔️ 守護者を召喚</button></div>`;
-    h += `<div class="sumline dim">討伐記録：${p.boss[o.boss] ? '✓ ' + p.boss[o.boss] + '回' : 'なし'}</div>${this.obNetHtml(o.id)}</div>`; return h;
+    const can = Inv.hasAll(p.inv, req) && cd <= 0; const b = G.game.boss;
+    h += `</div>${b && !b.done ? `<div class="sumline bad">現在 ${SPECIES[b.id].n} と戦闘中</div>` : ''}<button data-a="summon" class="big" ${can && !(b && !b.done) ? '' : 'disabled'}>⚔️ 守護者の間へ転送</button><div class="sumline dim">討伐記録：${p.boss[o.boss] ? '✓ ' + p.boss[o.boss] + '回' : 'なし'}</div></div>`;
+    h += `${this.obNetHtml(o.id, cd)}</div>`; return h;
   }
-  // v11：オベリスク・ビーコンの転送ネットワーク（自分・持ち物・乗っている恐竜・ついてきている恐竜30m以内）
-  obNetHtml(fromId) {
-    const p = G.player, cd = (p.obCd || 0) - G.game.now(); let h = `<div class="ctitle">🌀 転送ネットワーク${cd > 0 ? `<small class="tier">⏳${fmtCd(cd)}</small>` : ''}</div><div class="sumline dim">持ち物・乗っている恐竜・ついてきている恐竜（30m以内）もいっしょに転送。1分のクールタイム</div>`;
-    for (const o of G.world.obelisks) if (o.id !== fromId) h += `<div class="tpRow"><b style="color:#${o.col.toString(16).padStart(6, '0')}">🗿 ${esc(o.n)}</b><small>${Math.round(Math.hypot(o.x - p.pos.x, o.z - p.pos.z))}m</small><button data-a="obTp" data-d="${o.id}" class="mini" ${cd > 0 ? 'disabled' : ''}>転送</button></div>`;
-    if (fromId !== 'abyss') h += `<div class="tpRow"><b style="color:#b08aff">🌋 深淵の島（遠征）★5</b><small>${p.lvl < 50 ? 'Lv50から' : 'ワイバーンとLv100〜の野生'}</small><button data-a="obTp" data-d="abyss" class="mini" ${cd > 0 || p.lvl < 50 ? 'disabled' : ''}>転送</button></div>`;
+  // v11.3：オベリスク・ビーコンの転送ネットワーク（円の中の全員）
+  obNetHtml(fromId, cd = 0) {
+    const p = G.player; if (fromId === 'abyss') { const busy = G.game.tpBusy('ob:abyss'); cd = busy ? busy.t0 + busy.D + (busy.cd || 0) - G.game.now() : 0; }
+    let h = '';
+    if (fromId !== 'abyss') h += `<div class="tpOpt"><div class="ctitle">🌋 高難度エリアへ移動：深淵の島 ★5</div><div class="sumline dim">${p.lvl < 50 ? '操作する人がLv50から' : 'ワイバーンとLv100〜の野生が棲む島'}</div><button data-a="obTp" data-d="abyss" class="big" ${cd > 0 || p.lvl < 50 ? 'disabled' : ''}>🌋 深淵の島へ転送</button></div>`;
+    h += `<div class="ctitle">🌀 転送ネットワーク${cd > 0 ? `<small class="tier">⏳${fmtCd(cd)}</small>` : ''}</div><div class="sumline dim">使ったオベリスクは1分の充電（排熱中）</div>`;
+    for (const o of G.world.obelisks) if (o.id !== fromId) h += `<div class="tpRow"><b style="color:#${o.col.toString(16).padStart(6, '0')}">🗿 ${esc(o.n)}</b><small class="co">📍${this.tpCoord(o.x, o.z)}</small><small>${Math.round(Math.hypot(o.x - p.pos.x, o.z - p.pos.z))}m</small><button data-a="obTp" data-d="${o.id}" class="mini" ${cd > 0 ? 'disabled' : ''}>転送開始</button></div>`;
     return h;
   }
-  rBeacon() { const b = G.game.beacons()[0]; return `<div class="phead"><b>🌀 ${b ? esc(b.n) : 'ビーコン'}</b><button data-a="close" class="x">✕</button></div><div class="pbody"><div class="sumline">深淵の島に立つ転送ビーコン。島のオベリスクへ帰れます。</div>${this.obNetHtml('abyss')}</div>`; }
+  rBeacon() { const b = G.game.beacons()[0]; return `<div class="phead"><b>🌀 ${b ? esc(b.n) : 'ビーコン'}</b><button data-a="close" class="x">✕</button></div><div class="pbody"><div class="sumline">深淵の島に立つ転送ビーコン。光の円の中の全員を島のオベリスクへ帰します。</div><div class="sumline dim">転送サイズ</div>${this.tpSizeHtml('ob')}${this.obNetHtml('abyss')}</div>`; }
   rMap() { return `<div class="phead"><b>🗺️ 地図</b><span class="dim">${G.day}日目</span><button data-a="mapZoom" class="mini">${this.mapZ === 2 ? '🌐 全体を見る' : '🔍 自分のまわりを拡大'}</button><button data-a="close" class="x">✕</button></div><div class="mapWrap"><canvas id="mapC" width="720" height="720"></canvas><div class="legend">🟡あなた 🔵仲間 🟢恐竜 🛏️ベッド 🗿オベリスク 🕳️洞窟 📜ノート 📦補給　<b>地図をタップするとピンを置けます</b></div></div>`; }
   // 島の地図画像（陰影つき）を少しずつ生成
   mapCanvas() {
@@ -987,4 +996,4 @@ const HELP = `<div class="help"><h2>❓ 遊び方</h2>
 <p><b>ボス</b>：洞窟の奥のアーティファクト＋強い恐竜の戦利品をオベリスクに捧げると守護者戦（最大20体の恐竜と転送）。</p>
 <h3>操作（PC）</h3><p>WASD移動 / マウス視点 / 左クリック攻撃・使用 / E アクション / Space ジャンプ / Shift ダッシュ / C しゃがみ / 1〜0 ホットバー / R 弾薬切替 / Q 建築回転 / G 手持ちを捨てる / I インベントリ / M 地図 / J ノート / P パーティー / Enter チャット / V 一人称切替 / B・中クリック ピン（地図をクリックでも） / Enter チャット / Esc メニュー</p>
 <h3>操作（スマホ・横画面）</h3><p>左側ドラッグ：移動（奥まで倒すとダッシュ） / 右側ドラッグ：視点 / ⚔️攻撃・使用（押しながらドラッグで照準） / ✋アクション / ⤴️ジャンプ / 🏃ダッシュ切替 / 🧎しゃがみ / 🎒インベントリ / 💬チャット / 📍ピン（照準の先や地図の場所に、仲間と共有する光の柱を立てる）</p>
-<button data-a="modalClose">閉じる</button><p><b>v11の新要素</b>：仲間がいる時は体力0で<b>ダウン</b>（60秒以内に仲間がそばで✋/Eを長押しで蘇生）。<b>T／📣</b>を短く押すと照準の先の自分の恐竜を呼び戻し、長押しでその1体の命令ホイール。望遠鏡・双眼鏡で生き物のレベルや体力をのぞける。収納箱は3段まで積めて、種類ごとに取り出せる。島はまわりの海まで広がった（南は草原、北は雪山、西は第二の火山など。奥ほど危険）。作業台では、素材は作業台の中→足りない分は自分の持ち物から使い、みんなで同じ作業台を使える。シンプルベッドからほかのベッドへファストトラベル（体と恐竜だけ。持ち物は元のベッドに残る）。</p></div>`;
+<button data-a="modalClose">閉じる</button><p><b>v11.3の新要素</b>：ベッド・TEKテレポーター・オベリスクの転送は、コンソールで行き先と<b>転送サイズ（小・中・大）</b>を選ぶと光のドームが現れ、<b>5秒のカウントダウン後に円の中の全員（仲間・テイムした恐竜も）</b>が転送されます。円から出ると転送されません。パソコンはマウスを動かすだけで視点が回ります（クリックで固定・Escで解除）。</p><p><b>v11の新要素</b>：仲間がいる時は体力0で<b>ダウン</b>（60秒以内に仲間がそばで✋/Eを長押しで蘇生）。<b>T／📣</b>を短く押すと照準の先の自分の恐竜を呼び戻し、長押しでその1体の命令ホイール。望遠鏡・双眼鏡で生き物のレベルや体力をのぞける。収納箱は3段まで積めて、種類ごとに取り出せる。島はまわりの海まで広がった（南は草原、北は雪山、西は第二の火山など。奥ほど危険）。作業台では、素材は作業台の中→足りない分は自分の持ち物から使い、みんなで同じ作業台を使える。シンプルベッドからほかのベッドへファストトラベル（体と恐竜だけ。持ち物は元のベッドに残る）。</p></div>`;

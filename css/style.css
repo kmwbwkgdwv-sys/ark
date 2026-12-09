@@ -799,3 +799,35 @@ body.downed #tbtns .tb:not(.u):not(.c){opacity:.25;pointer-events:none}body.down
 .tpRow b{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tpRow small{flex:1;opacity:.75}
 .renm{display:flex;gap:4px;margin:4px 0}.renm input{flex:1;min-width:0;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:rgba(0,0,0,.35);color:#fff}
 .spw[disabled]{opacity:.45}
+
+/* v11.3：SF風の転送（カウントダウン・閃光・光のトンネル） */
+.tpCount{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;z-index:30;text-shadow:0 0 12px #0af,0 0 3px #000;color:#dffaff;font-weight:700;min-width:260px}
+.tpCount.hidden{display:none}
+.tpCount .tpDest{font-size:14px;opacity:.9;letter-spacing:.05em}
+.tpCount .tpNum{font-size:96px;line-height:1.05;color:#eaffff;text-shadow:0 0 24px #29c6ff,0 0 60px #0a8cff,0 0 4px #fff;animation:tpPop .9s ease-out}
+.tpCount.out .tpNum{color:#9fc6d6;opacity:.75;font-size:64px}
+.tpCount .tpMsg{font-size:15px;background:rgba(0,40,70,.45);border:1px solid rgba(120,230,255,.6);border-radius:8px;padding:4px 10px;display:inline-block;margin-top:2px}
+.tpCount .tpSt{font-size:13px;margin-top:5px}
+.tpCount.out .tpSt{color:#ffd36a}
+.tpCount .tpSt.warn{color:#ffd36a}
+@keyframes tpPop{0%{transform:scale(1.6);opacity:.5}20%{transform:scale(1);opacity:1}100%{transform:scale(.94);opacity:.9}}
+#tpFlash{position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle at 50% 55%,#fff 0%,#e8fdff 35%,rgba(140,230,255,.85) 75%,rgba(60,160,255,.6) 100%);z-index:31}
+#tpTunnel{position:absolute;inset:0;pointer-events:none;opacity:0;overflow:hidden;z-index:32;background:radial-gradient(circle at 50% 50%,#ffffff 0%,#d8fbff 8%,#5fd8ff 26%,#1677c8 52%,#06264e 78%,#020b1c 100%)}
+#tpTunnel .tunS{position:absolute;inset:-60%;background:repeating-conic-gradient(from 0deg at 50% 50%,rgba(255,255,255,0) 0deg 4deg,rgba(220,250,255,.55) 4.6deg,rgba(255,255,255,0) 5.4deg 9deg);mix-blend-mode:screen;-webkit-mask:radial-gradient(circle,transparent 6%,#000 30%);mask:radial-gradient(circle,transparent 6%,#000 30%)}
+#tpTunnel.on .tunS{animation:tunSpin 1.4s linear infinite}
+#tpTunnel .tunR{position:absolute;left:50%;top:50%;width:40vmax;height:40vmax;margin:-20vmax 0 0 -20vmax;border-radius:50%;border:3px solid rgba(200,250,255,.9);box-shadow:0 0 30px #6fe0ff,inset 0 0 30px #6fe0ff;opacity:0}
+#tpTunnel.on .tunR{animation:tunRing 1.1s linear infinite}
+#tpTunnel .r2{animation-delay:.27s!important}#tpTunnel .r3{animation-delay:.55s!important}#tpTunnel .r4{animation-delay:.82s!important}
+#tpTunnel .tunC{position:absolute;left:50%;top:50%;width:18vmax;height:18vmax;margin:-9vmax 0 0 -9vmax;border-radius:50%;background:radial-gradient(circle,#fff 0%,rgba(255,255,255,.8) 30%,rgba(180,240,255,0) 70%)}
+#tpTunnel.on .tunC{animation:tunPulse .5s ease-in-out infinite alternate}
+@keyframes tunSpin{to{transform:rotate(360deg) scale(1.08)}}
+@keyframes tunRing{0%{transform:scale(.05);opacity:0}20%{opacity:1}100%{transform:scale(3.2);opacity:0}}
+@keyframes tunPulse{from{transform:scale(.85)}to{transform:scale(1.15)}}
+/* 転送サイズの選択 */
+.tpSize{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
+.tpSize button{flex:1;min-width:70px;padding:5px 4px;border-radius:8px;border:1px solid #3a6a8a;background:#12283a;color:#cfefff;font-size:12px}
+.tpSize button.on{background:#1c6aa0;border-color:#8fe0ff;color:#fff;box-shadow:0 0 8px #3ac0ff}
+.tpSize button small{display:block;opacity:.8;font-size:10px}
+.tpOpt{border:1px solid #2c5470;border-radius:10px;padding:6px 8px;margin:6px 0;background:rgba(10,40,60,.35)}
+.tpOpt .big{width:100%}
+.tpRow small.co{font-family:monospace;color:#9fd8ff}

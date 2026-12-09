@@ -174,6 +174,8 @@ export function buildMisc(type, color = 0xffffff, variant = 0) {
   const g = new Geo();
   switch (type) {
     case 'beam': g.cyl(0.6, 0.6, 400, color, {}, 0, 8, 1, false); break;
+    case 'tpdome': { const N = 10; for (let i = 0; i < N; i++) { const a0 = i / N * PI / 2, a1 = (i + 1) / N * PI / 2, f = i / N; const c = [0.85 + (0.2 - 0.85) * f, 0.98 + (0.6 - 0.98) * f, 1].map(v => v * (i % 2 ? 0.8 : 1)); g.cyl(Math.cos(a0), Math.cos(a1), Math.sin(a1) - Math.sin(a0), c, { y: Math.sin(a0) }, 0, 40, 1, false); } break; } // v11.3：転送の光のドーム（半径1）
+    case 'tpband': g.cyl(1, 1, 1, 0xe8feff, {}, 0, 48, 1, false); break; // v11.3：光の輪・柱
     case 'obelisk': g.cyl(7, 7, 90, 0x3a3e48, {}, 0, 6); for (let k = 0; k < 6; k++) { const a = k / 6 * PI * 2; g.box(0.5, 90, 0.5, color, { x: Math.cos(a) * 7, y: 45, z: Math.sin(a) * 7 }, 0, 1); } g.cyl(7, 0.1, 10, 0x3a3e48, { y: 90 }, 0, 6); g.cyl(0.1, 7, 10, 0x3a3e48, { y: -10 }, 0, 6); for (let k = 0; k < 4; k++) g.cyl(7.3, 7.3, 1.2, color, { y: 15 + k * 20 }, 0, 6, 0.9, false); break;
     case 'terminal': g.cyl(9, 10, 1.2, 0x4a4e58, {}, 0, 6); g.cyl(1.2, 1.5, 1.6, 0x3a3e48, { y: 1.2 }, 0, 6); g.box(1.6, 0.2, 1.0, color, { y: 2.9, rx: -0.5 }, 0, 1); for (let k = 0; k < 6; k++) { const a = k / 6 * PI * 2; g.box(0.6, 0.15, 0.6, color, { x: Math.cos(a) * 7.5, y: 0.7, z: Math.sin(a) * 7.5 }, 0, 1); } break;
     case 'cave': { // 崖に口を開けた洞窟（+Z が外側）：岩のアーチ・崖に溶け込む岩盤・崩れた岩・鍾乳石・奥の暗闇

@@ -79,7 +79,7 @@ in vec3 vW; in vec3 vN; in vec4 vC; in vec4 vSh; in vec3 vL; in vec3 vP; in floa
 uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uSky; uniform vec3 uGnd;
 uniform vec3 uFogCol; uniform vec2 uFog; uniform vec3 uCam; uniform vec4 uTint; uniform vec3 uEmit; uniform float uTime;
 uniform int uNL; uniform vec4 uLP[8]; uniform vec3 uLC[8];
-uniform highp sampler2DShadow uShadow; uniform vec2 uShOn; uniform float uSpec; uniform vec4 uPat; uniform vec3 uPatCol; uniform float uExpo; uniform float uWet; uniform vec4 uSkin; uniform float uMatOn; uniform float uMist;
+uniform highp sampler2DShadow uShadow; uniform vec2 uShOn; uniform float uSpec; uniform vec4 uPat; uniform vec3 uPatCol; uniform float uExpo; uniform float uWet; uniform vec4 uSkin; uniform float uMatOn; uniform float uMist; uniform float uClipY;
 out vec4 o;
 ${NOISE}
 #ifdef SKIN
@@ -189,6 +189,7 @@ float shadowF(){
   for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ float w = (x==0&&y==0)?0.2:((x==0||y==0)?0.12:0.08); s += w*texture(uShadow, vec3(p.xy+vec2(float(x),float(y))*ts, p.z)); } vec2 e = abs(p.xy-0.5)*2.0; return mix(s, 1.0, smoothstep(0.8,1.0,max(e.x,e.y)));
 }
 void main(){
+  float clipE = vW.y - uClipY - (hash12(floor(vW.xz*14.0) + floor(vW.y*14.0)*7.31) - 0.5)*0.22; if(clipE < 0.0) discard; // v11.3：転送の分解（下から上へ粒子になって消える）
   vec3 n = normalize(vN); float fol = step(vC.a, -0.25);
   if(!gl_FrontFacing && fol < 0.5) n = -n;
   vec3 base = vC.rgb*uTint.rgb; float emis = vC.a < 1.5 ? max(vC.a, 0.0) : 0.0; float spec = uSpec; float caustic = 0.0;
@@ -328,6 +329,7 @@ void main(){
     col += c*uSunCol*max(dot(-v, uSunDir), 0.0)*0.18*fr; }
 #endif
   col = mix(col, c*2.2, emis) + uEmit*uEmit*2.0;
+  if(uClipY > -1e8){ float cb = 1.0 - smoothstep(0.0, 0.35, clipE); col += vec3(0.55, 0.95, 1.4)*cb*2.4 + vec3(0.2,0.5,0.7)*0.25; }
   col = mix(vec3(dot(col, vec3(0.3,0.59,0.11))), col, 0.9);
   col = aces(col*uExpo);
   col = sqrt(col);
@@ -621,6 +623,7 @@ export class Renderer {
     const gl = this.gl, e = this.env, u = P.u;
     gl.useProgram(P.p);
     if (u.uMist) gl.uniform1f(u.uMist, e.mist || 0);
+    if (u.uClipY) gl.uniform1f(u.uClipY, -1e9);
     if (u.uMatOn) gl.uniform1f(u.uMatOn, e.mat == null ? 1 : e.mat);
     gl.uniformMatrix4fv(u.uVP, false, this.vp); gl.uniform3fv(u.uSunDir, e.sunDir); gl.uniform3fv(u.uSunCol, e.sunCol);
     gl.uniform3fv(u.uSky, e.sky); gl.uniform3fv(u.uGnd, e.gnd); gl.uniform3fv(u.uFogCol, e.fogCol); gl.uniform2f(u.uFog, e.fogNear, e.fogFar);
@@ -651,10 +654,11 @@ export class Renderer {
     gl.uniform4f(P.u.uTint, t[0], t[1], t[2], a); const e = o && o.emit || [0, 0, 0]; gl.uniform3f(P.u.uEmit, e[0], e[1], e[2]);
     gl.uniform1f(P.u.uSpec, o && o.spec || 0);
     if (P.u.uPat) { const pt = o && o.pat; if (pt) { gl.uniform4f(P.u.uPat, pt[0], pt[1], pt[2], 0); gl.uniform3fv(P.u.uPatCol, pt[3]); } else gl.uniform4f(P.u.uPat, 0, 1, 0, 0); }
+    if (P.u.uClipY) gl.uniform1f(P.u.uClipY, o && o.clipY != null ? o.clipY : -1e9);
     if (P.u.uSkin) { const k = o && o.skin; if (k && this.skinDetail) gl.uniform4f(P.u.uSkin, k[0], k[1], k[2], k[3]); else gl.uniform4f(P.u.uSkin, 0, 0, 0, 0); }
   }
   draw(mesh, model, o) {
-    if (this.inShadow) { if (o && (o.alpha != null && o.alpha < 1 || o.noShadow)) return; const P = this.shBase; this._use(P); this.gl.uniformMatrix4fv(P.u.uModel, false, model || this.ident); this.gl.bindVertexArray(mesh.vao); this.gl.drawElements(this.gl.TRIANGLES, mesh.n, mesh.it, 0); this.stats.sh++; return; }
+    if (this.inShadow) { if (o && (o.alpha != null && o.alpha < 1 || o.noShadow || o.clipY != null)) return; const P = this.shBase; this._use(P); this.gl.uniformMatrix4fv(P.u.uModel, false, model || this.ident); this.gl.bindVertexArray(mesh.vao); this.gl.drawElements(this.gl.TRIANGLES, mesh.n, mesh.it, 0); this.stats.sh++; return; }
     if (o && o.alpha != null && o.alpha < 1 && !o._t) { this.transparent.push({ k: 0, mesh, model: new Float32Array(model || this.ident), o: { ...o, _t: 1 } }); return; }
     const gl = this.gl, P = this.progBase; this._use(P); gl.uniformMatrix4fv(P.u.uModel, false, model || this.ident); this._opts(P, o);
     gl.bindVertexArray(mesh.vao); gl.drawElements(gl.TRIANGLES, mesh.n, mesh.it, 0); this.stats.calls++;
@@ -675,7 +679,7 @@ export class Renderer {
   }
   drawSkinned(mesh, model, bones, o) {
     const gl = this.gl;
-    if (this.inShadow) { if (o && o.alpha != null && o.alpha < 1) return; const P = this.shSkin; this._use(P); gl.uniformMatrix4fv(P.u.uModel, false, model); gl.uniformMatrix4fv(P.u.uBones, false, bones); gl.bindVertexArray(mesh.vao); gl.drawElements(gl.TRIANGLES, mesh.n, mesh.it, 0); this.stats.sh++; return; }
+    if (this.inShadow) { if (o && (o.alpha != null && o.alpha < 1 || o.clipY != null)) return; const P = this.shSkin; this._use(P); gl.uniformMatrix4fv(P.u.uModel, false, model); gl.uniformMatrix4fv(P.u.uBones, false, bones); gl.bindVertexArray(mesh.vao); gl.drawElements(gl.TRIANGLES, mesh.n, mesh.it, 0); this.stats.sh++; return; }
     if (o && o.alpha != null && o.alpha < 1 && !o._t) { this.transparent.push({ k: 1, mesh, model: new Float32Array(model), bones: new Float32Array(bones), o: { ...o, _t: 1 } }); return; }
     const P = this.progSkin; this._use(P); gl.uniformMatrix4fv(P.u.uModel, false, model); gl.uniformMatrix4fv(P.u.uBones, false, bones); this._opts(P, o); if (P.u.uFlut) gl.uniform1f(P.u.uFlut, (o && o.flut) || 0);
     gl.bindVertexArray(mesh.vao); gl.drawElements(gl.TRIANGLES, mesh.n, mesh.it, 0); this.stats.calls++;

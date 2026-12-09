@@ -8,11 +8,22 @@ export class Input {
     this.touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window; this.locked = false; this.joy = null; this.look = null; this.crouchToggle = false; this.sprintToggle = false; this.btnHeld = new Set();
     this.press = new Set(); this.uiBlock = false;
     addEventListener('keydown', e => this.kd(e)); addEventListener('keyup', e => this.keys.delete(e.code));
-    canvas.addEventListener('mousedown', e => { if (this.touch) return; G.audio && G.audio.init(); if (!this.locked && !this.uiBlock) { canvas.requestPointerLock && canvas.requestPointerLock(); return; } if (e.button === 0) { this.I.attack = true; this.press.add('attack'); } if (e.button === 2) this.aim = true; if (e.button === 1) { e.preventDefault(); this.press.add('mmb'); } }); // v9：中クリックでピン
+    // v11.3：パソコンはボタンを押さなくてもマウスを動かすだけで視点が回る（クリックでマウスを固定。固定できない環境でも動かすだけで回る）
+    this.mouse = matchMedia('(any-pointer: fine)').matches || !this.touch; this.lastTouch = 0; this.lockFail = false; this.mx0 = null;
+    addEventListener('touchstart', () => { this.lastTouch = performance.now(); }, { passive: true, capture: true });
+    const mouseOK = () => this.mouse && performance.now() - this.lastTouch > 900; // タッチ直後の「なりすましマウス」は無視
+    const fail = () => { if (!this.lockPending) return; this.lockPending = false; this.lockErr = (this.lockErr || 0) + 1; if (this.lockErr >= 3) this.lockFail = true; }; // 3回続けて固定できなければ、固定せずに遊ぶ
+    const lock = () => { if (this.lockFail || !canvas.requestPointerLock) return false; this.lockPending = true; this.lockReqT = performance.now(); try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(fail); } catch { this.lockFail = true; this.lockPending = false; return false; } return true; };
+    this.lockMouse = () => { if (mouseOK() && !this.locked && !this.uiBlock && G.started) lock(); };
+    canvas.addEventListener('mousedown', e => { if (!mouseOK()) return; G.audio && G.audio.init(); if (this.lockPending && !this.locked && performance.now() - this.lockReqT > 1500) fail(); if (!this.locked && !this.uiBlock && !this.lockFail && (!this.lockReqT || performance.now() - this.lockReqT > 1500)) { if (lock()) return; } if (e.button === 0) { this.I.attack = true; this.press.add('attack'); } if (e.button === 2) this.aim = true; if (e.button === 1) { e.preventDefault(); this.press.add('mmb'); } }); // v9：中クリックでピン
     addEventListener('mouseup', e => { if (e.button === 0) this.I.attack = false; if (e.button === 2) this.aim = false; });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
-    document.addEventListener('pointerlockchange', () => { this.locked = document.pointerLockElement === canvas; });
-    addEventListener('mousemove', e => { if (!this.locked) return; const s = 0.0024 * G.settings.sens * (G.lookMul || 1); this.I.camYaw -= e.movementX * s; this.I.camPitch = clamp(this.I.camPitch - e.movementY * s * (G.settings.invert ? -1 : 1), -1.45, 1.3); });
+    document.addEventListener('pointerlockchange', () => { this.locked = document.pointerLockElement === canvas; if (this.locked) { this.lockReqT = 0; this.lockErr = 0; this.lockPending = false; } });
+    document.addEventListener('pointerlockerror', fail);
+    document.addEventListener('mouseleave', () => { this.mOver = false; });
+    addEventListener('mousemove', e => { this.mx0 = e.clientX; this.my0 = e.clientY; this.mOver = e.target === canvas;
+      if (!this.locked) { if (!mouseOK() || this.uiBlock || !G.started || e.target !== canvas || this.layoutEdit) return; if (Math.abs(e.movementX) > 200 || Math.abs(e.movementY) > 200) return; } // 固定していない時：画面の上でマウスを動かすだけで視点を回す
+      const s = 0.0024 * G.settings.sens * (G.lookMul || 1); this.I.camYaw -= e.movementX * s; this.I.camPitch = clamp(this.I.camPitch - e.movementY * s * (G.settings.invert ? -1 : 1), -1.45, 1.3); });
     addEventListener('wheel', e => { if (this.uiBlock || !G.started) return; const p = G.player; if (!p) return; this.I.hotPressed = ((p.sel + (e.deltaY > 0 ? 1 : -1)) + 10) % 10; }, { passive: true });
     if (this.touch) this.setupTouch();
     addEventListener('blur', () => { this.keys.clear(); this.I.attack = false; });
@@ -76,6 +87,9 @@ export class Input {
   // 毎フレーム：押下状態から入力をまとめる
   poll() {
     const I = this.I, k = this.keys, p = this.press;
+    { const now = performance.now(), dt = Math.min(0.05, (now - (this.pT || now)) / 1000); this.pT = now; // マウスを固定していない時：画面の端にカーソルを置くと、その方向へ回り続ける
+      if (!this.locked && this.mouse && this.mOver && this.mx0 != null && !this.uiBlock && G.started && now - this.lastTouch > 900) { const w = innerWidth, e = Math.max(12, w * 0.025), sp = 1.6 * G.settings.sens * (G.lookMul || 1) * dt;
+        if (this.mx0 < e) I.camYaw += sp; else if (this.mx0 > w - e) I.camYaw -= sp; } }
     if (!this.touch || !this.joy) { if (!this.touch || k.size) { I.mx = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0); I.mz = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0); } }
     if (this.uiBlock) { I.mx = I.mz = 0; }
     I.jump = k.has('Space') || this.btnHeld.has('jump'); I.jumpPressed = p.has('Space');

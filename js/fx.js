@@ -41,6 +41,8 @@ export class FX {
     if (G.player && G.game) { const d = Math.hypot(p.x - G.player.pos.x, p.z - G.player.pos.z); if (d < 60) G.game.shake = Math.max(G.game.shake || 0, (1 - d / 60) * 0.9); }
   }
   remoteFx(k, p, d) {
+    if (k === 'tpIn') { G.game && G.game.tpArrive && G.game.tpArrive(p, d); return; } // v11.3：転送の到着（光の柱＋再構成）
+    if (k === 'tpOut') { G.game && G.game.tpLeave && G.game.tpLeave(p, d); return; }
     if (k === 'spit') this.projectile({ x: p.x, y: p.y, z: p.z, vx: d[0], vy: d[1], vz: d[2], g: 6, dmg: 0, tor: 0, owner: 'x', kind: 'spit', hostile: true, visual: true });
     else if (k === 'fire') { for (let i = 0; i < 6; i++) { const sp = rnd(10, 18); this.p(p.x, p.y, p.z, d[0] * sp + rnd(-2, 2), d[1] * sp + rnd(-1, 2), d[2] * sp + rnd(-2, 2), rnd(0.6, 1.2), [1, rnd(0.3, 0.6), 0.05], 0.9, rnd(0.8, 1.6), true); } }
     else if (k === 'zap') { for (let i = 0; i < 7; i++) { const sp = rnd(12, 22); this.p(p.x, p.y, p.z, d[0] * sp + rnd(-3, 3), d[1] * sp + rnd(-2, 2), d[2] * sp + rnd(-3, 3), rnd(0.25, 0.5), [0.55, 0.8, 1], 0.9, rnd(0.3, 0.7), true); } }
