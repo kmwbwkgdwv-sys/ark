@@ -217,14 +217,14 @@ export class Game {
     Object.assign(s, { id: 'tp' + uid(7), by: G.code, bn: p.name || '', t0: Math.round(now + 350), D: TP_D, x: +s.x.toFixed(2), y: +s.y.toFixed(2), z: +s.z.toFixed(2) });
     for (const k of Object.keys(s)) if (s[k] === undefined) s[k] = null;
     this.tps.set(s.id, s); if (G.net.room) G.net.db.set(G.net.rp('tps/' + s.id), s).catch(() => { });
-    G.ui.close && G.ui.open && G.ui.close(); G.ui.notify(`🌀 転送シーケンス開始：光の円の中で30秒待つと、円の中の全員が転送されます`, 'lv'); return true;
+    G.ui.close && G.ui.open && G.ui.close(); G.ui.notify(`🌀 転送シーケンス開始：光の円の中で30秒待つと、円の中の全員が転送されます（空中の人は転送されません）`, 'lv'); return true;
   }
   tpOn(k, v) { if (!v) return; const o = this.tps.get(k); if (o) Object.assign(o, v); else this.tps.set(k, { ...v, id: k }); }
   tpOff(k) { const s = this.tps.get(k); if (s && this.now() < s.t0 + s.D + 2500) return; if (s) this.tpDispose(s); this.tps.delete(k); }
   tpDispose(s) { if (s._hex) { for (const m of s._hex) G.R.disposeMesh(m); s._hex = null; } }
   // 円の中にいるか（高さもだいたい同じ所）
   tpIn2(s, x, y, z, pad = 0) { return Math.hypot(x - s.x, z - s.z) <= s.r + pad && Math.abs(y - s.y) < 6 + s.r * 0.5; }
-  tpInside(s) { const p = G.player; if (p.dead || p.downed || p.zone || this.warp) return false; return this.tpIn2(s, p.pos.x, p.pos.y, p.pos.z, p.mount ? 1.2 : 0.3); }
+  tpInside(s) { const p = G.player; if (p.dead || p.downed || p.zone || this.warp || this.airborne(4)) return false; return this.tpIn2(s, p.pos.x, p.pos.y, p.pos.z, p.mount ? 1.2 : 0.3); } // 空を飛んでいる人は乗れない
   tpTick(dt) {
     const p = G.player, pc = performance.now(); let ov = null; this.tpMark.clear();
     if (this.tps.size) {
@@ -269,7 +269,7 @@ export class Game {
     if (!d) return;
     if (s.k === 'bed') { const items = p.stripAll(); if (items.length) { const a = s.ry || 0; G.build.dropItems(s.x + Math.sin(a) * 1.4, s.y, s.z + Math.cos(a) * 1.4, items, 'stash', p.name, G.code); note = '（持ち物は元のベッドの足元の青い荷物袋に）'; } this.refreshPlayerModel(); this.saveSoon();
       if (s.by === G.code) this.tribeLog('travel', `🛏️ ${p.name} が ${s.nm || 'ベッド'} へファストトラベル`); }
-    const ic = { tek: '🌀', bed: '🛏️', ob: '🗿' }[s.k] || '🌀', who = s.by !== G.code && s.bn ? `${s.bn} の転送で ` : '';
+    const ic = { tek: '🌀', bed: '🛏️', ob: '🗿', nav: '🌀' }[s.k] || '🌀', who = s.by !== G.code && s.bn ? `${s.bn} の転送で ` : '';
     const msg = s.k === 'boss' ? `⚔️ ${(SPECIES[s.boss] || {}).n || '守護者'} との戦いが始まった！（制限時間20分）` : `${ic} ${who}${s.nm || '行き先'} へ転送した${note}`;
     this.warpTo({ x: d.x + ox, y: d.y, z: d.z + oz }, { keepMount: true, msg, tp: 1 });
   }
@@ -368,6 +368,27 @@ export class Game {
     let need = cost; const inS = Math.min(need, Inv.count(src.inv || [], 'element')); if (inS > 0) { Inv.removeItem(src.inv, 'element', inS); need -= inS; this.netStructUpdate(srcId, { inv: Inv.serialize(src.inv) }); } if (need > 0) Inv.removeItem(p.inv, 'element', need);
     const ok = this.tpStart({ k: 'tek', src: srcId, dst: dstId, x: src.x, y: src.y + 0.32, z: src.z, r, pf: 3.0, nm: dst.name || 'テレポーター', dest: { x: +dst.x.toFixed(2), y: +(dst.y + 0.32).toFixed(2), z: +dst.z.toFixed(2) } });
     if (!ok) return; const t = now + 350 + TP_D; this.netStructUpdate(srcId, { tpVt: t + 15000 }); this.netStructUpdate(dstId, { tpVt: t + 15000 }); this.saveSoon(); // 転送後15秒は排熱（見た目だけ）
+  }
+  // v11.8：🌀テレポート（右上のボタン）。行き先＝目覚める場所（1〜8）から見た東西南北の少し先（海・崖・洞窟の入口は避けて近くの安全な陸地）
+  navDest(i, dir) {
+    const W = this.world, sp = W.spawns[i]; if (!sp) return null; const D = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] }[dir] || [1, 0], base = Math.atan2(D[0], D[1]);
+    for (const da of [0, 0.22, -0.22, 0.45, -0.45, 0.7, -0.7]) { const a = base + da, dx = Math.sin(a), dz = Math.cos(a);
+      for (const d of [160, 130, 200, 100, 240, 80, 290, 60]) { const x = sp.x + dx * d, z = sp.z + dz * d; if (x < -HALF + 120 || x > 2900 || z < -HALF + 120 || z > HALF - 120) continue;
+        if (W.zoneAt(x, z) || W.terrainH(x, z) < 1 || W.slope(x, z) > 0.32 || W.noBuild(x, z) || !W.safeSpot(x, z)) continue;
+        return { x: +x.toFixed(2), y: +W.groundH(x, z).toFixed(2), z: +z.toFixed(2), d }; } }
+    return null;
+  }
+  // 空中にいるか（ジャンプ中・落下中・空を飛んでいる恐竜の上）
+  airborne(lim = 1.6) { const p = G.player, W = this.world; if (p.mount) { const c = G.cr.get(p.mount); if (!c) return false; if (c.flying) return true; return c.y - Math.max(W.groundH(c.x, c.z), SEA) > lim + 1; }
+    if (p.swim || p.onGround) return false; const gy = Math.max(W.groundH(p.pos.x, p.pos.z), G.build.groundAt(p.pos.x, p.pos.z, p.pos.y + 0.3)); return p.pos.y - gy > lim; }
+  navTp(i, dir, sz = 1) {
+    const p = G.player, W = this.world; if (this.warp || p.dead || p.downed) return; if (p.zone) return G.ui.notify('洞窟や守護者の間の中からはテレポートできません');
+    if (this.airborne()) return G.ui.notify('🌀 空中ではテレポートできません（地面か水の上で）');
+    const busy = this.tpBusy('p:' + G.code); if (busy) return G.ui.notify(`🌀 転送シーケンス中（あと${this.tpLeft(busy)}）`);
+    const dest = this.navDest(i, dir); if (!dest) return G.ui.notify('その方角は海や崖で転送できません');
+    const dn = { n: '北', e: '東', s: '南', w: '西' }[dir] || '', sp = W.spawns[i], r = TP_SIZES.nav[sz] ?? TP_SIZES.nav[1];
+    const gy = Math.max(W.groundH(p.pos.x, p.pos.z), G.build.groundAt(p.pos.x, p.pos.z, p.pos.y + 0.5)), cy = p.swim ? Math.max(gy, SEA) : gy;
+    this.tpStart({ k: 'nav', src: 'p:' + G.code, x: p.pos.x, y: cy, z: p.pos.z, r, pf: 0, nm: `${i + 1}. ${sp.n}の${dn}側`, dest });
   }
   // オベリスク・ビーコンの転送ネットワーク（円の中の人・恐竜）。深淵の島への遠征はLv50から。使ったオベリスクは1分の充電
   obTravel(fromPos, key, sz = 0) {
@@ -1152,7 +1173,7 @@ export class Game {
 // v11：テレポートのクールタイム（ベッド4分・TEKテレポーター10秒）と、残り時間の表示
 const TP_D = 30000; // v11.6：転送は円の中で30秒待つ（クールタイムなし）
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export const TP_SIZES = { tek: [3.3, 6, 10], ob: [6, 12, 20], bed: [3, 6, 10] };
+export const TP_SIZES = { tek: [3.3, 6, 10], ob: [6, 12, 20], bed: [3, 6, 10], nav: [5, 9, 14] };
 export const fmtCd = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 // v11：建物の衝突ボックス（回転つき）と視線の交差。最初に当たる距離を返す
 function rayStructBox(ray, s, boxes, pad = 0) {

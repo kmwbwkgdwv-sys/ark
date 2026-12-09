@@ -845,3 +845,20 @@ body.downed #tbtns .tb:not(.u):not(.c){opacity:.25;pointer-events:none}body.down
 [data-ui].tapOn,#hotbar .hs.tapOn{filter:brightness(1.6)}
 .abar button.give{font-weight:700;border-color:#e9c44a;color:#ffe9a8;background:rgba(80,60,10,.45)}
 .rb button.give{font-weight:700;border-color:#e9c44a;color:#ffe9a8;background:rgba(80,60,10,.45)}
+/* v11.8：🌀テレポート（行き先の番号・方角） */
+.tpNums{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:4px 0 8px}
+.tpNums button{padding:5px 3px;border-radius:8px;border:1px solid #3a6a8a;background:#12283a;color:#cfefff;line-height:1.1}
+.tpNums button b{display:block;font-size:17px}
+.tpNums button small{display:block;font-size:9px;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tpNums button.on,.tpDirs button.on{background:#1c6aa0;border-color:#8fe0ff;color:#fff;box-shadow:0 0 8px #3ac0ff}
+.tpDirs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:4px 0 8px}
+.tpDirs button{padding:8px 0;font-size:16px;font-weight:700;border-radius:8px;border:1px solid #3a6a8a;background:#12283a;color:#cfefff}
+.tpb{color:#8fe8ff}
+
+/* v11.8：キー操作の一覧・テレポート画面 */
+.keysWrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px 14px;max-height:62vh;overflow:auto;text-align:left}
+table.keys{width:100%;border-collapse:collapse;font-size:12px}
+table.keys td{padding:3px 4px;border-bottom:1px solid rgba(120,170,200,.18);vertical-align:top}
+table.keys td:first-child{white-space:nowrap;width:1%}
+table.keys kbd{display:inline-block;background:#1c3346;border:1px solid #4a7a9a;border-bottom-width:2px;border-radius:5px;padding:1px 6px;font-family:inherit;font-size:11px;color:#e8f6ff}
+.spawnList.tpNavL{display:block}

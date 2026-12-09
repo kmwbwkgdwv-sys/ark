@@ -355,7 +355,7 @@ R('cryopod', 1, { polymer: 15, crystal: 15, elec: 10, ingot: 20, element: 1 }, '
 R('st_replicator', 1, { ingot: 500, elec: 150, polymer: 120, crystal: 120, element: 10, abyssite: 30 }, 'fab', 105, 40, 20, 120);
 R('eshard', 20, { element: 1 }, 'replicator', 105, 0, 4, 2);
 R('tekrifle', 1, { element: 5, ingot: 80, polymer: 40, crystal: 30 }, 'replicator', 110, 35, 10, 80);
-R('st_tekport', 1, { element: 20, ingot: 400, polymer: 200, crystal: 200, elec: 100 }, 'replicator', 115, 40, 20, 120); // v11：TEKテレポーター
+// v11.8：TEKテレポーターは廃止（テレポートは右上の🌀ボタンから）
 for (const [s, lv] of [['head', 112], ['hands', 112], ['feet', 114], ['legs', 116], ['chest', 120]]) R(`tek_${s}`, 1, { element: s === 'chest' ? 12 : 6, ingot: 40, polymer: 25, crystal: 20 }, 'replicator', lv, 25, 8, 60);
 // ---- v11：エングラムの段階（Lv40〜65／Lv70〜95／Lv100〜）に合わせて必要レベルを並べ直す ----
 { const L = { xbow: 40, pick_m: 40, axe_m: 40, sickle: 42, rifle: 45, bullet_r: 45, dart_t: 46, st_fab: 55, st_ac: 58, saddle_argent: 42, saddle_thyla: 44, saddle_bary: 45, saddle_ankylo: 46, saddle_doed: 48,

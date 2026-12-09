@@ -165,6 +165,7 @@ export class UI {
     if (k.map) { if (this.open && this.open.kind === 'map') this.close(); else this.openPanel('map'); }
     if (k.journal) { if (this.open && this.open.kind === 'journal') this.close(); else this.openPanel('journal'); }
     if (k.party) { if (this.open && this.open.kind === 'party') this.close(); else this.openPanel('party'); }
+    if (k.tp) { if (!this.modal.classList.contains('hidden') && this.modal.querySelector('.tpNums')) { this.modal.classList.add('hidden'); G.input.uiBlock = false; } else { if (this.open) this.close(); this.showTpNav(); } } // v11.8：🌀テレポート
     if (!this.open && this.modal.classList.contains('hidden')) { if (k.whistle) this.showWhistle(); if (k.nv) G.player.toggleNV(); if (k.wStay) G.game.whistle('stay'); if (k.wAttack) G.game.whistle('attack'); }
     if (k.skills) { if (this.open && this.open.kind === 'inv' && (this.tab === 'eng' || this.tab === 'stat')) this.close(); else this.openPanel('inv', { tab: G.player.pts > 0 ? 'stat' : 'eng' }); }
     if (k.chat && !this.open) { if (this.chatOpen) this.closeChatHud(); else this.openChatHud(); } // v9：画面の左下のチャット窓
@@ -304,10 +305,12 @@ export class UI {
       case 'engOnly': this.engTab = this.engTab === 'can' ? 'all' : 'can'; break;
       case 'engTab': this.engTab = d.t; break;
       case 'mapZoom': this.mapZ = this.mapZ === 2 ? 1 : 2; break;
-      case 'travel': { const id = (cont && cont.id) || (this.open && this.open.id); this.close(); this.showTravel(id); return; }
       case 'travelGo': this.modal.classList.add('hidden'); G.input.uiBlock = false; G.game.fastTravel(d.s, d.d, this.tpSize || 0); return;
       case 'tekGo': if (cont) G.game.tekTeleport(cont.id, d.d, this.tpSize || 0); return;
-      case 'tpSize': this.tpSize = +d.d || 0; if (d.m) { this.showTravel(d.m); return; } break; // v11.3：転送の範囲（小・中・大）
+      case 'tpSize': this.tpSize = +d.d || 0; if (d.m === 'nav') { this.showTpNav(); return; } break; // v11.3：転送の範囲（小・中・大）
+      case 'keys': this.close(); this.showKeys(); return;
+      case 'tpNav': { const t = this.tpNav || (this.tpNav = { i: 0, d: 'e' }); if (d.i != null) t.i = +d.i; if (d.d) t.d = d.d; this.showTpNav(); return; }
+      case 'tpNavGo': { const t = this.tpNav || { i: 0, d: 'e' }; this.modal.classList.add('hidden'); G.input.uiBlock = false; G.game.navTp(t.i, t.d, this.tpSize ?? 1); return; }
       case 'obTp': { const o = this.open || {}; const pos = o.beacon ? G.game.beacons()[0] : G.world.obelisks.find(x => x.id === o.ob); if (!pos || Math.hypot(pos.x - p.pos.x, pos.z - p.pos.z) > 40) { this.notify('オベリスク（ビーコン）のそばで使ってください'); return; } this.close(); G.game.obTravel(pos, d.d, this.tpSize || 0); return; }
       case 'rename': { const id = (cont && cont.id) || (this.open && this.open.id), v = ($('#renIn') || {}).value; const s2 = G.build.st.get(id); if (!s2 || !v) break; const nm = v.trim().slice(0, 16); if (!nm) break; G.game.netStructUpdate(id, { name: nm }); this.notify(`名前を「${nm}」にした`); break; }
       case 'use': { const s = this.selStack(); if (!s) break; const it = item(s.id), bp = it.bp || (s.x && s.x.bp); if (bp) { for (const o of bp) p.eng.add(o); Inv.removeStack(p.inv, s.u, 1); this.notify(`設計図を使った：${bp.map(o => item(o).n).join('・')}を作れるようになった`, 'lv'); G.audio && G.audio.play('unlock'); } else if (it.cat === 'armor') p.equip(s.u); else if (it.cat === 'food') p.consume(s); else if (it.cat === 'water') { if (s.d > 0.05) { s.d = Math.max(0, s.d - 0.25); p.wa = Math.min(p.maxWa, p.wa + 25); } } break; }
@@ -605,7 +608,7 @@ export class UI {
     else if (c.k === 'st') {
       const s = G.build.st.get(c.id); if (!s) return '<div class="empty">—</div>';
       h += `<div class="ctitle">${s.t === 'tekport' ? `🌀 ${esc(s.name || structName(s.t))}` : structName(s.t)} <small>${s.inv.length}/${CONTAINER[s.t]}枠</small></div>`;
-      if (s.t === 'tekport') h += this.tekHtml(c.id, s);
+      if (s.t === 'tekport') h += `<div class="sumline dim">🌀 TEKテレポーターでの転送はなくなりました。テレポートは右上の🌀ボタンから、いつでもできます</div>`; // v11.8
       const elec = ELEC.has(s.t) || s.t === 'gen', pwd = G.build.powered(s);
       if (G.build.canLight(s)) h += `<div class="sumline"><button data-a="toggleOn" class="${s.on ? 'on' : ''}">${s.on ? (elec ? '⏻ 電源オフ' : '🔥 消す') : (elec ? '⚡ 電源オン' : '🔥 火を点ける')}</button> ${s.t === 'campfire' ? '生肉を入れると焼ける。木材は木炭になる' : s.t === 'forge' ? '金属鉱石→インゴット／原油3+皮6→ガソリン' : s.t === 'iforge' ? '精錬炉の5倍の速さ（金属鉱石→インゴット／原油3+皮6→ガソリン）' : s.t === 'igrill' ? '生肉・極上の生肉を4倍の速さでまとめて焼く' : s.t === 'gen' ? 'ガソリン1つで約10分。まわり30mの電気機器に自動で配線' : s.t === 'turret' ? '高度なライフル弾を入れておくと、40m以内の敵を自動で撃つ' : s.t === 'chem' ? 'すり鉢のレシピを3倍の速さで作れる' : s.t === 'fab' ? '燃料：ガソリン' : s.t === 'fridge' ? '燃料：ガソリン（1つで約20分）' : '燃料：木材・わら'}</div>`;
       if (ELEC.has(s.t)) h += `<div class="sumline">${pwd ? '⚡ 発電機から電気が来ています（燃料いらず）' : NEEDPOW.has(s.t) ? '⚠️ 電気が来ていません（30m以内に動いている発電機が必要）' : '🔌 発電機の近く（30m以内）に置くと、ガソリンなしで動きます'}</div>`;
@@ -674,18 +677,33 @@ export class UI {
     for (const [k, q] of list) { const qc = 0, qb = G.game.tpBusy(k); h += `<div class="tpRow"><b>🌀 ${esc(q.name || 'テレポーター')}</b><small class="co">📍${this.tpCoord(q.x, q.z)}</small><small>${esc(G.game.nameOf(q.by))}・${Math.round(Math.hypot(q.x - s.x, q.z - s.z))}m</small><button data-a="tekGo" data-d="${k}" class="mini" ${qb || el < cost || busy ? 'disabled' : ''}>${qb ? '転送中' : el < cost ? `エレメント${cost}` : '転送開始'}</button></div>`; }
     return h;
   }
-  // v11：ファストトラベルの行き先を選ぶ画面（地図つき）
-  showTravel(srcId) {
-    const src = G.build.st.get(srcId); if (!src) return; const now = G.game.now(), p = G.player; const marks = [{ key: srcId, x: src.x, z: src.z, n: '今', col: '#ff6a6a', bed: true }];
-    let h = `<h2>🛏️ ファストトラベル</h2><div class="spawnWrap"><div class="spawnMap"><canvas id="spawnC" width="480" height="480"></canvas></div><div class="spawnList">`;
-    h += `<div class="sub small">ベッドのまわりに光の円が出て、<b>円の中で30秒待つと円の中の全員（仲間・恐竜も）</b>が移動します。<b>持ち物と装備はこのベッドの足元の荷物袋（青い光）に残ります</b></div>${this.tpSizeHtml('bed', srcId)}`;
-    let i = 0; for (const [k, q] of G.build.st) { if ((q.t !== 'bed' && q.t !== 'bag') || k === srcId) continue; i++; const cd = 0, d = Math.round(Math.hypot(q.x - p.pos.x, q.z - p.pos.z));
-      marks.push({ key: k, x: q.x, z: q.z, n: 'B' + i, col: cd > 0 ? '#888' : q.t === 'bag' ? '#ffb46a' : '#ffd36a', bed: true });
-      h += `<button data-a="travelGo" data-s="${srcId}" data-d="${k}" class="bed spw" data-mk="${k}" ${cd > 0 ? 'disabled' : ''}><b><span class="snum bed">B${i}</span>${esc(q.name || structName(q.t))}</b><small>${esc(G.game.nameOf(q.by))}・${d}m${q.t === 'bag' ? '・使うと消える寝袋' : ''}${cd > 0 ? `・⏳クールタイム ${fmtCd(cd)}` : ''}</small></button>`; }
-    if (!i) h += '<div class="empty">ほかにベッド・寝袋がありません（行き先に置こう。仲間のベッドも選べます）</div>';
-    h += `</div></div><button data-a="modalClose">やめる</button>`;
-    this.modalHtml(h); this.spawnMarks = marks; this.spawnHi = srcId;
-    const box = this.modal.querySelector('.spawnList'); if (box) { const hi = (e) => { const b = e.target.closest('[data-mk]'); this.spawnHi = b ? b.dataset.mk : srcId; this.drawSpawnMap(); }; box.addEventListener('pointerover', hi); box.addEventListener('touchstart', hi, { passive: true }); }
+  // v11.8：パソコンのキー操作の一覧（メニュー → 操作）
+  showKeys() {
+    const K = [
+      ['移動・視点', [['W A S D', '移動'], ['マウス', '視点を回す（動かすだけで回る）。クリックでマウスを固定、Escで解除'], ['Space', 'ジャンプ／泳いでいる時は上へ／空を飛ぶ恐竜は飛び立つ・上昇'], ['Shift', 'ダッシュ'], ['C・左Ctrl', 'しゃがむ（切り替え）／空を飛ぶ恐竜は下降'], ['V', '視点の切り替え（1人称・3人称）']]],
+      ['行動', [['左クリック', '攻撃・道具を使う・建物を置く'], ['右クリック（押している間）', 'ねらう（望遠鏡・双眼鏡・スコープはズーム）'], ['E', '調べる・拾う・開ける・恐竜に乗る／降りる・水を飲む'], ['E（長押し）', '倒れた仲間を起こす'], ['1〜0・ホイール', 'ホットバーの切り替え'], ['R', 'リロード（建物を持っている時は回転）'], ['Q', '建物を回転'], ['G', '持っている物を落とす'], ['F', '恐竜に乗っている時：生き物をつかむ／はなす'], ['X', '恐竜に乗っている時：特技／乗っていない時：口笛ホイール'], ['N', '暗視ゴーグルのオン・オフ']]],
+      ['恐竜への命令', [['T（短く押す）', 'ねらった自分の恐竜に「こっちに来い」／野生をねらうと仲間がその相手を攻撃'], ['T（長押し）', '命令ホイール（ねらった1体、または口笛で全員）'], ['H', '待機（ここで待て）'], ['U', '攻撃しろ（ねらった相手）'], ['遠くの自分の恐竜をねらって E', '呼んで、そばに来たら自動で乗る']]],
+      ['画面', [['I・Tab', 'インベントリ'], ['K', '能力・スキルボード'], ['M', '地図'], ['O', '🌀 テレポート'], ['J', 'ノート'], ['P', 'パーティー'], ['B・中クリック', 'ピンを置く'], ['Enter', 'チャット'], ['Esc', 'メニュー（マウスの固定も解除）']]],
+    ];
+    let h = `<h2>⌨️ パソコンのキー操作</h2><div class="keysWrap">`;
+    for (const [t, L] of K) h += `<div class="keysCol"><div class="ctitle">${t}</div><table class="keys">${L.map(([k, d]) => `<tr><td><kbd>${esc(k)}</kbd></td><td>${esc(d)}</td></tr>`).join('')}</table></div>`;
+    h += `</div><div class="rb"><button data-a="modalClose">閉じる</button></div>`; this.modalHtml(h);
+  }
+  // v11.8：🌀テレポート（右上のボタン）：目覚める場所1〜8から見た東西南北へ。光の円の中で30秒待つと、円の中の全員（仲間・テイムした恐竜も）が移動
+  showTpNav() {
+    const W = G.world, p = G.player, t = this.tpNav || (this.tpNav = { i: 0, d: 'e' }); if (this.tpSize == null) this.tpSize = 1;
+    const DIR = [['n', '北'], ['e', '東'], ['s', '南'], ['w', '西']], dn = (DIR.find(q => q[0] === t.d) || DIR[1])[1], dest = G.game.navDest(t.i, t.d), sp = W.spawns[t.i] || W.spawns[0];
+    const marks = [{ key: 'me', x: p.pos.x, z: p.pos.z, n: '今', col: '#ff8a6a' }];
+    W.spawns.forEach((q, i) => marks.push({ key: 'r' + i, x: q.x, z: q.z, n: String(i + 1), col: i === t.i ? '#7fe0ff' : '#b8c8d0' }));
+    if (dest) marks.push({ key: 'dest', x: dest.x, z: dest.z, n: '◎', col: '#3affd0' });
+    let h = `<h2>🌀 テレポート</h2><div class="spawnWrap"><div class="spawnMap"><canvas id="spawnC" width="480" height="480"></canvas></div><div class="spawnList tpNavL">`;
+    h += `<div class="sub small">目覚める場所の番号と方角を選ぶと、その場所から見てその方角の少し先へ転送します。あなたのまわりに光の円が出て、<b>円の中で30秒待つと円の中の全員（仲間・テイムした恐竜も）</b>がいっしょに移動します。<b>空中では使えません</b>。</div>`;
+    h += `<div class="sumline dim">① 行き先の番号</div><div class="tpNums">${W.spawns.map((q, i) => `<button data-a="tpNav" data-i="${i}" class="${i === t.i ? 'on' : ''}"><b>${i + 1}</b><small>${esc(q.n)}</small></button>`).join('')}</div>`;
+    h += `<div class="sumline dim">② 方角（${t.i + 1}の場所から見て）</div><div class="tpDirs">${DIR.map(([k, n]) => `<button data-a="tpNav" data-d="${k}" class="${k === t.d ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+    h += `<div class="sumline dim">③ 転送の範囲（円の大きさ）</div>${this.tpSizeHtml('nav', 'nav')}`;
+    h += dest ? `<div class="sumline">行き先：<b>${t.i + 1}. ${esc(sp.n)}</b> の${dn}側 約${Math.round(dest.d)}m（ここから${Math.round(Math.hypot(dest.x - p.pos.x, dest.z - p.pos.z))}m）</div>` : `<div class="sumline bad">その方角は海や崖で転送できません。ほかの方角を選んでください</div>`;
+    h += `</div></div><div class="rb"><button data-a="tpNavGo" class="big give" ${dest ? '' : 'disabled'}>🌀 転送開始（30秒）</button><button data-a="modalClose">やめる</button></div>`;
+    this.modalHtml(h); this.spawnMarks = marks; this.spawnHi = dest ? 'dest' : 'r' + t.i;
     const step = () => { if (!this.modal.querySelector('#spawnC')) return; const more = this.mapBlocks == null || this.mapBlocks.length > 0; this.mapCanvas(); this.drawSpawnMap(); if (more) requestAnimationFrame(step); }; step();
   }
   rStruct() {
@@ -693,9 +711,9 @@ export class UI {
     let h = `<div class="phead"><b>${structName(s.t)}</b><button data-a="close" class="x">✕</button></div><div class="pbody">`;
     const mat = s.t.split('_')[0]; h += `<div class="sumline">耐久 ${Math.round(s.hp)}</div>`;
     if (s.t === 'bed' || s.t === 'bag') { const cd = 0;
-      h += `<div class="sumline">死亡時にここから目覚められます${s.t === 'bag' ? '（寝袋は3回で壊れる。ファストトラベルの行き先にすると1回で消える）' : ''}</div>`;
+      h += `<div class="sumline">死亡時にここから目覚められます${s.t === 'bag' ? '（寝袋は3回で壊れる）' : ''}</div>`;
       h += `<div class="sumline">${s.by ? `持ち主：${esc(G.game.nameOf(s.by))}` : ''}</div>${this.renameHtml(s)}`;
-      if (s.t === 'bed') h += `<div class="rb"><button data-a="travel" class="big" ${cd > 0 ? 'disabled' : ''}>🛏️ ファストトラベル${cd > 0 ? `（⏳${fmtCd(cd)}）` : ''}</button></div><div class="sumline dim">ほかのベッド・寝袋（仲間のも）へ移動。ベッドのまわりの光の円の中にいる全員（仲間・恐竜も）が5秒後にいっしょに移動し、持ち物と装備はこのベッドの足元の荷物袋に残ります。クールタイムなし</div>`; }
+      if (s.t === 'bed') h += `<div class="sumline dim">死んだ時にここで目覚められます（ベッドへのテレポートはできません。テレポートは右上の🌀から）</div>`; }
     if (s.t === 'torchstand') h += `<button data-a="toggleOn">${s.on ? '消す' : '点ける'}</button>`;
     if (s.t === 'lamp') h += `<div class="sumline">${G.build.powered(s) ? '⚡ 電気が来ています' : '⚠️ 電気が来ていません（30m以内に動いている発電機が必要）'}</div><button data-a="toggleOn">${s.on ? '💡 消す' : '💡 点ける'}</button>`;
     if (s.t === 'c4') h += `<div class="sumline">🧨 起爆装置を持って攻撃ボタンで爆発。取り壊すとC4が戻ります</div>`;
@@ -819,7 +837,7 @@ export class UI {
     if (G.game.invite === undefined && G.net.online) { G.game.invite = null; G.net.inviteCode(G.code, G.player.name).then(c => { G.game.invite = c; if (this.open && this.open.kind === 'menu') this.render(); }).catch(() => { }); }
     h += `<div class="ctitle">ノート・パーティー</div><div class="mrow"><button data-a="goPanel" data-k="journal">${pict('m_note')} エクスプローラーノート</button><button data-a="goPanel" data-k="party">${pict('m_party')} パーティー・チャット</button></div>`;
     h += `<div class="ctitle">キャラクター</div><button data-a="look">👤 見た目を変更</button>`;
-    h += `<div class="ctitle">操作</div><button data-a="layout">🎮 ボタン配置・サイズを調整</button>`;
+    h += `<div class="ctitle">操作</div><button data-a="layout">🎮 ボタン配置・サイズを調整</button><button data-a="keys">⌨️ パソコンのキー操作</button>`;
     h += `<div class="ctitle">引き継ぎコード</div><div class="code big">${fmtCode(G.code)} <button data-a="copy" data-v="${fmtCode(G.code)}" class="mini">コピー</button></div><div class="sumline">別の端末で「引き継ぎコードで復元」に入力すると続きから遊べます。他人に教えないでください。</div>`;
     h += `<div class="sumline">${net.online ? '🟢 オンライン（Firebase同期中）' : '🟠 オフライン（この端末のみに保存）' + (net.lastErr ? '<br><small>' + esc(net.lastErr) + '</small>' : '')}</div>`;
     h += `<div class="row"><span>名前：${esc(G.player.name)}</span><button data-a="rename" class="mini">変更</button></div>`;
@@ -828,7 +846,7 @@ export class UI {
       h += `<div class="ctitle">動作の記録（固まった時）</div><div class="sumline">${L.length ? L.map(esc).join('<br>') : 'まだ記録はありません（0.12秒以上止まった時に記録）'}<br><small class="dim">${esc(info)}</small></div>${L.length ? `<button data-a="copy" data-v="${esc([info, ...L].join(' / '))}" class="mini">記録をコピー</button>` : ''}`; } // v10.1
     h += `<div class="rb"><button data-a="help">❓ 遊び方・操作</button><button data-a="fullscreen">⛶ 全画面</button><button data-a="saveQuit" class="danger">💾 セーブしてタイトルへ</button></div></div><div class="col right">`;
     h += `<div class="ctitle">設定</div><div class="setrow">視点感度 ${opt('sens', [[0.5, '低'], [1, '中'], [1.6, '高'], [2.4, '最高']])}</div><div class="setrow">カメラ距離 ${opt('view', [[1, '近い'], [3, '普通'], [5, '遠い']])}</div><div class="setrow">視野角 ${opt('fov', [[60, '60'], [70, '70'], [85, '85']])}</div><div class="setrow">視点 ${opt('fpv', [[true, '一人称'], [false, '三人称']])}<small class="dim"> （V キー/📷でも切替）</small></div><div class="setrow">画質 ${opt('quality', [[0, '低'], [1, '中'], [2, '高']])}</div><div class="setrow">🪶 軽量化モード ${opt('lite', [[false, 'OFF'], [true, 'ON']])}</div><div class="sumline dim">軽量化モード：解像度・描画距離を下げ、影・足元の草・鳥や蛍などの演出を省略して動きを軽くします（再読み込みで反映）</div><div class="setrow">他のアプリの音楽と同時再生 ${opt('mix', [[true, 'ON'], [false, 'OFF']])}</div><div class="sumline dim">ON：Spotifyなどを流したままゲームの音も鳴ります（iPhoneはマナーモード中はゲーム音が消えます）</div><div class="setrow">音量 ${opt('sound', [[0, 'OFF'], [0.3, '小'], [0.6, '中'], [1, '大']])}</div><div class="setrow">上下反転 ${opt('invert', [[false, 'OFF'], [true, 'ON']])}</div>`;
-    h += `<div class="sumline dim">${G.day}日目　バージョン v8</div></div></div>`; return h;
+    h += `<div class="sumline dim">${G.day}日目　バージョン v11.8</div></div></div>`; return h;
   }
   // ---------- HUD ----------
   buildHotbar() { const hb = $('#hotbar'); hb.innerHTML = Array.from({ length: 10 }, (_, i) => `<div class="hs" data-hot="${i}"><span class="k">${(i + 1) % 10}</span><span class="ic"></span><span class="q"></span><i class="dur"></i></div>`).join(''); }
@@ -1003,4 +1021,4 @@ const HELP = `<div class="help"><h2>❓ 遊び方</h2>
 <p><b>ボス</b>：洞窟の奥のアーティファクト＋強い恐竜の戦利品をオベリスクに捧げると守護者戦（最大20体の恐竜と転送）。</p>
 <h3>操作（PC）</h3><p>WASD移動 / マウス視点 / 左クリック攻撃・使用 / E アクション / Space ジャンプ / Shift ダッシュ / C しゃがみ / 1〜0 ホットバー / R 弾薬切替 / Q 建築回転 / G 手持ちを捨てる / I インベントリ / M 地図 / J ノート / P パーティー / Enter チャット / V 一人称切替 / B・中クリック ピン（地図をクリックでも） / Enter チャット / Esc メニュー</p>
 <h3>操作（スマホ・横画面）</h3><p>左側ドラッグ：移動（奥まで倒すとダッシュ） / 右側ドラッグ：視点 / ⚔️攻撃・使用（押しながらドラッグで照準） / ✋アクション / ⤴️ジャンプ / 🏃ダッシュ切替 / 🧎しゃがみ / 🎒インベントリ / 💬チャット / 📍ピン（照準の先や地図の場所に、仲間と共有する光の柱を立てる）</p>
-<button data-a="modalClose">閉じる</button><p><b>v11.3の新要素</b>：ベッド・TEKテレポーター・オベリスクの転送は、コンソールで行き先と<b>転送サイズ（小・中・大）</b>を選ぶと光のドームが現れ、<b>5秒のカウントダウン後に円の中の全員（仲間・テイムした恐竜も）</b>が転送されます。円から出ると転送されません。パソコンはマウスを動かすだけで視点が回ります（クリックで固定・Escで解除）。</p><p><b>v11の新要素</b>：仲間がいる時は体力0で<b>ダウン</b>（60秒以内に仲間がそばで✋/Eを長押しで蘇生）。<b>T／📣</b>を短く押すと照準の先の自分の恐竜を呼び戻し、長押しでその1体の命令ホイール。望遠鏡・双眼鏡で生き物のレベルや体力をのぞける。収納箱は3段まで積めて、種類ごとに取り出せる。島はまわりの海まで広がった（南は草原、北は雪山、西は第二の火山など。奥ほど危険）。作業台では、素材は作業台の中→足りない分は自分の持ち物から使い、みんなで同じ作業台を使える。シンプルベッドからほかのベッドへファストトラベル（体と恐竜だけ。持ち物は元のベッドに残る）。</p></div>`;
+<button data-a="modalClose">閉じる</button><p><b>v11.8：テレポート</b>：右上の🌀ボタン（PCはO）で、目覚める場所の番号（1〜8）と方角（東西南北）を選ぶと、その場所から見てその方角の少し先へ転送できます。あなたのまわりに光の円が出て、円の中で30秒待つと、円の中の仲間とテイムした恐竜もいっしょに移動します。空中では使えません。ベッドへのテレポートはできません（死んだ時はベッドで目覚められます）。</p><p><b>v11.3の新要素</b>：オベリスクの転送は、コンソールで行き先と<b>転送サイズ（小・中・大）</b>を選ぶと光のドームが現れ、<b>5秒のカウントダウン後に円の中の全員（仲間・テイムした恐竜も）</b>が転送されます。円から出ると転送されません。パソコンはマウスを動かすだけで視点が回ります（クリックで固定・Escで解除）。</p><p><b>v11の新要素</b>：仲間がいる時は体力0で<b>ダウン</b>（60秒以内に仲間がそばで✋/Eを長押しで蘇生）。<b>T／📣</b>を短く押すと照準の先の自分の恐竜を呼び戻し、長押しでその1体の命令ホイール。望遠鏡・双眼鏡で生き物のレベルや体力をのぞける。収納箱は3段まで積めて、種類ごとに取り出せる。島はまわりの海まで広がった（南は草原、北は雪山、西は第二の火山など。奥ほど危険）。作業台では、素材は作業台の中→足りない分は自分の持ち物から使い、みんなで同じ作業台を使える。シンプルベッドからほかのベッドへファストトラベル（体と恐竜だけ。持ち物は元のベッドに残る）。</p></div>`;
