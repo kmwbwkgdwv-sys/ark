@@ -12,6 +12,9 @@ import { withDetail } from './engine/geom.js';
 
 const WALLK = ['wall', 'doorframe', 'window'];
 const STATION_T = { campfire: 'campfire', mortar: 'mortar', cookpot: 'cookpot', forge: 'forge', smithy: 'smithy', fab: 'fab' };
+// v12.2：恐竜に壊されない建物（ベッド・寝袋・収納箱）。置いた時に pfw（protectedFromWild）を付けて保存・同期。古い建物も種類で判定
+export const WILDPROOF = new Set(['bed', 'bag', 'box_s', 'box_l', 'fridge', 'vault']);
+export const isWildProof = (s) => !!s && (!!s.pfw || WILDPROOF.has(s.t));
 export const CONTAINER = { box_s: 25, box_l: 60, campfire: 8, mortar: 30, cookpot: 20, forge: 30, smithy: 60, fab: 60, bin: 20, fridge: 40, compost: 12, crop: 10, trough: 40, igrill: 60, gen: 10, iforge: 100, chem: 60, turret: 20, replicator: 120, tekport: 10 };
 // v11：電気。発電機のまわり30mの電気機器はガソリンなしで動く（配線は自動）。NEEDPOW は電気がないと動かない
 export const ELEC = new Set(['fridge', 'fab', 'ac', 'lamp', 'iforge', 'chem', 'turret', 'igrill']);
@@ -192,11 +195,11 @@ export class Build {
         ids.forEach((id, k) => { const m = this.itemDropMesh(R, id); if (!m) return; const a = (d.ry || 0) + k * 2.1, r = k ? 0.32 : 0; m4Compose(this.mat, d.x + Math.cos(a) * r, d.y + 0.005, d.z + Math.sin(a) * r, 0, (d.ry || 0) + k * 1.3, 0, 1); R.draw(m, this.mat); });
         if (ids.length) continue; }
       m4Compose(this.mat, d.x, d.y, d.z, 0, (d.ry || 0), 0, d.kind === 'item' ? 0.7 : 1);
-      R.draw(this.dropMesh[d.kind] || this.dropMesh.item, this.mat, d.kind === 'supply' ? { tint: hexToRgb(d.col || 0xffffff).map(c => 0.6 + c * 0.4) } : null);
-      const bc = d.kind === 'bag' ? 0x38ff6a : d.kind === 'stash' ? 0x6ab8ff : d.kind === 'supply' ? d.col || 0xffffff : d.kind === 'loot' ? 0xffc83a : null;
+      R.draw(this.dropMesh[d.kind === 'chest' ? 'stash' : d.kind] || this.dropMesh.item, this.mat, d.kind === 'supply' ? { tint: hexToRgb(d.col || 0xffffff).map(c => 0.6 + c * 0.4) } : null);
+      const bc = d.kind === 'bag' ? 0x38ff6a : d.kind === 'stash' ? 0x6ab8ff : d.kind === 'supply' ? d.col || 0xffffff : d.kind === 'loot' ? 0xffc83a : d.kind === 'chest' ? 0xffa64a : null; // v12.2：収納箱の中身はオレンジの光の柱
       if (bc != null) {
         if (!this.dropMesh.beam[bc]) this.dropMesh.beam[bc] = R.mesh(buildMisc('beam', bc));
-        if (d.kind === 'bag') { // 遺体バッグ：脈打つ緑の光の柱（芯＋ぼんやりした外側）
+        if (d.kind === 'bag' || d.kind === 'chest') { // 遺体バッグ・収納箱の中身：脈打つ緑の光の柱（芯＋ぼんやりした外側）
           const pu = 0.75 + 0.25 * Math.sin(G.t * 3 + d.x);
           m4Compose(this.mat, d.x, d.y, d.z, 0, 0, 0, 0.32, 1, 0.32); R.draw(this.dropMesh.beam[bc], this.mat, { alpha: 0.42 * pu, add: true });
           m4Compose(this.mat, d.x, d.y, d.z, 0, 0, 0, 1.3, 1, 1.3); R.draw(this.dropMesh.beam[bc], this.mat, { alpha: 0.13 * pu, add: true });
@@ -297,24 +300,25 @@ export class Build {
       if (partOf(t) === 'door') G.game.netStruct(id, { t, x: w.x, y: w.y, z: w.z, r: w.r, hp: mat ? MATS[mat].hp : 600, pt: G.game.now(), by: G.code });
       pl.addXp(1.5); G.game.saveSoon(); G.audio && G.audio.play('build'); G.ui.notify(partOf(t) === 'door' ? '🚪 壁をドアにした（✋／Eで開け閉め）' : '🚪 壁を出入口にした'); return; }
     const d = { t, x: +g.x.toFixed(3), y: +g.y.toFixed(3), z: +g.z.toFixed(3), r: +g.r.toFixed(4), hp: mat ? MATS[mat].hp : 600, pt: G.game.now(), by: G.code };
-    if (CONTAINER[t]) d.inv = []; if (t === 'lamp') d.on = true;
+    if (CONTAINER[t]) d.inv = []; if (t === 'lamp') d.on = true; if (WILDPROOF.has(t)) d.pfw = 1;
     if (t === 'bag' || t === 'bed') d.name = `${G.player.name}の${t === 'bag' ? '寝袋' : 'ベッド'}`; if (t === 'tekport') d.name = `${G.player.name}のテレポーター${[...this.st.values()].filter(q => q.t === 'tekport').length + 1}`;
     Inv.removeStack(pl.inv, st.u, 1); G.game.netStruct(id, d); pl.addXp(1.5); G.game.saveSoon(); G.audio && G.audio.play('build');
   }
   demolish(id) {
     const s = this.st.get(id); if (!s) return; const r = RECIPES.find(x => x.out === 'st_' + s.t); if (s.t === 'c4') G.player.give('c4', 1);
     if (r) { for (const [k, q] of Object.entries(r.req)) { const n = Math.floor(q * 0.5); if (n > 0) G.player.give(k, n); } }
-    if (s.inv && s.inv.length) this.dropItems(s.x, s.y, s.z, s.inv, 'item');
+    if (s.inv && s.inv.length) this.scatterItems(s.x, s.y, s.z, s.inv); // v12.2：中身はまわりに散らばる（消えない）
     this.settleAbove(s); G.game.netStructRemove(id); G.audio && G.audio.play('break');
   }
-  damage(id, dmg, size) {
-    const s = this.st.get(id); if (!s) return; const mat = matOf(s.t); const tier = mat ? MATS[mat].tier : 0;
+  damage(id, dmg, size, src = null) {
+    const s = this.st.get(id); if (!s || s._gone) return; if ((src === 'wild' || src === 'dino') && isWildProof(s)) return; // v12.2：ベッド・寝袋・収納箱は恐竜（野生も味方も）では壊れない
+    const mat = matOf(s.t); const tier = mat ? MATS[mat].tier : 0;
     const canHurt = tier === 0 || (tier === 1 && size > 0.9) || (tier === 2 && size > 2.0) || (tier === 3 && size > 4.5);
-    if (!canHurt) return; s.hp -= dmg; if (s.hp <= 0) { this.settleAbove(s); G.game.netStructRemove(id); G.game.broadcastNote(`🏚️ ${structName(s.t)} が破壊された`, s.x, s.z); } else G.game.netStructUpdate(id, { hp: Math.round(s.hp) });
+    if (!canHurt) return; s.hp -= dmg; if (s.hp <= 0) { s._gone = true; if (s.inv && s.inv.length) this.scatterItems(s.x, s.y, s.z, s.inv); this.settleAbove(s); G.game.netStructRemove(id); G.game.broadcastNote(`🏚️ ${structName(s.t)} が破壊された`, s.x, s.z); } else G.game.netStructUpdate(id, { hp: Math.round(s.hp) });
   }
   blockingStruct(c, tp) {
     const dx = tp.x - c.x, dz = tp.z - c.z, l = Math.hypot(dx, dz) || 1; const x = c.x + dx / l * 3, z = c.z + dz / l * 3;
-    let best = null, bd = 6; for (const [id, s] of this.near(x, z, 4)) { const p = partOf(s.t); if (p === 'found' || p === 'ceil') continue; const d = Math.hypot(s.x - x, s.z - z); if (d < bd) { bd = d; best = id; } } return best;
+    let best = null, bd = 6; for (const [id, s] of this.near(x, z, 4)) { const p = partOf(s.t); if (p === 'found' || p === 'ceil' || isWildProof(s)) continue; /* ベッド・収納箱は狙わない */ const d = Math.hypot(s.x - x, s.z - z); if (d < bd) { bd = d; best = id; } } return best;
   }
   toggleDoor(id) { const s = this.st.get(id); if (!s) return; G.game.netStructUpdate(id, { open: !s.open }); G.audio && G.audio.play('door'); }
   // ---------- ステーション ----------
@@ -332,6 +336,7 @@ export class Build {
   hostCraftReq(e) {
     const s = this.st.get(e.id), r = RECIPES[e.ri], paid = e.paid || {}, refund = (o) => { const list = Object.entries(o).filter(([, q]) => q > 0); if (!list.length) return; if (e.from === G.code) for (const [id, q] of list) G.player.give(id, q); else G.game.sendTo(e.from, { t: 'refund', items: o }); };
     if (!s || !r || !stationMatch(s.t, r)) { refund(paid); return; }
+    { const stt = this.stationState(s); if (!stt.run) { refund(paid); const m = `⏸ 設備が止まっているので作れない：${stt.why}`; if (e.from === G.code) G.ui.notify(m); else G.game.sendTo(e.from, { t: 'note', m }); return; } } // v12.2：燃料・電気が動いている時だけ
     let n = Math.max(0, Math.min(99, e.n | 0)); for (const [id, q] of Object.entries(r.req)) n = Math.min(n, Math.floor((Inv.count(s.inv, id) + (paid[id] || 0)) / q));
     const back = { ...paid };
     if (n > 0) for (const [id, q] of Object.entries(r.req)) { const need = q * n, fromSt = Math.min(need, Inv.count(s.inv, id)), fromP = need - fromSt; if (fromSt) Inv.removeItem(s.inv, id, fromSt); back[id] = (back[id] || 0) - fromP; }
@@ -444,14 +449,21 @@ export class Build {
     if (!best) return false; const d = this.drops.get(best); for (const st of stacks) Inv.addStack(d.items, st);
     d.exp = Math.max(d.exp || 0, G.game.now() + 600000); d.bump = G.game.now(); G.net.db.update(G.net.wp('drops/' + best), { items: Inv.serialize(d.items), exp: d.exp, bump: d.bump }); G.audio && G.audio.play('pickup', 0.6); return true;
   }
+  // v12.2：収納箱が壊れた・解体された時、中身を消さずにまわり（1.5〜3m）へ散らばらせる（30分残る）。20枠以上はまとめて回収できる光る袋も
+  scatterItems(x, y, z, stacks) {
+    const list = stacks.filter(s => s && s.q > 0); if (!list.length) return; const LIFE = 1800000;
+    const loose = list.length >= 20 ? list.slice(0, 6) : list, rest = list.length >= 20 ? list.slice(6) : [], n = loose.length;
+    loose.forEach((st, i) => { const a = (i / n) * Math.PI * 2 + rnd(-0.3, 0.3), r = rnd(1.5, 3); this.dropItems(x + Math.sin(a) * r, y + 0.2, z + Math.cos(a) * r, [st], 'item', '', '', { from: [x, y + 1.1, z], life: LIFE }); });
+    if (rest.length) this.dropItems(x, y + 0.2, z, rest, 'chest', '収納箱の中身', '', { from: [x, y + 1.3, z], life: LIFE });
+  }
   dropItems(x, y, z, stacks, kind = 'item', name = '', owner = '', o = null) {
     const isEgg = (s) => kind !== 'nest' && (s.id === 'fegg' || (item(s.id) || {}).fert); const eggs = stacks.filter(isEgg); const rest = stacks.filter(s => !isEgg(s));
     for (const e of eggs) if (e.x) { G.game.placeEgg({ ...e.x, owner: e.x.owner || G.code, x, y: G.player.groundAt(x, z, y + 1), z }); if (e.x.size === 'l' && SPECIES_INCUB(e.x.sp)) G.ui.notify(`${item(e.id).n}を置いた：80〜90℃で孵化します（焚き火10〜15個かエアコンで囲む）`); }
     if (!rest.length) return;
     const id = 'd' + uid(9); const gy = Math.max(G.world.groundH(x, z), this.groundAt(x, z, y + 0.5));
-    const life = kind === 'bag' ? 1800000 : kind === 'stash' ? 6 * 3600000 : kind === 'supply' ? 900000 : kind === 'nest' ? 1200000 : 600000;
+    const life = o && o.life ? o.life : kind === 'bag' ? 1800000 : kind === 'stash' ? 6 * 3600000 : kind === 'supply' ? 900000 : kind === 'nest' ? 1200000 : 600000;
     // v9：落とした瞬間は手元（や死んだ場所の少し上）から重力で落ちて、地面で小さく跳ねる（見た目だけ。位置は最初から着地点）
-    const from = o && o.from ? { fx: +o.from[0].toFixed(2), fy: +o.from[1].toFixed(2), fz: +o.from[2].toFixed(2) } : kind === 'bag' || kind === 'stash' || kind === 'item' || kind === 'loot' ? { fx: +x.toFixed(2), fy: +(gy + 1.3).toFixed(2), fz: +z.toFixed(2) } : {};
+    const from = o && o.from ? { fx: +o.from[0].toFixed(2), fy: +o.from[1].toFixed(2), fz: +o.from[2].toFixed(2) } : kind === 'bag' || kind === 'chest' || kind === 'stash' || kind === 'item' || kind === 'loot' ? { fx: +x.toFixed(2), fy: +(gy + 1.3).toFixed(2), fz: +z.toFixed(2) } : {};
     G.game.netDrop(id, { x: +x.toFixed(2), y: +gy.toFixed(2), z: +z.toFixed(2), kind, name, ...(owner ? { own: owner } : {}), items: Inv.serialize(rest), exp: G.game.now() + life, ry: Math.random() * 6, t0: G.game.now(), ...from, ...(o && o.lay && !eggs.length ? { lay: o.lay } : {}) });
   }
 }

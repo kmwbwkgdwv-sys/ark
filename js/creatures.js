@@ -103,7 +103,7 @@ export class Creatures {
     const rf = area === 's' ? (bk.startsWith('abyss') ? 5 : this.rankAt(x, z)) : 3;
     if (area === 's') opts = opts.map(([k, w]) => [k, w * this.rankWeight(k, rf)]).filter(o => o[1] > 0.001);
     // v9：拠点のまわり（建物から25m以内）には、敵対する恐竜は新しく湧かない
-    if (safe) opts = opts.filter(([k]) => { const t = SPECIES[k].temper; return t !== 'aggressive' && t !== 'territorial'; });
+    if (safe) opts = opts.filter(([k]) => { const t = SPECIES[k].temper; return t !== 'aggressive' && t !== 'territorial' && SPECIES[k].diet !== 'carn'; }); // v12.2：拠点（建物から30m）には肉食も湧かない
     // v9：夜は肉食・夜行性の生き物が少し出やすい（視界の悪さと合わせて夜の緊張感）
     const nt = G.game && G.game.night || 0; if (nt > 0.55 && area === 's') opts = opts.map(([k, w]) => { const S = SPECIES[k]; return [k, w * (NOCT.has(k) ? 2 : S.diet === 'carn' && S.temper === 'aggressive' ? 1.45 : 1)]; });
     if (!opts.length) return 0; let tot = 0; for (const o of opts) tot += o[1]; let r = Math.random() * tot, sp = opts[0][0];
@@ -275,7 +275,7 @@ export class Creatures {
   }
   // ---------- ホスト：更新 ----------
   updateHost(dt) {
-    const players = G.game.playerPositions(); const now = G.game.now();
+    const players = G.game.playerPositions(); const now = G.game.now(); this._pls = players; this.protTick(); // v12.2
     for (const c of [...this.list.values()]) {
       if (c.remoteRide) { if (c.fireT > 0) this.breathTick(c, dt); continue; } // v12.1：ほかの人が乗っているワイバーンのブレス
       let near = false; for (const p of players) { const d = Math.abs(p.x - c.x) + Math.abs(p.z - c.z); if (d < 380) { near = true; break; } }
@@ -442,6 +442,27 @@ export class Creatures {
   birth(mo) { const d = mo.pf; if (!d) return; mo.pf = null; this.hatch({ ...d, x: mo.x + 1, y: mo.y, z: mo.z + 1 }); }
   // ---------- AI ----------
   // 索敵：生き物ごとの気づく距離。しゃがむ・背後から近づくと気づかれにくい。近さと相手の弱り具合で獲物を選ぶ
+  // ===== v12.2：拠点待機保護（ホストが全員の位置を見て判断） =====
+  // 守られる：乗られていない・ついて来ていない・自分から野生に手を出していない・45m以内に仲間（プレイヤー）が一人もいない
+  tameProtected(o) {
+    if (!o || !o.tamed || o.dead) return false; if (o.rider || o.remoteRide || o.carriedBy || o.cmd === 'follow' || o.cmd === 'shoulder' || o.atkOrder) return false; if (o.provU > G.t) return false;
+    for (const p of this._pls || G.game.playerPositions()) { if (p.dead) continue; const dx = p.x - o.x, dz = p.z - o.z; if (Math.abs(dx) < 45 && Math.abs(dz) < 45 && dx * dx + dz * dz < 2025) return false; }
+    return true;
+  }
+  canTargetTame(c, o) { return !o.tamed || c.provU > G.t || !this.tameProtected(o); }
+  // 野生が通る時は、留守番中の恐竜とベッドを少し迂回して歩く（すり抜けたり、上に乗って引っかかったりしない）
+  protTick() {
+    if (this._psT && G.t - this._psT < 0.5) return; this._psT = G.t; const sp = this.protSpots = [];
+    for (const o of this.list.values()) if (o.tamed && !o.dead && o.area === 's' && this.tameProtected(o)) sp.push({ x: o.x, z: o.z, r: sx(o).r * this.scaleOf(o) + 2, id: o.id });
+    for (const s of G.build.st.values()) if (s.t === 'bed' || s.t === 'bag') sp.push({ x: s.x, z: s.z, r: 1.4, id: null });
+  }
+  avoidSpots(c, tx, tz, scale) {
+    const mr = sx(c).r * scale; let ax = 0, az = 0;
+    for (const p of this.protSpots) { if (c.target && p.id && c.target.id === p.id) continue; const dx = c.x - p.x, dz = c.z - p.z, R = p.r + mr + 2.5; if (Math.abs(dx) > R + 8 || Math.abs(dz) > R + 8) continue; const d = Math.hypot(dx, dz) || 0.01; if (d > R + 8) continue;
+      const w = clamp((R + 8 - d) / 8, 0, 1.5) * (d < R ? 2.2 : 1); ax += dx / d * w; az += dz / d * w;
+      if (c.goal) { const gd = Math.hypot(c.goal.x - p.x, c.goal.z - p.z); if (gd < R) { const k = (R + 1) / (gd || 0.01); c.goal = { x: p.x + (c.goal.x - p.x) * k, z: p.z + (c.goal.z - p.z) * k }; } } }
+    if (!ax && !az) return null; const vx = tx - c.x, vz = tz - c.z, L = Math.hypot(vx, vz) || 1; return [c.x + vx / L * 6 + ax * 6, c.z + vz / L * 6 + az * 6];
+  }
   nearestPlayerTarget(c, range) {
     let best = null, bs = 1e9; const s = sx(c), fx = Math.sin(c.ry || 0), fz = Math.cos(c.ry || 0);
     for (const p of G.game.playerPositions()) {
@@ -469,7 +490,7 @@ export class Creatures {
       // 攻撃性
       if (c.target) { const tp = this.targetPos(c.target); if (!tp || (tp.c && tp.c.tamed && !c.boss) || Math.hypot(tp.x - c.x, tp.z - c.z) > (c.atkOrder || c.defending ? 160 : 60)) { c.target = null; c.defending = false; }
         else if (c.cmd === 'stay' && c.home && !c.atkOrder && Math.hypot(c.x - c.home.x, c.z - c.home.z) > 40) c.target = null; } // v9：「ここで待て」中の反撃は待機位置から40mまで
-      if (!c.target && c.aggr === 'aggressive') { let best = null, bd = 18; for (const o of this.list.values()) { if (o.tamed || o.dead || o.ko || o.area !== c.area) continue; const d = Math.hypot(o.x - c.x, o.z - c.z); if (d < bd && (sx(o).temper === 'aggressive' || o.boss)) { bd = d; best = o; } } if (best) c.target = { k: 'c', id: best.id }; }
+      if (!c.target && c.aggr === 'aggressive' && !this.tameProtected(c)) { let best = null, bd = 18; /* v12.2：仲間が近くにいない留守番中は、自分からは野生にけんかを売らない */ for (const o of this.list.values()) { if (o.tamed || o.dead || o.ko || o.area !== c.area) continue; const d = Math.hypot(o.x - c.x, o.z - c.z); if (d < bd && (sx(o).temper === 'aggressive' || o.boss)) { bd = d; best = o; } } if (best) c.target = { k: 'c', id: best.id }; }
       if (!c.target) c.atkOrder = false;
       if (c.aggr === 'passive' && !c.atkOrder) c.target = null;
       if (c.target) { c.state = 'chase'; return; }
@@ -494,6 +515,9 @@ export class Creatures {
         if (c.lostT > 4) { c.rage = 0; c.calmT = null; c.lostT = 5; if (!this.shookT || G.t - this.shookT > 5) { this.shookT = G.t; G.game.sendTo(c.target.id, { t: 'note', m: `🐉 ${s.n}を振り切った！（${far ? '引き離した' : hid ? '岩陰に隠れた' : '拠点に逃げ込んだ'}）` }); } } }
       if (tp && !wyChase) { const d = Math.hypot(tp.x - c.x, tp.z - c.z), far = d > Math.max(40, (16 + s.r * 5) * 2.2), wet = !s.swim && !s.amph && !s.fly && G.world.terrainH(tp.x, tp.z) < -2.5, high = !s.fly && (tp.y || 0) - c.y > 6 + s.h * 0.5;
         c.lostT = (far || wet || high) && !(c.rage > 0) ? (c.lostT || 0) + (c.vr || c.abyss ? 0.12 : 0.3) : 0; }
+      // v12.2：拠点待機保護：仲間が誰も近く（45m）にいない留守番中の恐竜は狙わない（先に手を出された時は別）
+      if (c.target.k === 'c') { const o = this.get(c.target.id); if (o && o.tamed && !this.canTargetTame(c, o)) { c.target = null; c.hadTarget = false; c.warnT = 0; c.warnOn = false; c.state = 'wander'; c.goal = null; } }
+      if (!c.target) { /* 留守番の恐竜から離れる */ } else
       // v12：20〜30秒追っても一度も攻撃が届かなければ、あきらめて縄張りへ戻る（しばらくは近くでないと狙わない）
       if (tp && !s.boss && !(c.rage > 0) && c.lostT <= 4) { c.huntT = (c.huntT || 0) + 0.3; if (c.huntT > (c.giveAt || 25) && G.t - (c.hitAt ?? -99) > 12) { const who = c.target; c.target = null; c.hadTarget = false; c.huntT = 0; c.tiredT = 30; c.chaseT = 0; c.lostT = 0; c.state = 'return'; c.goal = { ...c.home };
         if (who.k === 'p' && Math.hypot(tp.x - c.x, tp.z - c.z) < 90) G.game.sendTo(who.id, { t: 'note', m: `😮‍💨 ${s.n}は追うのをあきらめた` }); else if (who.k === 'c') { const o = this.get(who.id); if (o && o.tamed && o.rider && Math.hypot(tp.x - c.x, tp.z - c.z) < 90) G.game.sendTo(o.rider, { t: 'note', m: `😮‍💨 ${s.n}は追うのをあきらめた` }); } } }
@@ -515,7 +539,7 @@ export class Creatures {
     }
     if (s.temper === 'aggressive' && !c.target) { c.target = this.nearestPlayerTarget(c, (16 + s.r * 5 + (c.alpha ? 15 : 0) + (c.packLead ? 8 : 0)) * hungerMul * (c.tiredT > 0 ? 0.3 : 1) * nightMul * (c.vr || c.abyss ? 1.9 : 1));
       // 肉食の野生恐竜は他の恐竜（テイム済みも）を狩る（満腹のあいだは狩らない）
-      if (!c.target && s.diet === 'carn' && !(c.fedT > 0) && !(c.tiredT > 0) && Math.random() < (0.03 + 0.2 * (c.hunger ?? 0.5)) * nightMul) { let best = null, bd = 26 + s.r * 4; for (const o of this.list.values()) { if (o === c || o.dead || o.ko || o.area !== c.area || o.sp === c.sp || o.boss) continue; const os = sx(o); if (!(o.tamed || (os.diet === 'herb' && os.r * this.scaleOf(o) < s.r * this.scaleOf(c) * 1.4) || (os.diet === 'carn' && os.r * this.scaleOf(o) < s.r * this.scaleOf(c) * 0.6))) continue; const d = Math.hypot(o.x - c.x, o.z - c.z); if (d < bd) { bd = d; best = o; } } if (best) c.target = { k: 'c', id: best.id }; } }
+      if (!c.target && s.diet === 'carn' && !(c.fedT > 0) && !(c.tiredT > 0) && Math.random() < (0.03 + 0.2 * (c.hunger ?? 0.5)) * nightMul) { let best = null, bd = 26 + s.r * 4; for (const o of this.list.values()) { if (o === c || o.dead || o.ko || o.area !== c.area || o.sp === c.sp || o.boss || (o.tamed && !this.canTargetTame(c, o))) continue; const os = sx(o); if (!(o.tamed || (os.diet === 'herb' && os.r * this.scaleOf(o) < s.r * this.scaleOf(c) * 1.4) || (os.diet === 'carn' && os.r * this.scaleOf(o) < s.r * this.scaleOf(c) * 0.6))) continue; const d = Math.hypot(o.x - c.x, o.z - c.z); if (d < bd) { bd = d; best = o; } } if (best) c.target = { k: 'c', id: best.id }; } }
     if (s.temper === 'territorial' && !c.target) { for (const p of players) { if (p.area !== c.area || p.dead) continue; if (Math.hypot(p.x - c.x, p.z - c.z) < 5 + s.r * 2) { c.target = p.mt ? { k: 'c', id: p.mt } : { k: 'p', id: p.code }; c.calmT = 10; break; } } }
     if (c.calmT != null) { c.calmT -= 0.3; if (c.calmT <= 0) { c.calmT = null; c.target = null; } }
     if (c.target) { if (!c.hadTarget && !c.tamed && !(c.roarT > 0)) this.startWarn(c); c.hadTarget = true; c.state = 'chase'; return; } // v12：見つけたら必ず威嚇してから襲う
@@ -563,7 +587,7 @@ export class Creatures {
           if (CHARGE.has(c.sp) && !c.tamed && d > 6 && d < 16 && c.atkCd <= 0 && !(c.chargeCd > G.t) && !(c.leapT > G.t) && rel < 0.4 && Math.random() < dt * 0.9) this.startCharge(c, st, ang, d); // 角・頭突きの突進
         }
         // 構造物に阻まれたら壊す
-        if (c.stuckT > 1.5 && !c.tamed) { const sid = G.build.blockingStruct(c, tp); if (sid) G.build.damage(sid, s.me * st.me * 2, s.r * scale); c.stuckT = 0; }
+        if (c.stuckT > 1.5 && !c.tamed) { const sid = G.build.blockingStruct(c, tp); if (sid) G.build.damage(sid, s.me * st.me * 2, s.r * scale, 'wild'); c.stuckT = 0; }
       }
     } else if (c.state === 'flee') { const f = c.fleeFrom || c.home; const dx = c.x - f.x, dz = c.z - f.z, l = Math.hypot(dx, dz) || 1; tx = c.x + dx / l * 10; tz = c.z + dz / l * 10; spd = s.spd[1] * st.sp; if (!this.okPos(c, tx, tz)) { tx = c.x - dz / l * 10; tz = c.z + dx / l * 10; } }
     else if ((c.state === 'wander' || c.state === 'walk' || c.state === 'run' || c.state === 'return') && c.goal) { tx = c.goal.x; tz = c.goal.z; spd = c.state === 'run' || c.state === 'return' ? s.spd[1] * 0.75 * st.sp : s.spd[0] * st.sp * (c.fedT > 0 && !c.tamed ? 0.75 : 1); if (Math.hypot(tx - c.x, tz - c.z) < 1.5) { c.goal = null; if (c.state !== 'return') c.state = 'idle'; else c.state = 'idle'; spd = 0; } }
@@ -576,6 +600,7 @@ export class Creatures {
       if (c.exh && c.st >= st.st * (s.fly ? 0.7 : 0.35)) c.exh = false;
       if (c.exh) { spd = Math.min(spd, s.spd[0] * st.sp); if (s.fly) { c.flying = false; wantY = null; } }
     }
+    if (!c.tamed && tx != null && this.protSpots && this.protSpots.length && c.area === 's') { const av = this.avoidSpots(c, tx, tz, scale); if (av) { tx = av[0]; tz = av[1]; } } // v12.2：留守番の恐竜・ベッドを迂回
     spd *= spdMul(c); if (c.leapT > G.t) { spd = c.leapSpd; tx = null; } // 水辺のスピノ・飛びかかり・突進
     if (c.bolaT > 0 || c.roarT > 0.3 || c.sleeping || c.stunU > G.t) spd = 0;
     if (c.tamed && c.invW) spd *= weightMul(c.invW, st.wt); // v9：重いほど遅く、上限を超えると動けない
@@ -634,7 +659,7 @@ export class Creatures {
   }
   aoe(c, x, z, r, dmg, fx = null, tor = 0) {
     if (!c.tamed) for (const p of G.game.playerPositions()) if (!p.dead && !p.mt && p.area === c.area && Math.hypot(p.x - x, p.z - z) < r + 0.5) this.dealTo(c, { k: 'p', id: p.code }, dmg, tor, fx); // v12.1：味方のブレスで仲間は焼けない
-    for (const o of this.list.values()) if (o !== c && !o.dead && o.area === c.area && (c.tamed ? !o.tamed : (o.tamed || o.rider)) && Math.hypot(o.x - x, o.z - z) < r + sx(o).r * this.scaleOf(o)) this.damage(o, dmg, 0, { cr: c.id });
+    for (const o of this.list.values()) if (o !== c && !o.dead && o.area === c.area && (c.tamed ? !o.tamed : (o.tamed || o.rider) && this.canTargetTame(c, o)) && Math.hypot(o.x - x, o.z - z) < r + sx(o).r * this.scaleOf(o)) this.damage(o, dmg, 0, { cr: c.id });
   }
   dealTo(c, t, dmg, tor, fx = null) {
     const s = sx(c); const nm = this.label(c);
@@ -764,6 +789,7 @@ export class Creatures {
     if (c.ko && c.tame) { c.tame.eff = Math.max(0.1, c.tame.eff - dmg / st.hp * 0.8); }
     if (tor && !c.alpha && (s.tameable || s.wyvern)) { c.tor += tor; if (!c.ko && c.tor >= st.tor && !c.tamed) { c.ko = true; c.tor = st.tor; c.tame = s.wyvern ? null : { prog: 0, eff: 1, eatT: 3, by: src.p }; c.target = null; c.state = 'ko'; c.vx = c.vz = 0; c.flying = false; G.game.broadcastNote(`💤 ${s.n}（Lv${c.lv}）が気絶した！ Eでテイム用の食料を入れよう`, c.x, c.z); } c.tor = Math.min(c.tor, st.tor * 1.05); }
     if (src.p) c.lastHitBy = src.p;
+    if (!c.tamed && (src.p || (src.cr && (this.get(src.cr) || {}).tamed))) { c.provU = G.t + 30; const a = src.cr && this.get(src.cr); if (a) a.provU = G.t + 30; } // v12.2：先に手を出された野生は、30秒は待機中の恐竜も狙える
     if (!c.ko) {
       if (c.tamed) {
         // テイム済み：受動以外は襲ってきた野生の恐竜に反撃。騎乗中なら飼い主が襲われた扱いで周りの仲間が助けに来る
@@ -847,7 +873,9 @@ export class Creatures {
   toggleGrab(f) {
     if (!CARRY[f.sp]) return;
     const guest = G.net.room && !G.net.isHost;
-    if (f.carry) { G.net.ev({ t: 'grab', id: f.id, rel: true, from: G.code }, (e) => this.applyGrab(e)); if (guest) f.carry = null; return; }
+    if (f.carry) { // v12.2：高い所（地面から15m以上）で味方を放す時は、もう一度押して確認（放された味方はパラシュートでゆっくり降りる）
+      const hg = f.y - G.world.groundH(f.x, f.z); if (f.carry.k === 'p' && hg > 15 && !(f.relAsk && G.t - f.relAsk < 1.8)) { f.relAsk = G.t; G.ui.notify(`⚠️ 高さ${Math.round(hg)}m：もう一度押すと放す（パラシュートでゆっくり降りる）`); return; }
+      f.relAsk = 0; G.net.ev({ t: 'grab', id: f.id, rel: true, from: G.code }, (e) => this.applyGrab(e)); if (guest) f.carry = null; return; }
     const cp = this.clawPos(f), reach = 3 + sx(f).r * this.scaleOf(f); let best = null, bd = reach;
     for (const o of this.list.values()) { if (o === f || o.dead || !this.canCarry(f, o)) continue; const so = sx(o), d = Math.hypot(o.x - cp.x, o.z - cp.z, (o.y + so.h * this.scaleOf(o) * 0.5 - cp.y) * 0.6); if (d < bd) { bd = d; best = { tk: 'c', tid: o.id }; } }
     for (const q of G.game.playerPositions()) { if (q.code === G.code || q.dead || q.mt) continue; const d = Math.hypot(q.x - cp.x, q.z - cp.z, (q.y + 0.9 - cp.y) * 0.6); if (d < bd) { bd = d; best = { tk: 'p', tid: q.code }; } }
@@ -856,7 +884,9 @@ export class Creatures {
   }
   applyGrab(e) {
     const f = this.get(e.id); if (!f) return;
-    if (e.rel) { const k = f.carry; f.carry = null; if (!k) return; if (k.k === 'c') { const o = this.get(k.id); if (o) { o.carriedBy = null; o.vy = 0; if (o.tamed) o.home = { x: o.x, z: o.z }; } } else G.game.sendTo(k.id, { t: 'dropped' }); G.game.sendTo(e.from, { t: 'note', m: '🦅 放した' }); return; }
+    if (e.rel) { const k = f.carry; if (!k) return; if (e.self && !(k.k === 'p' && k.id === e.from)) return; f.carry = null; const para = f.y - G.world.groundH(f.x, f.z) > 6 ? 1 : 0;
+      if (k.k === 'c') { const o = this.get(k.id); if (o) { o.carriedBy = null; o.vy = 0; if (o.tamed) o.home = { x: o.x, z: o.z }; } } else if (!e.self) G.game.sendTo(k.id, { t: 'dropped', para });
+      if (e.self) { if (f.rider) G.game.sendTo(f.rider, { t: 'note', m: `🦅 ${G.game.nameOf(e.from)} が自分で降りた` }); } else G.game.sendTo(e.from, { t: 'note', m: '🦅 放した' }); return; }
     if (f.carry) return;
     if (e.tk === 'c') { const o = this.get(e.tid); if (!o || !this.canCarry(f, o)) return; f.carry = { k: 'c', id: o.id }; o.carriedBy = f.id; o.state = 'idle'; o.target = null; o.goal = null; G.game.sendTo(e.from, { t: 'note', m: `🦅 ${o.tamed ? o.name : sx(o).n} をつかんだ（もう一度で放す）` }); }
     else { f.carry = { k: 'p', id: e.tid }; G.game.sendTo(e.tid, { t: 'grabbed', by: f.id, n: f.name || sx(f).n }); G.game.sendTo(e.from, { t: 'note', m: `🦅 ${G.game.nameOf(e.tid)} をつかんだ（もう一度で放す）` }); }
@@ -1442,7 +1472,7 @@ export class Creatures {
 const M_BIPED = new Set(['biped', 'human', 'ape']);
 // アルファ（ARK風）：島に常に一定数いる強化個体。赤いオーラ・高い攻撃力・回復・群れのリーダー
 // 飛行恐竜がつかめる相手の大きさ（半径）
-export const CARRY = { ptera: 0.5, argent: 1.2, quetz: 1.3, pela: 0.35 }; // v12.1：アルゲンはアンキロサウルスくらいまで運べる // ×飛行生物の大きさ
+export const CARRY = { ptera: 0.5, argent: 1.2, quetz: 1.3, pela: 0.35, tape: 0.45, wyv_fire: 1.0, wyv_light: 1.0, wyv_poison: 1.0 }; // v12.1：アルゲンはアンキロサウルスくらいまで運べる。v12.2：タペヤラ・ワイバーンも（味方プレイヤーもつかめる） // ×飛行生物の大きさ
 // 恐竜の3Dモデル（メッシュ・骨・模様）を作る。ゲーム内とタイトル画面で共用（v8）
 export function creatureModel(R, sp, col, sad = false, detail = 1) {
   const r = withDetail(detail || 1, () => buildCreature(sp, col, { saddle: sad, herb: SPECIES[sp].diet === 'herb' })); const pt = PATTERN[sp];
@@ -1471,7 +1501,7 @@ const SP_RANK = { dodo: 1, parasaur: 1, trike: 1, ptera: 1, dilo: 1, galli: 1, l
   ovirap: 1, proto: 1, phiomia: 1, rhampho: 1, maia: 2, gastor: 2, pachyrh: 2, styraco: 2, chalico: 2, hyaeno: 2, troodon: 2, terator: 2, helico: 2, // v11.7
   cerato: 3, deinon: 3, dimetro: 3, saurope: 3, brachio: 3, acro: 4, andrew: 4, direbear: 4, krono: 4 };
 const DFOLD = [[0, 1.1, 0.5], [0, 1.5, -0.6]], PFOLD = [[0, 0.9, -0.9], [0, 1.2, 0]], BFOLD = [[0, 1.45, -0.15], [0, 1.5, 0.2]]; // 鳥は翼を背中に沿ってたたむ // 地上で翼をたたんだ形（ワイバーン／翼竜・鳥）
-const SPN = { min: 25, max: 130, near: 130, despawn: 180, safe: 25, per: 18, perLite: 15, ocean: 6, world: 80 }; // v9：湧きの範囲（m）と上限（v11.4：画質に合わせて spnCfg で広げる）
+const SPN = { min: 25, max: 130, near: 130, despawn: 180, safe: 30, per: 18, perLite: 15, ocean: 6, world: 80 }; // v9：湧きの範囲（m）と上限（v11.4：画質に合わせて spnCfg で広げる）
 function dangerOf(bk) { if (!bk) return 0; let d = 0; for (const k of bk.split('|')) d = Math.max(d, DANGER[k] ?? 1); return d; }
 // 振りかぶり→振り下ろし→戻しのキーフレーム（t:0〜1）。値は [肩の前後, 肩の開き, 肘, 胴のひねり, 胴の前傾]
 const SWING_K = [[0, 0, 0, 0, 0, 0], [0.36, -2.75, 0.25, -1.55, 0.42, -0.14], [0.47, -1.6, 0.1, -0.7, 0.05, 0.12], [0.56, -0.45, -0.15, -0.18, -0.42, 0.3], [0.72, -0.62, -0.08, -0.35, -0.3, 0.2], [1, 0, 0, 0, 0, 0]];
@@ -1513,6 +1543,11 @@ export function humanAnim(rig, ph, amp, atk, T, moving, opts = {}) {
   if (opts.swing != null && opts.swing > 0) { const [sh, sp, el, tw, ln] = swingPose(opts.swing); set(6, sh, 0, -0.1 + sp); set(7, el); set(1, ln, tw); set(2, -ln * 0.4, -tw * 0.3); set(4, -0.25 * Math.abs(tw), 0, 0.12); set(0, ln * 0.3, tw * 0.4); }
   else if (atk > 0) { set(6, -1.6 * atk - (opts.aim ? 0 : 0.4 * (1 - atk)), 0, -0.1); set(7, -0.5 * atk); set(1, 0.05 * atk, -0.35 * atk); }
   if (aim > 0.01) { R[18] = lerp(R[18], -1.45, aim); R[21] = lerp(R[21], 0, aim); R[12] = lerp(R[12], -1.3, aim); R[14] = lerp(R[14], -0.5, aim); }
+  // v12.2：飛行恐竜につかまれて吊られている：片手で上の脚をつかみ、もう片手で武器を構える。脚はぶら下がり、羽ばたき・旋回で体が揺れる
+  const hg = sm('_hg', opts.hang ? 1 : 0, 6);
+  if (hg > 0.01) { const w1 = Math.sin(T * 1.3), w2 = Math.sin(T * 0.9 + 1); R[12] = lerp(R[12], -2.8, hg); R[13] = lerp(R[13], 0, hg); R[14] = lerp(R[14], 0.15, hg); R[15] = lerp(R[15], -0.2, hg);
+    if (aim < 0.5) R[18] = lerp(R[18], hold > 0.5 ? -0.9 : -0.3, hg);
+    set(8, (0.2 + w1 * 0.1) * hg); set(10, (0.08 - w1 * 0.1) * hg); set(9, 0.35 * hg); set(11, 0.25 * hg); set(0, (w2 * 0.05) * hg, 0, (w1 * 0.06 + (opts.swayR || 0)) * hg); }
   // 泳ぐ
   if (swm > 0.01) { set(1, 0.9 * swm); set(8, (0.3 + s * 0.5) * swm); set(10, (0.3 - s * 0.5) * swm); set(4, (-2.4 + Math.sin(T * 3) * 0.5) * swm); set(6, (-2.4 - Math.sin(T * 3) * 0.5) * swm); }
   // 座る（騎乗）

@@ -205,6 +205,10 @@ export class Audio {
       // UI：低いホログラム音・柔らかい電子クリック
       case 'uiOpen': this.osc('sine', 110, t, 0.35, 0.16, { bus: this.ui, wet: 0, a: 0.03 }, 220); this.nz(PK, t, 0.3, 0.06, 'bandpass', 900, 0.8, { bus: this.ui, wet: 0, a: 0.06 }, 3500); this.osc('sine', 1760, t + 0.08, 0.25, 0.03, { bus: this.ui, wet: 0, a: 0.05 }, 2200); break;
       case 'uiClose': this.osc('sine', 230, t, 0.25, 0.12, { bus: this.ui, wet: 0, a: 0.01 }, 100); this.nz(PK, t, 0.2, 0.04, 'bandpass', 2500, 0.8, { bus: this.ui, wet: 0 }, 700); break;
+      case 'uiPick': this.osc('sine', 660, t, 0.07, 0.09 * v, { bus: this.ui, wet: 0, a: 0.004 }, 990); this.osc('triangle', 1320, t + 0.03, 0.06, 0.04 * v, { bus: this.ui, wet: 0, a: 0.004 }, 1760); this.nz(W, t, 0.03, 0.03 * v, 'bandpass', 2500, 1, { bus: this.ui, wet: 0 }); break; // v12.2：つかむ
+      case 'uiTick': this.osc('sine', 1900, t, 0.025, 0.035 * v, { bus: this.ui, wet: 0, a: 0.002 }, 1700); break; // マスの上を通る
+      case 'uiDrop': this.osc('sine', 880, t, 0.06, 0.08 * v, { bus: this.ui, wet: 0, a: 0.003 }, 700); this.osc('sine', 1175, t + 0.06, 0.09, 0.07 * v, { bus: this.ui, wet: 0, a: 0.003 }); this.nz(PK, t, 0.05, 0.05 * v, 'lowpass', 1800, 0.7, { bus: this.ui, wet: 0 }); break; // 置いた
+      case 'uiBack': this.osc('sine', 700, t, 0.09, 0.06 * v, { bus: this.ui, wet: 0, a: 0.003 }, 420); break; // 元へ戻る
       case 'click': case 'tab': this.osc('sine', 1250, t, 0.035, 0.08, { bus: this.ui, wet: 0, a: 0.002 }, 900); this.nz(W, t, 0.015, 0.03, 'lowpass', 3000, 0.7, { bus: this.ui, wet: 0 }); break;
       case 'item': this.item(t, o.mat || 'cloth', v); break;
       case 'craft': [1318.5, 1975.5, 2637].forEach((f, i) => this.osc('sine', f, t + i * 0.07, 0.5, 0.07, { bus: this.ui, wet: 0, a: 0.01 })); this.osc('triangle', 659, t, 0.4, 0.05, { bus: this.ui, wet: 0, a: 0.02 }); break;

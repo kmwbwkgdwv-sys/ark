@@ -27,6 +27,7 @@ function abilityText(s, sp) {
 import { openLayoutEditor, applyLayout } from './layoutEditor.js';
 import { ABIL, abilityInfo, specialOf } from './abilities.js';
 import { MOVES, rideSet } from './rideAtk.js';
+import { DragInv } from './dragInv.js';
 import { iconHTML } from './icons.js';
 import { PIN } from './pins.js';
 import { clamp, lerp, hexToRgb } from './engine/math.js';
@@ -46,7 +47,8 @@ export class UI {
       set('[data-btn="whistle"]', 'whistle'); set('[data-ui="inv"]', 'inv'); set('[data-ui="skills"]', 'm_sk'); set('[data-ui="map"]', 'm_map'); set('[data-ui="journal"]', 'm_note'); set('[data-ui="party"]', 'm_party'); set('[data-ui="menu"]', 'm_menu'); set('[data-ui="cam"]', 'b_cam');
       set('[data-btn="attack"]', 'b_atk'); set('[data-btn="use"]', 'stay'); set('[data-btn="jump"]', 'b_jump'); set('[data-btn="sprint"]', 'b_sprint'); set('[data-btn="crouch"]', 'b_crouch'); set('[data-btn="reload"]', 'b_reload'); set('[data-btn="rotate"]', 'b_rotate'); set('[data-btn="cam"]', 'b_cam'); set('[data-btn="grab"]', 'b_grab');
     }, 0);
-    G.ui = this; this.open = null; this.sel = null; this.tab = 'inv'; this.hudT = 0; this.floats = []; this.noteQ = []; this.chat = []; this.craftFilter = '';
+    G.ui = this; G.drag = new DragInv(); this.open = null; // v12.2：長押しスライドでアイテム移動
+    this.open = null; this.sel = null; this.tab = 'inv'; this.hudT = 0; this.floats = []; this.noteQ = []; this.chat = []; this.craftFilter = '';
     this.panel = $('#panel'); this.modal = $('#modal');
     { const P = this.panel; this.panelTouch = 0; // パネルに触れている指の数と、最後にスクロールした時刻
       P.addEventListener('touchstart', (e) => { this.panelTouch = e.touches.length; }, { passive: true });
@@ -327,6 +329,7 @@ export class UI {
       case 'takeType': this.moveType(d.id || (this.selStack() || {}).id, d.dir === 'in' ? 'in' : 'out'); break; /* v11：1つの種類だけ出し入れ */
       case 'moveN': this.quickMove(+d.n); break;
       case 'sort': Inv.sortInv(p.inv); break;
+      case 'lockT': this.lockOpen = !this.lockOpen; this.render(); return;
       case 'craft': { const r = RECIPES[+d.r]; const n = d.n === 'max' ? 999 : +d.n; if (cont && cont.k === 'st') { const s = G.build.st.get(cont.id); if (!s) break; this.stationCraft(cont.id, s, +d.r, n); } else p.craft(r, n); break; }
       case 'craftCancel': { if (cont && cont.k === 'st') G.net.ev({ t: 'craftCancel', id: cont.id, k: +d.k, from: G.code }, (e) => G.build.hostCraftCancel(e)); else { const k = +d.k, q = p.queue[k]; if (q) { p.queue.splice(k, 1); for (const [id, c] of Object.entries(q.r.req)) p.give(id, c); } } break; }
       case 'learn': if (p.learn(d.o)) { this.engFx = d.o; this.engSel = d.o; } break;
@@ -463,7 +466,7 @@ export class UI {
   }
   contTitle() { const c = this.open.cont; if (c.k === 'st') { const s = G.build.st.get(c.id); return s ? structName(s.t) : '収納'; } if (c.k === 'drop') return '中身'; const cr = G.cr.get(c.id); return cr ? (c.k === 'tame' ? 'テイム' : cr.name || SPECIES[cr.sp].n) : '—'; }
   actionBar() {
-    const s = this.selStack(); if (!s) return `<div class="abar hint">アイテムをタップで選択${this.open.cont ? '／もう一度タップで移動' : ''}</div>`;
+    const s = this.selStack(); if (!s) return `<div class="abar hint">アイテムをタップで選択${this.open.cont ? '／もう一度タップで移動' : ''}／長押ししてスライドで移動・入れ替え</div>`;
     const p = G.player, it = item(s.id), src = this.sel.src, cont = this.open.cont; let h = `<div class="abar"><div class="iname">${iconHTML(s.id)} ${esc(stackName(s))}${s.d != null && it.cat !== 'water' ? ` <small>耐久${Math.round(s.d * 100)}%</small>` : ''}${s.q > 1 ? ' ×' + s.q : ''} <small>${it.w ? (it.w * s.q).toFixed(1) + 'kg' : ''}${it.arm ? ` 防御${it.arm}` : ''}${it.hypo ? ` 耐寒${it.hypo}` : ''}${it.hyper ? ` 耐暑${it.hyper}` : ''}${it.dmg && it.cat === 'tool' ? ` 攻撃${it.dmg}` : ''}${it.fd ? ` 食料+${it.fd}` : ''}${s.s != null && it.sp ? ` 腐敗まで${fmtT(s.s)}` : ''}</small></div>`;
     if (src === 'p') {
       const bpx = it.bp || (s.x && s.x.bp); if (['food', 'armor', 'water'].includes(it.cat) || bpx) h += `<button data-a="use">${bpx ? '設計図を使う' : it.cat === 'armor' ? '装備' : it.cat === 'water' ? '飲む' : '食べる'}</button>`;
@@ -489,6 +492,8 @@ export class UI {
   // 作業台では、素材は作業台の中を先に使い、足りない分は自分の持ち物から。できた物は作業台の中へ（全員に同期）
   stationCraft(id, s, ri, n) {
     const p = G.player, r = RECIPES[ri]; if (!r || !p.knows(r)) return;
+    if (!stationMatch(s.t, r)) { this.notify(`🔒 このアイテムは『${STATIONS[r.st] || '別の設備'}』でのみ作成できます`); return; } // v12.2：設備とレシピの確認
+    { const stt = G.build.stationState(s); if (!stt.run) { this.notify(`⏸ ${STATIONS[s.t] || '設備'}が止まっているので作れない：${stt.why}`); return; } }
     const have = (k) => Inv.count(s.inv, k) + Inv.count(p.inv, k); let mx = 99; for (const [k, q] of Object.entries(r.req)) mx = Math.min(mx, Math.floor(have(k) / q));
     n = Math.min(n, mx); if (n <= 0) { this.notify('素材が足りません'); return; }
     const paid = {}; for (const [k, q] of Object.entries(r.req)) { const need = q * n, fromP = Math.max(0, need - Inv.count(s.inv, k)); if (fromP > 0) { Inv.removeItem(p.inv, k, fromP); paid[k] = fromP; } }
@@ -509,7 +514,7 @@ export class UI {
       const cq = st.cq || []; if (cq.length) h += `<div class="cq">${cq.map((e, k) => { const it = item(e.out); const pr = k === 0 ? clamp(1 - e.t / e.T, 0, 1) : 0; return `<div class="cqi">${iconHTML(e.out)}<span>${esc(it.n)} ×${e.n * (RECIPES[e.ri] ? RECIPES[e.ri].q : 1)}${e.by && e.by !== G.code ? `<small>（${esc(G.game.nameOf(e.by))}）</small>` : ''}</span>${k === 0 ? `<i class="cbar2"><u style="width:${Math.round(pr * 100)}%"></u></i><small>${Math.ceil(e.t)}秒</small>` : '<small>待ち</small>'}<button data-a="craftCancel" data-k="${k}" class="mini" title="取り消して素材を戻す">✕</button></div>`; }).join('')}</div>`;
       h += `<div class="sub small">素材は<b>この中</b>を先に使い、足りない分は<b>あなたの持ち物</b>から。できた物はこの中に入ります（みんなで共有）</div>`;
     } else {
-      h += `<div class="ctitle">✋ 手持ちで作る<small class="tier">道具・基本の建築・消耗品</small></div>`;
+      h += `<div class="ctitle">✋ 手持ちで作る<small class="tier">サバイバルの基本だけ（それ以外は作業台などで）</small></div>`;
       if (p.queue.length) h += `<div class="cq">${p.queue.slice(0, 6).map((e, k) => `<div class="cqi">${iconHTML(e.r.out)}<span>${esc(item(e.r.out).n)}</span>${k === 0 ? `<i class="cbar2"><u style="width:${Math.round(clamp(1 - e.left / Math.max(0.1, e.r.t / (p.craftMul || 1)), 0, 1) * 100)}%"></u></i><small>${e.left.toFixed(1)}秒</small>` : '<small>待ち</small>'}<button data-a="craftCancel" data-k="${k}" class="mini">✕</button></div>`).join('')}${p.queue.length > 6 ? `<small>ほか${p.queue.length - 6}個</small>` : ''}</div>`;
     }
     if (!list.length) h += `<div class="empty">作れるものがありません。${stType ? 'この設備のエングラムを習得しよう' : 'エングラムを習得しよう'}</div>`;
@@ -517,6 +522,11 @@ export class UI {
       const can = mx > 0, it = item(r.out);
       h += `<div class="recipe${can ? ' can' : ' no'}"><div class="rn">${iconHTML(r.out)} ${esc(it.n)}${r.q > 1 ? ' ×' + r.q : ''}${can ? `<small class="mx">あと${mx}回作れる</small>` : ''}</div><div class="req">${Object.entries(r.req).map(([k, n]) => { const hv = have(k); return `<span class="${hv >= n ? 'ok' : 'bad'}">${iconHTML(k)}${esc(item(k).n)} ${hv}/${n}${hv < n ? `<b>（あと${n - hv}）</b>` : ''}</span>`; }).join(' ')}</div><div class="rb"><button data-a="craft" data-r="${i}" data-n="1" ${can ? '' : 'disabled'}>1個</button><button data-a="craft" data-r="${i}" data-n="5" ${mx >= 2 ? '' : 'disabled'} class="mini">×5</button><button data-a="craft" data-r="${i}" data-n="max" ${mx >= 2 ? '' : 'disabled'} class="mini">最大${mx >= 2 ? `(${mx})` : ''}</button></div></div>`;
     }
+    // v12.2：手持ちでは作れない（設備専用の）レシピ：ボタンなしで、どこで作れるかだけ表示
+    if (!st) { const seen2 = new Set(), lock = RECIPES.filter(r => r.st && p.knows(r) && (!q || item(r.out).n.toLowerCase().includes(q)) && !seen2.has(r.out) && seen2.add(r.out));
+      if (lock.length) { h += `<button data-a="lockT" class="lockT">🔒 設備でしか作れないレシピ（${lock.length}）${this.lockOpen ? '▲' : '▼'}</button>`;
+        if (this.lockOpen) { const byS = {}; for (const r of lock) (byS[r.st] || (byS[r.st] = [])).push(r);
+          for (const [k, L] of Object.entries(byS)) h += `<div class="lockG"><div class="lockH">🔒 ※このアイテムは『${STATIONS[k] || k}』でのみ作成できます</div>${L.map(r => `<span class="lockI">${iconHTML(r.out)}${esc(item(r.out).n)}</span>`).join('')}</div>`; } } }
     return h;
   }
   // ---- スキルボード（エングラム）：上部にレベル・EP・検索・分類、中央にレベル別のグリッド、右に詳細と「習得」 ----
@@ -619,7 +629,7 @@ export class UI {
       // v9：腐敗の速さと、時間で進む加工の説明
       const SPN = { bin: '🧂 中の食べ物は腐りにくい（1/4の速さ）。焼いた肉＋保存塩＋繊維を入れておくと、40秒ごとに干し肉ができる', fridge: s.on && ((s.fuelT || 0) > 0 || pwd) ? '❄️ 冷えています：中の食べ物はほとんど腐らない（1/16の速さ）' : '⚠️ 電源が入っていない（ガソリンを入れて電源オン）。今は普通の速さで腐る', compost: '♻️ 腐った肉2＋わら4 → 約45秒で肥料1つ', trough: '🥣 幼年（成長10%）以上の恐竜は、まわり25mからここの食べ物を自分で食べにくる（ベビーは持ち物へ手渡しのみ）。肉食は肉・干し肉、草食はベリー、キブルはどちらも', crop: `🌱 肥料1つでベリーが4回とれる（約1分ごと）${s.fz > 0 ? `　残り${s.fz}回` : ''}`, box_s: '中の食べ物は普通の速さで腐る（恐竜の持ち物は1/2、冷蔵庫は1/16）', box_l: '中の食べ物は普通の速さで腐る（恐竜の持ち物は1/2、冷蔵庫は1/16）' };
       if (SPN[s.t]) h += `<div class="sumline">${SPN[s.t]}</div>`;
-    } else if (c.k === 'drop') { const d = G.build.drops.get(c.id); h += `<div class="ctitle">${d && d.kind === 'supply' ? '📦 補給物資' : d && d.kind === 'bag' ? '💀 遺体バッグ' : d && d.kind === 'stash' ? `🧳 ${esc(d.name || '')}の荷物（ファストトラベルで置いていった物）` : d && d.kind === 'loot' ? `💰 ${esc(d.name || '')}の戦利品` : '👜 アイテム'}</div>`; }
+    } else if (c.k === 'drop') { const d = G.build.drops.get(c.id); h += `<div class="ctitle">${d && d.kind === 'supply' ? '📦 補給物資' : d && d.kind === 'bag' ? '💀 遺体バッグ' : d && d.kind === 'stash' ? `🧳 ${esc(d.name || '')}の荷物（ファストトラベルで置いていった物）` : d && d.kind === 'loot' ? `💰 ${esc(d.name || '')}の戦利品` : d && d.kind === 'chest' ? '📦 収納箱の中身（「全部取る」でまとめて回収）' : '👜 アイテム'}</div>`; }
     const inv = this.contInv() || [];
     /* v11：種類ごとの一覧。「取る」で、その種類だけを全部取り出せる */
     const kinds = new Map(); if (c.k !== 'tame') for (const s of inv) kinds.set(s.id, (kinds.get(s.id) || 0) + s.q);
@@ -852,7 +862,7 @@ export class UI {
       h += `<div class="ctitle">動作の記録（固まった時）</div><div class="sumline">${L.length ? L.map(esc).join('<br>') : 'まだ記録はありません（0.12秒以上止まった時に記録）'}<br><small class="dim">${esc(info)}</small></div>${L.length ? `<button data-a="copy" data-v="${esc([info, ...L].join(' / '))}" class="mini">記録をコピー</button>` : ''}`; } // v10.1
     h += `<div class="rb"><button data-a="help">❓ 遊び方・操作</button><button data-a="fullscreen">⛶ 全画面</button><button data-a="saveQuit" class="danger">💾 セーブしてタイトルへ</button></div></div><div class="col right">`;
     h += `<div class="ctitle">設定</div><div class="setrow">視点感度 ${opt('sens', [[0.5, '低'], [1, '中'], [1.6, '高'], [2.4, '最高']])}</div><div class="setrow">カメラ距離 ${opt('view', [[1, '近い'], [3, '普通'], [5, '遠い']])}</div><div class="setrow">視野角 ${opt('fov', [[60, '60'], [70, '70'], [85, '85']])}</div><div class="setrow">視点 ${opt('fpv', [[true, '一人称'], [false, '三人称']])}<small class="dim"> （V キー/📷でも切替）</small></div><div class="setrow">画質 ${opt('quality', [[0, '低'], [1, '中'], [2, '高']])}</div><div class="setrow">🪶 軽量化モード ${opt('lite', [[false, 'OFF'], [true, 'ON']])}</div><div class="sumline dim">軽量化モード：解像度・描画距離を下げ、影・足元の草・鳥や蛍などの演出を省略して動きを軽くします（再読み込みで反映）</div><div class="setrow">他のアプリの音楽と同時再生 ${opt('mix', [[true, 'ON'], [false, 'OFF']])}</div><div class="sumline dim">ON：Spotifyなどを流したままゲームの音も鳴ります（iPhoneはマナーモード中はゲーム音が消えます）</div><div class="setrow">音量 ${opt('sound', [[0, 'OFF'], [0.3, '小'], [0.6, '中'], [1, '大']])}</div><div class="setrow">上下反転 ${opt('invert', [[false, 'OFF'], [true, 'ON']])}</div>`;
-    h += `<div class="sumline dim">${G.day}日目　バージョン v12.1</div></div></div>`; return h;
+    h += `<div class="sumline dim">${G.day}日目　バージョン v12.2</div></div></div>`; return h;
   }
   // ---------- HUD ----------
   buildHotbar() { const hb = $('#hotbar'); hb.innerHTML = Array.from({ length: 10 }, (_, i) => `<div class="hs" data-hot="${i}"><span class="k">${(i + 1) % 10}</span><span class="ic"></span><span class="q"></span><i class="dur"></i></div>`).join(''); }
@@ -1000,7 +1010,7 @@ export class UI {
     // v7.1：一覧をスライド中（指が触れている・慣性で動いている間）は作り直さない。作り直すとスクロールが途中で止まって「引っかかる」ため
     // （以前は「フレーム数」で数えていたので、速い端末では1秒に10回も作り直していた → 実時間で0.6秒ごとに）
     const nowP = performance.now(); if (this.open && nowP - (this.panelAt || 0) > 600 && !['map', 'menu', 'party', 'journal'].includes(this.open.kind)) {
-      const busy = this.panelTouch > 0 || performance.now() - (this.scrollAt || 0) < 900 || document.activeElement && document.activeElement.tagName === 'INPUT';
+      const busy = (G.drag && G.drag.busy) || this.panelTouch > 0 || performance.now() - (this.scrollAt || 0) < 900 || document.activeElement && document.activeElement.tagName === 'INPUT';
       const sig = this.open.kind === 'inv' && this.tab === 'eng' ? `${p.lvl}|${p.ep}|${p.eng.size}|${p.pts}` : null; // スキルボードは中身が変わった時だけ
       if (!busy && (sig === null || sig !== this.engSig)) { this.panelAt = nowP; this.engSig = sig; this.render(); } }
     // 近すぎる場合は閉じる
@@ -1044,6 +1054,10 @@ const HELP = `<div class="help"><h2>❓ 遊び方</h2>
 <p><b>目的</b>：裸一貫で謎の島を生き抜き、恐竜をテイムし、拠点を築き、5つの洞窟でアーティファクトを集めてオベリスクの守護者を倒そう。最後は赤のオベリスクの炎竜。</p>
 <p><b>サバイバル</b>：体力・スタミナ・食料・水分・重量・気絶値・酸素・体温を管理。寒い場所では食料、暑い場所では水分の消費が増える。防具の耐寒・耐暑、焚き火、屋根の下で体温を保とう。重量オーバーだと動けない。</p>
 <p><b>序盤</b>：素手で木を叩く→わら・木材、茂みでE→ベリー・繊維、小石でE→石。エングラム（Iキー→エングラム）で石のピッケル・斧・焚き火・槍・寝袋・わらの建築物を習得。</p>
+<p><b>アイテムの移動</b>：持ち物・ホットバー・収納箱のマスを長押し（PCは押したまま少し動かす）でつかみ、スライドして離すと移動・入れ替え・まとめる。上に出るホットバーの枠で登録、「🗑 捨てる」に落とすと捨てる（何もない所で離すと元に戻る）。</p>
+<p><b>クラフトの場所</b>：手持ちで作れるのはサバイバルの基本（石の道具・たいまつ・槍・弓と矢・わら/木の建築・ベッド・寝袋・布/革の防具・すり鉢・焚き火・小型収納箱・精錬炉・鍛冶台など）だけ。サドル・金属の道具・銃・弾薬などは鍛冶台やファブリケーターで。</p>
+<p><b>拠点の安全</b>：仲間が誰も45m以内にいない「待機」中の恐竜は、野生に狙われにくい（先に手を出した時は別）。ベッド・寝袋・収納箱は恐竜に壊されず、建物から30m以内には肉食恐竜が湧かない。収納箱が壊れた・解体した時は中身がまわりに散らばる（30分残る）。</p>
+<p><b>味方を運ぶ</b>：アルゲンタヴィス・プテラノドン・タペヤラ・ワイバーンなどに乗って、仲間の真上で「つかむ」（F／🦅）。つかまれた仲間はぶら下がったまま武器を切り替え・リロード・ねらって撃てる（つかんでいる恐竜には当たらない）。ジャンプで自分から降りられ、高い所ではパラシュートでゆっくり降りる。</p>
 <p><b>恐竜に乗って戦う</b>：左クリック（攻撃ボタン）＝メイン攻撃、右クリック（重撃ボタン）＝サブ・特殊攻撃、C（特技ボタン）＝咆哮などの第3アクション。技は恐竜ごとに違い、右下（スマホは下）に表示される。カメラを向けた方へ攻撃する。</p>
 <p><b>威嚇に注意</b>：肉食恐竜などは襲う前に咆哮・身を低く構える・足踏みなどで威嚇する（頭上と画面端に赤い「！」、画面のふちが赤く光る）。威嚇のあいだに距離をとるか、迎え撃つ準備をしよう。20〜30秒逃げ切れば、たいていはあきらめる。</p>
 <p><b>テイム</b>：棍棒・パチンコ・麻酔矢などで気絶値を溜めて気絶させる→Eで好物を入れる（草食はベリー、肉食は生肉。キブルが最高）。目覚めそうならナルコベリー/麻酔薬を与える。攻撃するとテイム効率が下がる。</p>

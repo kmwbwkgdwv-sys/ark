@@ -2,7 +2,7 @@
 import { G } from './state.js';
 import { ABIL, crWeight, spdMul, riderSpecial, shoulderInsul } from './abilities.js';
 import { rideMove } from './rideAtk.js';
-import { ITEMS, item, RECIPES, SLOTS, STARTER_ENGRAMS, ENGRAMS, PREREQ } from './data/items.js';
+import { ITEMS, item, RECIPES, SLOTS, STARTER_ENGRAMS, ENGRAMS, PREREQ, STATIONS } from './data/items.js';
 import { SPECIES, calcStats, speeds, weightMul } from './data/species.js';
 import { clamp, lerp, rnd, rndi, angDiff, pick } from './engine/math.js';
 import { SEA, NODE, B, biomeKey, inAbyssW, BOUND } from './world.js';
@@ -176,7 +176,7 @@ export class Player {
   // ---------- クラフト ----------
   canCraft(r, src, n = 1) { return Inv.hasAll(src, r.req, n); }
   craft(r, n = 1, src = this.inv, dest = 'p', spd = 1) {
-    if (!this.knows(r)) return false; let made = 0;
+    if (!this.knows(r)) return false; if (r.requiredStation !== 'hand' || r.st) { G.ui.notify(`🔒 このアイテムは『${STATIONS[r.st] || '作業台'}』でのみ作成できます`); return false; } let made = 0; // v12.2：手持ちで作れるのは hand のレシピだけ（ロジック側でも確認）
     for (let k = 0; k < n; k++) { if (!Inv.hasAll(src, r.req)) break; for (const [id, q] of Object.entries(r.req)) Inv.removeItem(src, id, q); made++; }
     if (!made) { G.ui.notify('素材が足りません'); return false; }
     for (let k = 0; k < made; k++) this.queue.push({ r, left: r.t / this.craftMul / spd, dest });
@@ -261,6 +261,9 @@ export class Player {
     else this.tor = Math.max(0, this.tor - dt * 1.5);
     if (this.bolaT > 0) this.bolaT -= dt;
     if (this.netU) { if (this.dead || G.t >= this.netU) { this.netU = 0; this.netImmU = G.t + 30; G.game.netFx('netbreak', { x: +this.pos.x.toFixed(1), y: +(this.pos.y + 1).toFixed(1), z: +this.pos.z.toFixed(1) }); if (!this.dead) G.ui.notify('🕸️ ネットが破れて動けるようになった'); } else this.bolaT = Math.max(this.bolaT, 0.2); }
+    if (this.carriedBy && I.jumpPressed && !this.ko && !this.dead) { // v12.2：ジャンプで自分から降りる（高ければパラシュート）
+      const f = G.cr.get(this.carriedBy), hg = f ? f.y - G.world.groundH(f.x, f.z) : 0; G.net.ev({ t: 'grabRel', id: this.carriedBy, from: G.code }, (e) => G.cr.applyGrab({ ...e, rel: true, self: true }));
+      this.carriedBy = null; this.vel.y = 0; I.jumpPressed = false; if (hg > 6) { this.chuteU = G.t + 40; G.ui.notify('🪂 手を離した：パラシュートでゆっくり降りる'); } else G.ui.notify('手を離した'); }
     if (this.carriedBy) { // 飛行恐竜につかまれて運ばれている
       const f = G.cr.get(this.carriedBy); if (!f || f.dead) this.carriedBy = null;
       else { const cp = G.cr.clawPos(f); this.pos.x = cp.x; this.pos.z = cp.z; this.pos.y = Math.max(G.world.groundH(cp.x, cp.z), cp.y - 1.75); this.vel.x = this.vel.y = this.vel.z = 0; this.moving = 0; this.onGround = false; this.zone = G.world.zoneAt(this.pos.x, this.pos.z); }
@@ -311,7 +314,8 @@ export class Player {
     // 衝突
     W.collide(p, 0.35); G.build.collide(p, 0.35, p.y + 0.3, p.y + 1.8); G.cr.pushOut(p, 0.4);
     const gr = this.groundAt(p.x, p.z, p.y);
-    if (p.y <= gr) { if (v.y < -15 && !this.tekOn('chest', true)) this.hurt((-v.y - 15) * 6, 0, '落下', true); p.y = gr; v.y = 0; this.onGround = true; }
+    if (this.chuteU > G.t && !this.onGround && !this.swim) { v.y = Math.max(v.y, -3.6); v.x *= 0.995; v.z *= 0.995; } // v12.2：パラシュート（放された・自分で降りた時）
+    if (p.y <= gr) { if (v.y < -15 && !this.tekOn('chest', true)) this.hurt((-v.y - 15) * 6, 0, '落下', true); if (this.chuteU) this.chuteU = 0; p.y = gr; v.y = 0; this.onGround = true; }
     else this.onGround = gr > p.y - 0.15 && v.y <= 0;
     if (!this.zone) { p.x = clamp(p.x, BOUND.x0, BOUND.x1); p.z = clamp(p.z, BOUND.z0, BOUND.z1); } // v11：広くなった地図の端（以前の±1200mの見えない壁は撤去）
     this.walkPh += this.moving * dt * 1.6;
@@ -530,7 +534,7 @@ export class Player {
         if (c.y <= gnd + 0.05) { c.y = gnd; if (!I.jump || this.mexh || nt) { c.flying = false; c.vy = 0; c.diveK = 0; } else c.vy = Math.max(0, c.vy); }
         // 飛んでいる間のスタミナ：上昇・ホバリングは多く、滑空は少なく、急降下はほぼ使わない
         const drain = c.diveK > 0.5 ? st.st / 400 : I.jump ? st.st / 45 : !moving ? st.st / 55 : dash ? st.st / 28 : st.st / 140;
-        this.mst = Math.max(0, this.mst - drain * dt);
+        this.mst = Math.max(0, this.mst - (drain + (c.carry ? st.st / 160 : 0)) * dt); // v12.2：何かをつかんでいる間は少し多く使う
         // 急降下：風切り音と速度線
         const dk = c.diveK * clamp(hsp / 18, 0, 1); G.ui.speedFx && G.ui.speedFx(dk); if (dk > 0.35) { this.dwT = (this.dwT || 0) - dt; if (this.dwT <= 0) { this.dwT = 0.6; G.audio && G.audio.play('divewind', dk); } }
       } else { c.y = gnd; c.vy = 0; G.ui.speedFx && G.ui.speedFx(0); }

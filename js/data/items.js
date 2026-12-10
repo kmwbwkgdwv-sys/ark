@@ -368,6 +368,13 @@ for (const [s, lv] of [['head', 112], ['hands', 112], ['feet', 114], ['legs', 11
   for (const pt of Object.keys(PARTS)) { L[`st_stone_${pt}`] = pt === 'gate' || pt === 'gateway' ? 42 : 40; L[`st_metal_${pt}`] = pt === 'gate' || pt === 'gateway' ? 72 : 70; }
   for (const r of RECIPES) if (L[r.out] != null && r.ep > 0) r.lv = L[r.out]; }
 
+// ---- v12.2：クラフトの場所（requiredStation）----
+// 手持ち（hand）で作れるのはサバイバルの基本だけ。ほかは作業台・ファブリケーター・化学実験台・TEKレプリケーターなどの専用
+// （精錬炉は、鍛冶台に必要なインゴットを作るために手持ちで作れるまま）
+export const HAND_OK = new Set(['pick_s', 'axe_s', 'torch', 'spear', 'club', 'sling', 'bow', 'arrow_s', 'arrow_t', 'bola', 'waterskin', 'st_campfire', 'st_torch', 'st_mortar', 'st_box_s', 'st_bag', 'st_bed', 'st_forge', 'st_smithy',
+  ...['head', 'chest', 'hands', 'legs', 'feet'].flatMap(sl => [`cloth_${sl}`, `hide_${sl}`]), ...['found', 'wall', 'doorframe', 'door', 'ceil'].map(pt => `st_thatch_${pt}`), ...Object.keys(PARTS).map(pt => `st_wood_${pt}`)]);
+export const REQ_STATION = { smithy: 'smithy', fab: 'fabricator', chem: 'chemistry_bench', replicator: 'tek_replicator', forge: 'forge', iforge: 'industrial_forge', mortar: 'mortar', cookpot: 'cookpot', campfire: 'campfire', igrill: 'industrial_grill' };
+for (const r of RECIPES) { if (!r.st && !HAND_OK.has(r.out)) r.st = 'smithy'; r.requiredStation = r.st ? (REQ_STATION[r.st] || r.st) : 'hand'; }
 export const STATIONS = { campfire: '焚き火', mortar: 'すり鉢', cookpot: '料理鍋', forge: '精錬炉', smithy: '鍛冶台', fab: 'ファブリケーター', iforge: '工業用精錬炉', chem: '化学実験台', replicator: 'TEKレプリケーター', igrill: '工業用グリル' };
 // v11：上位の作業台は、下位の作業台のレシピも作れる（作る速さの倍率つき）
 export const STATION_ALIAS = { iforge: ['iforge', 'forge'], chem: ['chem', 'mortar'], replicator: ['replicator', 'fab'], igrill: ['igrill', 'campfire'] };

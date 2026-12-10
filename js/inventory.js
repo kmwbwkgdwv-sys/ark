@@ -3,7 +3,7 @@ import { ITEMS, item } from './data/items.js';
 
 // スタック: { id, q, d(耐久 0-1), s(腐敗タイマー秒), x(追加データ), u(固有ID) }
 let uidc = 0; const nuid = () => (Date.now() % 1e8).toString(36) + (uidc++).toString(36) + Math.floor(Math.random() * 1296).toString(36);
-export function norm(inv) { if (!inv) return []; if (Array.isArray(inv)) return inv.filter(Boolean); return Object.values(inv).filter(Boolean); }
+export function norm(inv) { if (!inv) return []; const a = (Array.isArray(inv) ? inv : Object.values(inv)).filter(Boolean); for (const st of a) if (!st.u) st.u = nuid(); return a; } // v12.2：同期で届いた中身にも目印（u）を付ける（収納箱のマスをつかめるように）
 export function newStack(id, q = 1, o = {}) {
   const it = item(id), s = { id, q, u: nuid() };
   if (it.dur && (it.cat === 'tool' || it.cat === 'ranged' || it.cat === 'armor' || it.cat === 'water' || it.cat === 'throw')) { s.d = 1; if (it.cat === 'water') s.d = 0; }

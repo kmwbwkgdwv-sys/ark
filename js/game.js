@@ -559,7 +559,7 @@ export class Game {
       case 'tpGo': if (!p.dead && !p.downed) this.warpTo({ x: v.x, y: v.y, z: v.z }, { msg: v.m, keepMount: true }); break; // v11：TEKテレポーターのパッドに一緒に乗っていた
       case 'tamed': p.tames++; G.audio && G.audio.play('tame'); if (v.id) setTimeout(() => G.ui.showNameTame(v.id, SPECIES[v.sp] ? SPECIES[v.sp].n : ''), 600); break;
       case 'grabbed': p.carriedBy = v.by; if (p.mount) p.dismount(true); G.ui.notify(`🦅 ${v.n} につかまれた！`); break;
-      case 'dropped': p.carriedBy = null; p.vel.y = 0; G.ui.notify('🦅 放された'); break;
+      case 'dropped': p.carriedBy = null; p.vel.y = 0; if (v.para) { p.chuteU = G.t + 40; G.ui.notify('🦅 放された：🪂 パラシュートでゆっくり降りる'); } else G.ui.notify('🦅 放された'); break;
       case 'kill': p.kills++; break;
       case 'bossWin': this.bossReward(v.boss); break;
       case 'mountFail': if (p.mount) { p.mount = null; G.ui.notify(v.m || '乗れませんでした'); } break;
@@ -582,7 +582,7 @@ export class Game {
       case 'eggTheft': C.eggTheft(e, e.from); break;
       case 'hit': C.applyHit(e); break; case 'carcass': C.applyCarcass(e); break; case 'feed': C.applyFeed(e); break; case 'take': C.applyTake(e); break; case 'narc': C.applyNarc(e); break;
       case 'cmd': C.applyCmd(e); break; case 'mount': { const c = C.get(e.id); if (!c || (c.rider && c.rider !== e.from) || !C.hasSaddle(c)) this.sendTo(e.from, { t: 'mountFail' }); else C.applyMount(e); break; }
-      case 'dismount': C.applyDismount(e); break; case 'grab': C.applyGrab(e); break; case 'rideAtk': C.applyRideAtk(e); break; case 'rideAnim': C.applyRideAnim(e); break; case 'rbreath': C.applyRBreath(e); break; case 'special': applySpecial(e); break; case 'dinoGive': C.applyDinoGive(e); break; case 'strain': C.applyStrain(e); break;
+      case 'dismount': C.applyDismount(e); break; case 'grab': C.applyGrab(e); break; case 'rideAtk': C.applyRideAtk(e); break; case 'grabRel': C.applyGrab({ ...e, rel: true, self: true }); break; case 'rideAnim': C.applyRideAnim(e); break; case 'rbreath': C.applyRBreath(e); break; case 'special': applySpecial(e); break; case 'dinoGive': C.applyDinoGive(e); break; case 'strain': C.applyStrain(e); break;
       case 'summon': this.startBoss(e.boss, e.ob, e.from); break;
       case 'egg': this.hostPlaceEgg(e.e); break; case 'takeEgg': this.hostTakeEgg(e.id, e.from); break;
       case 'netCut': this.hostNetCut(e); break; // v11.9
@@ -785,7 +785,7 @@ export class Game {
     this.netT -= dt;
     if (this.netT <= 0) {
       this.netT = 0.1; const h = p.heldItem();
-      const a = (p.moving > 0.5 ? (p.sprint ? 2 : 1) : 0) | (p.crouch ? 4 : 0) | (p.swim || p.under ? 8 : 0) | (p.atkT > 0 ? 16 : 0) | (p.dead ? 32 : 0) | (p.ko || p.downed ? 64 : 0) | (p.downed ? 128 : 0) | ((p.whT || 0) > G.t ? 256 : 0) | (p.netU > G.t ? 512 : 0);
+      const a = (p.moving > 0.5 ? (p.sprint ? 2 : 1) : 0) | (p.crouch ? 4 : 0) | (p.swim || p.under ? 8 : 0) | (p.atkT > 0 ? 16 : 0) | (p.dead ? 32 : 0) | (p.ko || p.downed ? 64 : 0) | (p.downed ? 128 : 0) | ((p.whT || 0) > G.t ? 256 : 0) | (p.netU > G.t ? 512 : 0) | (p.carriedBy ? 1024 : 0); // v12.2：飛行恐竜につかまれて吊られている
       const st = { x: +p.pos.x.toFixed(2), y: +p.pos.y.toFixed(2), z: +p.pos.z.toFixed(2), r: +p.yaw.toFixed(2), c: +(G.input.I.camYaw || 0).toFixed(2), a, h: h ? h.id : '', ar: this.areaOf(p.pos.x, p.pos.z) }; // c：見ている方向（ホストが背後に湧かせないため）
       if (p.downed) st.dn = [Math.ceil(p.downed.t), Math.round(p.downed.prog * 100)]; /* v11：ダウン中の残り秒数と蘇生の進み */
       if (p.mount) { const c = G.cr.get(p.mount); if (c) st.m = [c.id, +c.x.toFixed(2), +c.y.toFixed(2), +c.z.toFixed(2), +c.ry.toFixed(2), +(c.spdNow || 0).toFixed(1), c.flying ? 1 : 0]; }
@@ -873,7 +873,7 @@ export class Game {
   updateCamera() {
     const p = G.player, I = G.input.I; let tx = p.pos.x, ty = p.pos.y + (p.crouch ? 1.1 : 1.6), tz = p.pos.z; let dist = this.camDist;
     if (p.mount) { const c = G.cr.get(p.mount); if (c) { const s = SPECIES[c.sp], sc = G.cr.scaleOf(c); dist = 3 + s.h * sc * 1.2 + s.r * sc; ty = p.pos.y + 1.2; } }
-    else dist = G.settings.view === 1 ? 2.6 : G.settings.view === 3 ? 4.2 : 6;
+    else dist = p.carriedBy ? 3.4 : G.settings.view === 1 ? 2.6 : G.settings.view === 3 ? 4.2 : 6; // v12.2：吊られている時は近めの肩越し
     if (p.ko || p.dead) dist = 5;
     const yaw = I.camYaw, pitch = I.camPitch; const fx = Math.sin(yaw) * Math.cos(pitch), fy = Math.sin(pitch), fz = Math.cos(yaw) * Math.cos(pitch);
     let ex, ey, ez;
@@ -883,6 +883,7 @@ export class Game {
       const rx = -Math.cos(yaw) * 0.55, rz = Math.sin(yaw) * 0.55; tx += rx; tz += rz;
       let d = dist; for (let s = 0.4; s <= dist; s += 0.3) { const x = tx - fx * s, y = ty - fy * s, z = tz - fz * s; const g = this.world.groundH(x, z) + 0.25; if (y < g || (zone && zone.kind === 'cave' && (y > zone.y + zone.height * 0.42 + 0.8 + (this.world.caveSolid(zone, x + 3, z) || this.world.caveSolid(zone, x - 3, z) || this.world.caveSolid(zone, x, z + 3) || this.world.caveSolid(zone, x, z - 3) ? 0 : 2.5) || this.world.caveSolid(zone, x + 1.5, z) || this.world.caveSolid(zone, x - 1.5, z) || this.world.caveSolid(zone, x, z + 1.5) || this.world.caveSolid(zone, x, z - 1.5)))) { d = s - 0.3; break; } } // 洞窟：ゴツゴツした壁と低い天井の中にカメラが入らないように
       ex = tx - fx * d; ey = ty - fy * d; ez = tz - fz * d; this.camDist = d; this.camHit = d < dist - 0.05;
+      if (p.carriedBy && ey > ty + 0.2) { const ov = ey - (ty + 0.2), hl = Math.hypot(fx, fz) || 1; ey = ty + 0.2; ex -= fx / hl * ov * 0.6; ez -= fz / hl * ov * 0.6; } // v12.2：つかんでいる恐竜の体で前が見えなくならないよう、カメラは頭の高さより上に行かない
     }
     if (this.shake > 0.005) { const k = this.shake * 0.35; ex += Math.sin(G.t * 53) * k; ey += Math.sin(G.t * 61 + 1) * k; ez += Math.cos(G.t * 47) * k; }
     this.cam = [ex, ey, ez]; this.camF = [fx, fy, fz];
@@ -896,14 +897,14 @@ export class Game {
   aimPoint(ray, max) {
     const W = this.world; const hit = W.raycast(ray.o[0], ray.o[1], ray.o[2], ray.d[0], ray.d[1], ray.d[2], max, 0.5);
     let best = hit ? hit.t : max;
-    for (const c of G.cr.list.values()) { if (c.rider === G.code || c.dead) continue; const s = SPECIES[c.sp], sc = G.cr.scaleOf(c); const t = raySphere(ray, c.x, c.y + s.h * sc * 0.5, c.z, Math.max(s.r, s.h * 0.45) * sc); if (t != null && t > this.camDist + 0.3 && t < best) best = t; }
+    for (const c of G.cr.list.values()) { if (c.rider === G.code || c.dead || c.id === G.player.carriedBy) continue; const s = SPECIES[c.sp], sc = G.cr.scaleOf(c); const t = raySphere(ray, c.x, c.y + s.h * sc * 0.5, c.z, Math.max(s.r, s.h * 0.45) * sc); if (t != null && t > this.camDist + 0.3 && t < best) best = t; }
     return { x: ray.o[0] + ray.d[0] * best, y: ray.o[1] + ray.d[1] * best, z: ray.o[2] + ray.d[2] * best };
   }
   pickTarget(ray, reach, attack) {
     const p = G.player, pp = p.mount ? G.cr.seatPos(G.cr.get(p.mount) || { x: p.pos.x, y: p.pos.y, z: p.pos.z, ry: 0, sp: 'dodo', col: [0, 0, 0] }) : p.pos, cands = [];
     const add = (k, o, x, y, z, r, label) => { const d = Math.hypot(x - pp.x, z - pp.z) - r; if (d > reach || Math.abs(y - pp.y) > reach + r + 2.5) return null; const c = { k, o, p: { x, y, z }, r, label, d }; cands.push(c); return c; };
     const area = this.areaOf(pp.x, pp.z);
-    for (const c of G.cr.list.values()) { if (c.rider === G.code) continue; if (this.areaOf(c.x, c.z) !== area) continue; const s = SPECIES[c.sp], sc = G.cr.scaleOf(c); add('cr', c, c.x, c.y + s.h * sc * 0.5, c.z, Math.max(s.r, s.h * 0.4) * sc, c.name || s.n); }
+    for (const c of G.cr.list.values()) { if (c.rider === G.code || c.id === G.player.carriedBy) continue; if (this.areaOf(c.x, c.z) !== area) continue; const s = SPECIES[c.sp], sc = G.cr.scaleOf(c); add('cr', c, c.x, c.y + s.h * sc * 0.5, c.z, Math.max(s.r, s.h * 0.4) * sc, c.name || s.n); }
     for (const n of this.world.nodesNear(pp.x, pp.z, reach + 3)) { const N = NODE[n.t]; if (!attack && !['bush', 'pebble', 'fiber'].includes(N.kind)) continue; add('node', n, n.x, n.y + Math.min(N.h * n.s, 2.5) * 0.5, n.z, Math.max(N.r * n.s, 0.6), N.n); }
     if (!attack) {
       for (const [id, s] of G.build.near(pp.x, pp.z, reach + 2)) { const pt = partOf(s.t); if (['found', 'ceil', 'pillar', 'ramp', 'wall'].includes(pt) || pt === 'window') continue;
@@ -911,7 +912,7 @@ export class Game {
         const bx = pt === 'door' || pt === 'gate' || pt === 'gateway' ? null : boxesOf(s.t, s);
         if (bx && bx.length) { const b = bx[0], cy = s.y + (b[2] + b[3]) / 2; const cd = add('st', { id, s }, s.x, cy, s.z, Math.max(0.35, Math.min(1.0, Math.max(b[1] - b[0], b[5] - b[4]) / 2)), structName(s.t)); if (cd) cd.box = bx; continue; }
         add('st', { id, s }, s.x, s.y + (pt === 'door' || pt === 'gate' ? 1.2 : 0.6), s.z, pt === 'gateway' || pt === 'gate' ? 3 : 1.0, structName(s.t)); }
-      for (const [id, d] of G.build.drops) add('drop', { id, d }, d.x, d.y + 0.4, d.z, 0.8, d.kind === 'bag' ? `${d.name || ''}の遺体バッグ` : d.kind === 'stash' ? `🧳 ${d.name || ''}の荷物（ファストトラベル）` : d.kind === 'loot' ? `💰 ${d.name || ''}の戦利品` : d.kind === 'supply' ? '補給物資' : d.kind === 'nest' ? `${d.name || '巣'}（卵を取ると親が怒る）` : d.items && d.items.length > 1 ? 'アイテムバッグ' : (item((d.items[0] || {}).id) || {}).n || 'アイテム');
+      for (const [id, d] of G.build.drops) add('drop', { id, d }, d.x, d.y + 0.4, d.z, 0.8, d.kind === 'bag' ? `${d.name || ''}の遺体バッグ` : d.kind === 'stash' ? `🧳 ${d.name || ''}の荷物（ファストトラベル）` : d.kind === 'loot' ? `💰 ${d.name || ''}の戦利品` : d.kind === 'chest' ? '📦 収納箱の中身（まとめて回収）' : d.kind === 'supply' ? '補給物資' : d.kind === 'nest' ? `${d.name || '巣'}（卵を取ると親が怒る）` : d.items && d.items.length > 1 ? 'アイテムバッグ' : (item((d.items[0] || {}).id) || {}).n || 'アイテム');
       for (const e of G.cr.eggs.values()) add('egg', e, e.x, e.y + 0.3, e.z, 0.5, `${SPECIES[e.sp].n}の受精卵`);
       for (const n of this.world.notes) if (!p.notes.has(n.id)) add('note', n, n.x, n.y + 1, n.z, 0.8, 'エクスプローラーノート');
       for (const o of this.world.obelisks) add('ob', o, o.x, o.y + 2, o.z, 3, o.n);
@@ -1043,7 +1044,7 @@ export class Game {
       const it = p.heldItem(); const A = this.pRig; A.reset(); const moving = p.moving; p.walkPh = p.walkPh || 0;
       const atk = p.atkT > 0 ? Math.sin((1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.5)) * Math.PI) : 0;
       const melee = !p.mount && (!it || !['ranged', 'throw', 'food', 'water'].includes(it.cat)), swing = melee && p.atkT > 0 ? 1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.55) : null;
-      humanAnim(A, p.walkPh * 3.2, Math.min(1, moving / 4), atk, G.t, moving > 0.3, { aim: it && (it.cat === 'ranged') && (G.input.I.aim || p.atkT > 0), hold: !!it, swim: p.swim, sit: !!p.mount, crouch: p.crouch && !p.mount, ko: p.ko || !!p.downed, wh: (p.whT || 0) > G.t, swing, fist: !it && p.atkT > 0 });
+      humanAnim(A, p.walkPh * 3.2, Math.min(1, moving / 4), atk, G.t, moving > 0.3, { aim: it && (it.cat === 'ranged') && (G.input.I.aim || p.atkT > 0), hold: !!it, swim: p.swim, sit: !!p.mount, crouch: p.crouch && !p.mount && !p.carriedBy, hang: !!p.carriedBy, swayR: p.carriedBy ? -clamp(((G.cr.get(p.carriedBy) || {}).anim || {}).turn || 0, -2, 2) * 0.12 : 0, ko: p.ko || !!p.downed, wh: (p.whT || 0) > G.t, swing, fist: !it && p.atkT > 0 });
       const myN = p.netU > G.t, myY = p.pos.y + (p.mount ? -0.55 : 0), myO = this.tpHuman('me', myY, p.hurtT > 0 || myN ? { ...(p.hurtT > 0 ? { tint: [1.5, 0.7, 0.7] } : {}), ...(myN ? { net: p.netU - G.t } : {}) } : null);
       if (myO !== null || !(this.warp && this.warp.st === 'load')) out.push({ me: true, rig: A, mesh: this.pModel, x: p.pos.x, y: myY, z: p.pos.z, ry: p.mount ? (G.cr.get(p.mount) || {}).ry || p.yaw : p.yaw, sc: p.look && p.look.h || 1, held: it ? it.id : null, opts: myO });
     }
@@ -1053,7 +1054,7 @@ export class Game {
       // 他プレイヤーの攻撃：攻撃フラグが立った瞬間から振りかぶり〜振り下ろしを再生
       const atkOn = !!(r.a & 16); if (atkOn && !r.wasAtk && !r.mt) r.swT = 0.0001; r.wasAtk = atkOn; if (r.swT > 0) { r.swT += (G.dt || 0.016) / 0.6; if (r.swT >= 1) r.swT = 0; }
       const rIt = r.h ? ITEMS[r.h] : null, rRanged = rIt && ['ranged', 'throw'].includes(rIt.cat);
-      r.rig.reset(); humanAnim(r.rig, r.ph * 3.2, r.mt ? 0 : clamp((r.spd || 0) / 4, 0, 1), rRanged && atkOn ? 0.8 : 0, G.t, (r.spd || 0) > 0.4, { hold: !!r.h, sit: !!r.mt, crouch: !!(r.a & 4), swim: !!(r.a & 8) && !r.mt, ko: !!(r.a & 64), wh: !!(r.a & 256), aim: rRanged && atkOn, swing: !rRanged && r.swT > 0 ? r.swT : null });
+      r.rig.reset(); humanAnim(r.rig, r.ph * 3.2, r.mt ? 0 : clamp((r.spd || 0) / 4, 0, 1), rRanged && atkOn ? 0.8 : 0, G.t, (r.spd || 0) > 0.4, { hold: !!r.h, sit: !!r.mt, crouch: !!(r.a & 4), hang: !!(r.a & 1024), swim: !!(r.a & 8) && !r.mt, ko: !!(r.a & 64), wh: !!(r.a & 256), aim: rRanged && atkOn, swing: !rRanged && r.swT > 0 ? r.swT : null });
       let x = r.x, y = r.y, z = r.z, ry = r.ry; if (r.mt) { const c = G.cr.get(r.mt); if (c) { const s = G.cr.seatPos(c); x = s.x; y = s.y - 0.55; z = s.z; ry = c.ry; } }
       const ro = this.tpHuman('p:' + r.code, y, r.a & 512 ? { net: 99 } : null); if (ro === null && this.tpE.has('p:' + r.code)) continue;
       out.push({ rig: r.rig, mesh: m.mesh, x, y, z, ry, held: r.h || null, opts: ro, sc: r.look && r.look.h || 1 });

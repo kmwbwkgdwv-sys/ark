@@ -100,7 +100,7 @@ export class FX {
       if (o.net) for (const q of G.game.playerPositions()) { if (q.code === G.code || q.dead || q.mt) continue; if (Math.hypot(q.x - o.x, q.z - o.z) < 0.75 + o.hitR * 0.5 && o.y > q.y - 0.2 && o.y < q.y + 2.1) { // v11.10：プレイヤーにもネット
           G.game.sendTo(q.code, { t: 'netP', T: 15, from: G.code }); this.netBurst({ x: o.x, y: o.y, z: o.z }); G.game.netFx('netpop', { x: +o.x.toFixed(1), y: +o.y.toFixed(1), z: +o.z.toFixed(1) }, null, true); G.audio && G.audio.play('nethit'); return true; } }
       for (const c of G.cr.list.values()) {
-        if (c.dead || c.rider === G.code) continue; if (o.net && c.tamed && c.owner === G.code) continue; const s = SPECIES[c.sp], sc = G.cr.scaleOf(c); // 自分の恐竜はネットが通り抜ける
+        if (c.dead || c.rider === G.code || (G.player && c.id === G.player.carriedBy)) continue; if (o.net && c.tamed && c.owner === G.code) continue; /* v12.2：自分をつかんでいる恐竜は矢・弾が通り抜ける */ const s = SPECIES[c.sp], sc = G.cr.scaleOf(c); // 自分の恐竜はネットが通り抜ける
         const cy = c.y + s.h * sc * 0.5, rad = Math.max(s.r, s.h * 0.45) * sc + (o.hitR || 0); // ボーラ・ネットは広がるので当たりやすい
         const dx = o.x - c.x, dy = o.y - cy, dz = o.z - c.z; if (dx * dx + dy * dy + dz * dz > rad * rad) continue;
         if (o.boom) { this.explodeAt(o, o.y); return true; }
