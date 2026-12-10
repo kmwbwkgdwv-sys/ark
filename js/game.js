@@ -549,7 +549,7 @@ export class Game {
   onMsg(v) {
     const p = G.player;
     switch (v.t) {
-      case 'dmg': p.hurt(v.a, v.tor || 0, v.n, false, v.kb ? { from: v.kb, boss: !!v.bs, sz: v.sz || 1 } : null); if (v.fx) p.addFx(v.fx); if (v.blur) G.ui.blur(); if (v.pin) { p.pinT = G.t + v.pin; G.ui.notify('押さえ込まれて動けない！'); } break;
+      case 'dmg': p.hurt(v.a, v.tor || 0, v.n, false, v.kb ? { from: v.kb, boss: !!v.bs, sz: v.sz || 1, km: v.km || 1 } : null); if (v.fx) p.addFx(v.fx); if (v.blur) G.ui.blur(); if (v.pin) { p.pinT = G.t + v.pin; G.ui.notify('押さえ込まれて動けない！'); } break;
       case 'buff': if (v.k === 'courage') { p.courageT = G.t + v.d; G.ui.notify('勇気の咆哮：攻撃力アップ・受けるダメージダウン'); } break;
       case 'xp': p.addXp(v.n, false); break;
       case 'give': for (const s of Inv.deserialize(v.items)) p.giveStack(s); if (v.m) G.ui.notify(v.m); break;
@@ -582,7 +582,7 @@ export class Game {
       case 'eggTheft': C.eggTheft(e, e.from); break;
       case 'hit': C.applyHit(e); break; case 'carcass': C.applyCarcass(e); break; case 'feed': C.applyFeed(e); break; case 'take': C.applyTake(e); break; case 'narc': C.applyNarc(e); break;
       case 'cmd': C.applyCmd(e); break; case 'mount': { const c = C.get(e.id); if (!c || (c.rider && c.rider !== e.from) || !C.hasSaddle(c)) this.sendTo(e.from, { t: 'mountFail' }); else C.applyMount(e); break; }
-      case 'dismount': C.applyDismount(e); break; case 'grab': C.applyGrab(e); break; case 'rideAtk': C.applyRideAtk(e); break; case 'special': applySpecial(e); break; case 'dinoGive': C.applyDinoGive(e); break; case 'strain': C.applyStrain(e); break;
+      case 'dismount': C.applyDismount(e); break; case 'grab': C.applyGrab(e); break; case 'rideAtk': C.applyRideAtk(e); break; case 'rideAnim': C.applyRideAnim(e); break; case 'rbreath': C.applyRBreath(e); break; case 'special': applySpecial(e); break; case 'dinoGive': C.applyDinoGive(e); break; case 'strain': C.applyStrain(e); break;
       case 'summon': this.startBoss(e.boss, e.ob, e.from); break;
       case 'egg': this.hostPlaceEgg(e.e); break; case 'takeEgg': this.hostTakeEgg(e.id, e.from); break;
       case 'netCut': this.hostNetCut(e); break; // v11.9
@@ -658,13 +658,14 @@ export class Game {
   }
   // ---------- テレポート ----------
   teleport(x, y, z, msg) { const p = G.player; if (p.mount) p.dismount(true); p.pos = { x, y: y + 0.5, z }; p.vel = { x: 0, y: 0, z: 0 }; p.zone = this.world.zoneAt(x, z); this.fadeT = 1; if (msg) G.ui.notify(msg, 'lv'); }
+  hitStop(s) { this.hitStopU = Math.max(this.hitStopU || 0, performance.now() + s * 1000); }
   // ---------- ループ ----------
   loop(t) {
     if (this.ctxLost) return; requestAnimationFrame((tt) => this.loop(tt)); this.lastLoop = performance.now();
     let dt = (t - this.last) / 1000; this.last = t; if (!(dt > 0)) dt = 0.016;
     if (dt > 1.2 && !document.hidden && G.started) this.saveSoon(); // 長く固まった直後は早めに保存しておく
     if (dt < 0.25 && this.adaptive) this.adapt(dt);
-    dt = Math.min(dt, 0.05);
+    dt = Math.min(dt, 0.05); if (this.hitStopU && performance.now() < this.hitStopU) dt *= 0.12; // v12.1：当たった瞬間のわずかなヒットストップ
     G.dt = dt; G.t += dt;
     const pf0 = performance.now(), gap = pf0 - (this._pfEnd || pf0); let pf1 = pf0;
     try { this.update(dt); pf1 = performance.now(); this.render(dt); } catch (e) { console.error(e); this.lastErr = String(e && e.message || e).slice(0, 120); if (!this.errShown) { this.errShown = true; G.ui.notify('エラー: ' + e.message); } }
@@ -1129,13 +1130,16 @@ export class Game {
     const el = this._thEl || (this._thEl = document.getElementById('threat')); if (!el) return;
     const p = G.player, yaw = G.input.I.camYaw || 0, out = [], now = performance.now();
     if (!p.dead && !this.warp) for (const c of G.cr.list.values()) {
-      if (c.tamed || c.dead || c.ko) { c._pd = null; continue; } const S = SPECIES[c.sp]; if (!S || S.temper !== 'aggressive' || S.boss) continue;
-      const dx = c.x - p.pos.x, dz = c.z - p.pos.z; if (Math.abs(dx) > 55 || Math.abs(dz) > 55) { c._pd = null; continue; } const d = Math.hypot(dx, dz); if (d > 55) { c._pd = null; continue; }
-      const tg = c.target, hunt = G.isHost ? !!tg && ((tg.k === 'p' && tg.id === G.code) || (tg.k === 'c' && tg.id === p.mount)) : c._pd != null && c._pd - d > 0.18 && (c.spdNow || 0) > 2.2; // ホスト以外は「近づいてくる速さ」で判断
-      c._pd = d; if (!hunt) continue; let rel = Math.atan2(dx, dz) - yaw; rel = Math.atan2(Math.sin(rel), Math.cos(rel)); if (Math.abs(rel) < 0.9) continue; out.push({ c, d, rel });
+      if (c.tamed || c.dead || c.ko) { c._pd = null; continue; } const S = SPECIES[c.sp], wn = !!(c.warnOn && c.warnP); if (!S || S.boss || (!wn && S.temper !== 'aggressive')) continue;
+      const dx = c.x - p.pos.x, dz = c.z - p.pos.z, lim = wn ? 70 : 55; if (Math.abs(dx) > lim || Math.abs(dz) > lim) { c._pd = null; continue; } const d = Math.hypot(dx, dz); if (d > lim) { c._pd = null; continue; }
+      const tg = c.target, me = wn && G.cr.warnsMe(c), hunt = me || (G.isHost ? !!tg && ((tg.k === 'p' && tg.id === G.code) || (tg.k === 'c' && tg.id === p.mount)) : c._pd != null && c._pd - d > 0.18 && (c.spdNow || 0) > 2.2); // ホスト以外は「近づいてくる速さ」で判断
+      c._pd = d; if (!hunt) continue; let rel = Math.atan2(dx, dz) - yaw; rel = Math.atan2(Math.sin(rel), Math.cos(rel));
+      // v12：自分に向けた威嚇：画面のふちを赤く光らせて振動（音を消していても気づける）
+      if (me && c._wf !== c.warnT0 && d < 55) { c._wf = c.warnT0; G.ui.warnFlash(rel); try { navigator.vibrate && navigator.vibrate([80, 50, 80]); } catch { } if (Math.abs(rel) > 1.9 && now - (c._warn || 0) > 15000) { c._warn = now; G.audio && G.audio.play('heart', 1); } }
+      if (Math.abs(rel) < (me ? 0.7 : 0.9)) continue; out.push({ c, d, rel, w: me });
     }
-    out.sort((a, b) => a.d - b.d); const key = out.slice(0, 3).map(o => o.c.id + ':' + Math.round(o.rel * 10) + ':' + Math.round(o.d / 5)).join('|'); if (key === this._thKey) return; this._thKey = key;
-    el.innerHTML = out.slice(0, 3).map(o => { const sx = -Math.sin(o.rel), sy = Math.cos(o.rel), op = clamp(1.25 - o.d / 55, 0.35, 1), sc = clamp(1.5 - o.d / 60, 0.8, 1.4); return `<div class="th${Math.abs(o.rel) > 2.2 ? ' back' : ''}" style="left:${(50 + sx * 36).toFixed(1)}%;top:${(48 - sy * 31).toFixed(1)}%;opacity:${op.toFixed(2)};transform:translate(-50%,-50%) rotate(${(-o.rel).toFixed(3)}rad) scale(${sc.toFixed(2)})"><i></i><b>${Math.round(o.d)}m</b></div>`; }).join('');
+    out.sort((a, b) => (b.w ? 1 : 0) - (a.w ? 1 : 0) || a.d - b.d); const key = out.slice(0, 3).map(o => o.c.id + ':' + Math.round(o.rel * 10) + ':' + Math.round(o.d / 5) + (o.w ? 'w' : '')).join('|'); if (key === this._thKey) return; this._thKey = key;
+    el.innerHTML = out.slice(0, 3).map(o => { const sx = -Math.sin(o.rel), sy = Math.cos(o.rel), op = clamp(1.25 - o.d / 55, 0.35, 1), sc = clamp(1.5 - o.d / 60, 0.8, 1.4); return `<div class="th${Math.abs(o.rel) > 2.2 ? ' back' : ''}${o.w ? ' wn' : ''}" style="left:${(50 + sx * 36).toFixed(1)}%;top:${(48 - sy * 31).toFixed(1)}%;opacity:${op.toFixed(2)};transform:translate(-50%,-50%) rotate(${(-o.rel).toFixed(3)}rad) scale(${sc.toFixed(2)})"><i></i><b style="transform:rotate(${o.rel.toFixed(3)}rad)">${o.w ? '！' : ''}${Math.round(o.d)}m</b></div>`; }).join(''); // 文字は回さずに読みやすく
     const back = out.find(o => Math.abs(o.rel) > 1.9 && o.d < 40 && now - (o.c._warn || 0) > 15000);
     if (back) { back.c._warn = now; G.audio && G.audio.play('heart', 1); try { navigator.vibrate && navigator.vibrate([60, 60, 60]); } catch { } if (!this._thNote || now - this._thNote > 30000) { this._thNote = now; G.ui.notify(`⚠️ 後ろから ${(SPECIES[back.c.sp] || {}).n || '敵'} が迫っている！`, 'death'); } }
   }

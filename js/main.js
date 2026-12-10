@@ -24,7 +24,7 @@ async function boot() {
   try { T.scene = new TitleScene($('#cv')); T.scene.onRoar = () => T.music && T.music.roarNow(0.7); frame(); } catch (e) { console.warn('title 3D', e); $('#title').classList.add('no3d'); }
   $('#tStatus').textContent = '接続中…';
   const online = await G.net.init(FIREBASE_CONFIG);
-  $('#tStatus').innerHTML = (online ? 'オンライン（Firebaseと同期）' : `オフライン（この端末のみに保存）${G.net.lastErr ? `<br><small>${G.net.lastErr}</small>` : ''}`) + '　<span class="dim">v11.11</span>';
+  $('#tStatus').innerHTML = (online ? 'オンライン（Firebaseと同期）' : `オフライン（この端末のみに保存）${G.net.lastErr ? `<br><small>${G.net.lastErr}</small>` : ''}`) + '　<span class="dim">v12.1</span>';
   const saved = localStorage.getItem(CODE_KEY); T.code = saved;
   if (saved) { $('#btnCont').classList.remove('hidden'); $('#contCode').textContent = '引き継ぎコード ' + fmtCode(saved); preloadChar(saved); } else $('#contCode').textContent = 'はじめての人は「新規ワールド作成」から';
   $('#btnNew').onclick = () => newGame();

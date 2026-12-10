@@ -22,7 +22,7 @@ export class Audio {
       this.master.connect(comp); comp.connect(c.destination);
       // 効果音のバス（瀕死の時はここをこもらせる）・環境音・UI
       this.muffle = c.createBiquadFilter(); this.muffle.type = 'lowpass'; this.nyq = c.sampleRate / 2 - 60; this.muffle.frequency.value = this.nyq; this.muffle.connect(this.master);
-      this.sfx = c.createGain(); this.sfx.connect(this.muffle); this.amb = c.createGain(); this.amb.gain.value = 0.9; this.amb.connect(this.muffle); this.ui = c.createGain(); this.ui.gain.value = 0.8; this.ui.connect(this.master);
+      this.sfx = c.createGain(); this.sfx.connect(this.muffle); this.amb = c.createGain(); this.amb.gain.value = 0.9; this.amb.connect(this.muffle); this.ui = c.createGain(); this.ui.gain.value = 0.8; this.ui.connect(this.master); this.warnBus = c.createGain(); this.warnBus.gain.value = 1.15; this.warnBus.connect(this.master); // v12：威嚇音の優先バス（瀕死のこもりの影響を受けない）
       // 残響：屋外（短い）・渓谷（はっきりしたこだま）・洞窟（長く濃い）
       this.revOut = this.conv(this.ir(1.6, 2.8, [], 0.5)); this.revCanyon = this.conv(this.ir(3.2, 2.2, [0.28, 0.61, 0.97, 1.4], 0.8)); this.revCave = this.conv(this.ir(3.4, 1.6, [0.07, 0.13, 0.21], 1.2));
       // ノイズ素材
@@ -79,6 +79,57 @@ export class Audio {
     if (!this.ctx || !G.player) return; const L = this.lp, d = Math.hypot(x - L.x, y - L.y, z - L.z), maxD = k === 'roar' ? 260 : k === 'boom' ? 400 : k === 'warp' || k === 'tpcharge' || k === 'tpland' || k === 'tphum' ? 160 : k === 'tpvent' ? 110 : k === 'stomp' ? 140 : k === 'flap' ? 120 : k === 'turret' ? 140 : 90; if (d > maxD) return;
     this.play(k, v, pitch, { pos: [x, y, z], maxD, d });
   }
+  // ===== v12：威嚇の音（種ごと・優先バス・はっきりした3D定位）と、環境音を一時的に下げるダッキング =====
+  duck(sec, lvl = 0.3) { if (!this.ctx || !this.amb) return; const t = this.ctx.currentTime, g = this.amb.gain; try { g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.setTargetAtTime(0.9 * lvl, t, 0.06); g.setTargetAtTime(0.9, t + sec, 0.5); } catch { } }
+  warnSnd(k, x, y, z, sz = 1, pitch = 1) {
+    if (!this.ctx || !this.lp) return; const L = this.lp, d = Math.hypot(x - L.x, y - L.y, z - L.z), maxD = k === 'roar' ? 280 : 160; if (d > maxD) return;
+    const t = this.ctx.currentTime + 0.005, P = { pos: [x, y, z], maxD, d, bus: this.warnBus, ref: 6 + Math.min(6, sz * 2) }, v = 1.2;
+    switch (k) {
+      case 'roar': this.roar(t, v * 1.1, pitch, P); break;
+      case 'crouch': this.growl(t, v, pitch, P); break;
+      case 'frill': this.rattle(t, v, P); break;
+      case 'stomp': this.snort(t, v, pitch, P); break;
+      case 'screech': this.screech(t, v, pitch, P); break;
+      case 'jaw': this.thrum(t, v, pitch, P); break;
+      case 'hiss': this.hiss(t, v, P); break;
+    }
+  }
+  growl(t, v, pitch, P) { // 低くうなり、歯をむき出す（喉のゴロゴロ＋歯の間を抜ける息）
+    const c = this.ctx, dur = 1.35, mix = c.createGain(); this.out(mix, { ...P, wet: 0.18 });
+    const s = c.createOscillator(); s.type = 'sawtooth'; s.frequency.setValueAtTime(70 * pitch, t); s.frequency.linearRampToValueAtTime(98 * pitch, t + dur * 0.7); s.frequency.linearRampToValueAtTime(82 * pitch, t + dur);
+    const am = c.createOscillator(), amg = c.createGain(), tr = c.createGain(); am.frequency.value = 16 + 6 * pitch; amg.gain.value = 0.5; am.connect(amg); amg.connect(tr.gain); tr.gain.value = 0.5;
+    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 720 * pitch; f.Q.value = 1.6; const g = c.createGain(); this.env(g, t, 0.25, 0.75 * v, dur);
+    s.connect(tr); tr.connect(f); f.connect(g); g.connect(mix); s.start(t); s.stop(t + dur + 0.1); am.start(t); am.stop(t + dur + 0.1);
+    this.nz(this.pink, t + 0.1, dur * 0.9, 0.2 * v, 'bandpass', 1400 * pitch, 2, { a: 0.3 }, 2300 * pitch, mix);
+    this.nz(this.brown, t, dur, 0.32 * v, 'lowpass', 260, 0.7, { a: 0.2 }, null, mix);
+  }
+  rattle(t, v, P) { // 襟巻きを震わせるカタカタ音＋ホゥ、ホゥという鳴き声
+    const o = { ...P, wet: 0.22 };
+    for (let i = 0; i < 16; i++) this.nz(this.white, t + i * 0.045, 0.03, 0.24 * v, 'bandpass', 3000 + (i % 3) * 500, 3, o);
+    this.osc('sine', 540, t + 0.75, 0.35, 0.32 * v, { ...o, a: 0.04 }, 380); this.osc('sine', 540, t + 1.15, 0.4, 0.3 * v, { ...o, a: 0.04 }, 340);
+    this.nz(this.white, t + 0.7, 0.8, 0.15 * v, 'highpass', 3500, 0.7, { ...o, a: 0.1 });
+  }
+  snort(t, v, pitch, P) { // 鼻を鳴らして低くうなる（足踏みの音は前足が地面を打つたびに鳴る）
+    const o = { ...P, wet: 0.15 };
+    this.nz(this.pink, t, 0.35, 0.75 * v, 'bandpass', 520 * pitch, 1.2, { ...o, a: 0.02 }, 260 * pitch); this.nz(this.pink, t + 0.45, 0.28, 0.55 * v, 'bandpass', 600 * pitch, 1.2, { ...o, a: 0.02 }, 300 * pitch);
+    this.osc('sawtooth', 88 * pitch, t + 0.05, 0.6, 0.2 * v, { ...o, a: 0.08 }, 66 * pitch); this.osc('sine', 44 * pitch, t + 0.05, 0.7, 0.45 * v, { ...o, a: 0.1 }, 36 * pitch);
+  }
+  screech(t, v, pitch, P) { // 翼竜・鳥の甲高い金切り声
+    const o = { ...P, wet: 0.3, rev: 'canyon' }, f = 900 * pitch;
+    this.osc('sawtooth', f, t, 0.9, 0.22 * v, { ...o, a: 0.03 }, f * 1.5); this.osc('square', f * 2.02, t + 0.05, 0.7, 0.05 * v, { ...o, a: 0.05 }, f * 2.8);
+    this.nz(this.white, t, 0.9, 0.22 * v, 'bandpass', 2600 * pitch, 2, { ...o, a: 0.05 }, 3400 * pitch);
+  }
+  thrum(t, v, pitch, P) { // 水中：腹に響く低い脈動と泡
+    const o = { ...P, wet: 0.35 };
+    for (let i = 0; i < 3; i++) this.osc('sine', 48 * pitch, t + i * 0.32, 0.28, 0.75 * v, { ...o, a: 0.02 }, 34 * pitch);
+    this.nz(this.brown, t, 1.0, 0.38 * v, 'lowpass', 300, 0.8, { ...o, a: 0.2 });
+    for (let i = 0; i < 5; i++) { const f = rnd(300, 700); this.osc('sine', f, t + rnd(0, 0.9), 0.08, 0.07 * v, { ...o, a: 0.005 }, f * 1.8); }
+  }
+  hiss(t, v, P) { // クモ・サソリなど：シューッという威嚇音と牙を鳴らす音
+    const o = { ...P, wet: 0.15 };
+    this.nz(this.white, t, 1.2, 0.48 * v, 'highpass', 2800, 0.8, { ...o, a: 0.12 }, 4200);
+    for (let i = 0; i < 10; i++) this.nz(this.white, t + 0.15 + i * 0.07, 0.03, 0.22 * v, 'bandpass', 4500, 4, o);
+  }
   // ---- 効果音 ----
   play(k, v = 1, pitch = 1, o = {}) {
     if (!this.ctx) return; const now = performance.now(); if (this.last[k] && now - this.last[k] < 35 && !o.pos) return; this.last[k] = now;
@@ -94,6 +145,9 @@ export class Audio {
       case 'breath': // 鼻息の荒い呼吸（吸って吐く）
         this.nz(PK, t, 0.7 * (1 / pitch), 0.4 * v, 'bandpass', 380 * pitch, 0.9, { ...P, a: 0.35, wet: 0.08 }, 620 * pitch);
         this.nz(PK, t + 0.85 / pitch, 0.9 / pitch, 0.55 * v, 'bandpass', 700 * pitch, 0.8, { ...P, a: 0.05, wet: 0.08 }, 260 * pitch); break;
+      case 'heavyhit': this.osc('sine', 62, t, 0.45, 0.95 * v, { bus: this.master, wet: 0.2, a: 0.004 }, 28); this.nz(BR, t, 0.4, 0.85 * v, 'lowpass', 420, 0.8, { bus: this.master, wet: 0.15 }); this.nz(W, t, 0.08, 0.45 * v, 'bandpass', 1700, 1, { bus: this.master, wet: 0.1 }); break; // v12：大型の一撃の重い衝撃
+      case 'flame': this.nz(BR, t, 0.5, 0.6 * v, 'bandpass', 500 * pitch, 0.8, { ...P, wet: 0.15, a: 0.05 }, 300 * pitch); this.nz(PK, t, 0.45, 0.3 * v, 'bandpass', 1400 * pitch, 0.7, { ...P, wet: 0.1, a: 0.05 }, 900 * pitch); break; // v12.1：ブレスの噴射音
+      case 'chomp': for (let i = 0; i < 3; i++) this.nz(BR, t + i * 0.09, 0.08, 0.32 * v, 'lowpass', 700 * pitch, 1, { ...P, wet: 0.05 }); this.nz(PK, t + 0.05, 0.25, 0.16 * v, 'bandpass', 900 * pitch, 1.2, { ...P, wet: 0.05, a: 0.05 }, 400 * pitch); break; // 食事の咀嚼
       case 'swoosh': this.nz(PK, t, 0.35, 0.7 * v, 'bandpass', 300, 1.4, { ...P, a: 0.08, wet: 0.05 }, 1600); break; // 巨大な尾が空気を切る
       // v9：羽ばたき（打ち下ろしの「バサッ！」：低い風圧のかたまり＋布がはためく音）。pitch が低いほど大きな翼で重い
       case 'flap': { const big = 1 / Math.max(0.35, pitch);

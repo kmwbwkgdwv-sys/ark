@@ -15,8 +15,8 @@ export class Input {
     const fail = () => { if (!this.lockPending) return; this.lockPending = false; this.lockErr = (this.lockErr || 0) + 1; if (this.lockErr >= 3) this.lockFail = true; }; // 3回続けて固定できなければ、固定せずに遊ぶ
     const lock = () => { if (this.lockFail || !canvas.requestPointerLock) return false; this.lockPending = true; this.lockReqT = performance.now(); try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(fail); } catch { this.lockFail = true; this.lockPending = false; return false; } return true; };
     this.lockMouse = () => { if (mouseOK() && !this.locked && !this.uiBlock && G.started) lock(); };
-    canvas.addEventListener('mousedown', e => { if (!mouseOK()) return; G.audio && G.audio.init(); if (this.lockPending && !this.locked && performance.now() - this.lockReqT > 1500) fail(); if (!this.locked && !this.uiBlock && !this.lockFail && (!this.lockReqT || performance.now() - this.lockReqT > 1500)) { if (lock()) return; } if (e.button === 0) { this.I.attack = true; this.press.add('attack'); } if (e.button === 2) this.aim = true; if (e.button === 1) { e.preventDefault(); this.press.add('mmb'); } }); // v9：中クリックでピン
-    addEventListener('mouseup', e => { if (e.button === 0) this.I.attack = false; if (e.button === 2) this.aim = false; });
+    canvas.addEventListener('mousedown', e => { if (!mouseOK()) return; G.audio && G.audio.init(); if (this.lockPending && !this.locked && performance.now() - this.lockReqT > 1500) fail(); if (!this.locked && !this.uiBlock && !this.lockFail && (!this.lockReqT || performance.now() - this.lockReqT > 1500)) { if (lock()) return; } if (e.button === 0) { this.I.attack = true; this.press.add('attack'); } if (e.button === 2) { this.aim = true; this.rHeld = true; this.press.add('attack2'); } if (e.button === 1) { e.preventDefault(); this.press.add('mmb'); } }); // v9：中クリックでピン
+    addEventListener('mouseup', e => { if (e.button === 0) this.I.attack = false; if (e.button === 2) { this.aim = false; this.rHeld = false; } });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     document.addEventListener('pointerlockchange', () => { this.locked = document.pointerLockElement === canvas; if (this.locked) { this.lockReqT = 0; this.lockErr = 0; this.lockPending = false; } });
     document.addEventListener('pointerlockerror', fail);
@@ -26,7 +26,7 @@ export class Input {
       const s = 0.0024 * G.settings.sens * (G.lookMul || 1); this.I.camYaw -= e.movementX * s; this.I.camPitch = clamp(this.I.camPitch - e.movementY * s * (G.settings.invert ? -1 : 1), -1.45, 1.3); });
     addEventListener('wheel', e => { if (this.uiBlock || !G.started) return; const p = G.player; if (!p) return; this.I.hotPressed = ((p.sel + (e.deltaY > 0 ? 1 : -1)) + 10) % 10; }, { passive: true });
     if (this.touch) this.setupTouch();
-    addEventListener('blur', () => { this.keys.clear(); this.I.attack = false; });
+    addEventListener('blur', () => { this.keys.clear(); this.I.attack = false; this.rHeld = false; });
   }
   kd(e) {
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
@@ -106,14 +106,15 @@ export class Input {
     I.jump = k.has('Space') || this.btnHeld.has('jump'); I.jumpPressed = p.has('Space');
     if (this.sprintToggle && G.player && G.player.exh) this.sprintToggle = false; // スタミナ切れで自動的に解除
     I.sprint = k.has('ShiftLeft') || k.has('ShiftRight') || this.sprintToggle; // スマホはダッシュボタンで切り替えた時だけ本気ダッシュ
-    if (p.has('KeyC') || p.has('ControlLeft')) this.crouchToggle = !this.crouchToggle; I.crouch = this.crouchToggle;
+    const mounted = !!(G.player && G.player.mount); // v12.1：騎乗中の C は第3アクション（しゃがみではない）
+    if (p.has('ControlLeft') || (p.has('KeyC') && !mounted)) this.crouchToggle = !this.crouchToggle; I.crouch = this.crouchToggle;
     I.attackPressed = p.has('attack'); if (this.uiBlock) { I.attack = false; I.attackPressed = false; }
     I.interactPressed = p.has('KeyE') || p.has('btn:use'); I.useHeld = k.has('KeyE') || this.btnHeld.has('use'); I.tHeld = k.has('KeyT') || this.btnHeld.has('whistle'); // v11：T／📣の長押し＝個別の命令ホイール // v11：長押し（蘇生） I.reloadPressed = p.has('KeyR') || p.has('btn:reload'); I.rotatePressed = p.has('KeyQ') || p.has('btn:rotate') || (p.has('KeyR') && G.player && G.player.heldItem() && G.player.heldItem().cat === 'struct');
     I.hotPressed = I.hotPressed ?? null; for (let i = 0; i < 10; i++) if (p.has('Digit' + ((i + 1) % 10))) I.hotPressed = i;
-    I.aim = this.aim;
+    I.aim = this.aim && !mounted; I.attack2Pressed = p.has('attack2') || p.has('btn:atk2'); I.attack2 = !!this.rHeld || this.btnHeld.has('atk2'); if (this.uiBlock) { I.attack2 = false; I.attack2Pressed = false; }
     const ui = { inv: p.has('KeyI') || p.has('Tab') || p.has('btn:inv'), map: p.has('KeyM') || p.has('btn:map'), tp: p.has('KeyO'), journal: p.has('KeyJ'), skills: p.has('KeyK'), party: p.has('KeyP') || p.has('btn:party'), menu: p.has('Escape') || p.has('btn:menu'), chat: p.has('Enter') || p.has('btn:chat'), pin: p.has('KeyB') || p.has('mmb') || p.has('btn:pin'), cam: p.has('KeyV') || p.has('btn:cam'), drop: p.has('KeyG'), whistle: p.has('KeyX'), nv: p.has('KeyN') || p.has('btn:nv'), giveup: p.has('btn:giveup'), wStay: p.has('KeyH'), wAttack: p.has('KeyU') };
     I.grabPressed = p.has('KeyF') || p.has('btn:grab');
-    I.specialPressed = p.has('KeyX') || p.has('btn:special'); // v8：騎乗中の特技
+    I.specialPressed = p.has('KeyX') || p.has('btn:special') || (mounted && p.has('KeyC')); // v8：騎乗中の特技 → v12.1：C（第3アクション）
     p.clear(); const out = { ...I, ui }; I.hotPressed = null; return out;
   }
 }

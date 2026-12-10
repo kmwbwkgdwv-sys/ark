@@ -26,6 +26,7 @@ function abilityText(s, sp) {
 }
 import { openLayoutEditor, applyLayout } from './layoutEditor.js';
 import { ABIL, abilityInfo, specialOf } from './abilities.js';
+import { MOVES, rideSet } from './rideAtk.js';
 import { iconHTML } from './icons.js';
 import { PIN } from './pins.js';
 import { clamp, lerp, hexToRgb } from './engine/math.js';
@@ -153,6 +154,9 @@ export class UI {
     const d = document.createElement('div'); d.dataset.id = id; d.dataset.q = q; fill(d); box.append(d); while (box.children.length > 4) box.firstChild.remove(); life(d);
   }
   pickupMany(items, who) { for (const i of items) this.pickup(i.id, i.q); }
+  // v12：威嚇の画面演出：狙われた方向のふちが赤く光る／近くの大型の咆哮で画面がぶれる（音を消していても分かる）
+  warnFlash(rel) { const el = $('#warnFlash'); if (!el) return; el.style.setProperty('--cx', (50 + Math.sin(rel) * 22).toFixed(1) + '%'); el.style.setProperty('--cy', (50 + Math.cos(rel) * 22).toFixed(1) + '%'); el.classList.remove('on'); void el.offsetWidth; el.classList.add('on'); }
+  roarBlur(k = 1) { const el = $('#roarBlur'); if (!el) return; el.style.setProperty('--k', clamp(k, 0.2, 1).toFixed(2)); el.classList.remove('on'); void el.offsetWidth; el.classList.add('on'); }
   hurtFlash() { const h = $('#hurt'); h.style.opacity = 0.55; clearTimeout(this._ht); this._ht = setTimeout(() => h.style.opacity = 0, 160); }
   blur() { const b = $('#blur'); b.classList.add('fxOn'); b.style.opacity = 1; clearTimeout(this._bt); this._bt = setTimeout(() => { b.style.opacity = 0; setTimeout(() => { if (b.style.opacity === '0') b.classList.remove('fxOn'); }, 1600); }, 2500); }
   floatText(pos, v, col) { const d = document.createElement('div'); d.className = 'float'; d.textContent = v; d.style.color = col; $('#floats').appendChild(d); this.floats.push({ d, x: pos.x, y: pos.y, z: pos.z, t: 0 }); }
@@ -680,8 +684,9 @@ export class UI {
   // v11.8：パソコンのキー操作の一覧（メニュー → 操作）
   showKeys() {
     const K = [
-      ['移動・視点', [['W A S D', '移動'], ['マウス', '視点を回す（動かすだけで回る）。クリックでマウスを固定、Escで解除'], ['Space', 'ジャンプ／泳いでいる時は上へ／空を飛ぶ恐竜は飛び立つ・上昇'], ['Shift', 'ダッシュ'], ['C・左Ctrl', 'しゃがむ（切り替え）／空を飛ぶ恐竜は下降'], ['V', '視点の切り替え（1人称・3人称）']]],
-      ['行動', [['左クリック', '攻撃・道具を使う・建物を置く'], ['右クリック（押している間）', 'ねらう（望遠鏡・双眼鏡・スコープはズーム）'], ['E', '調べる・拾う・開ける・恐竜に乗る／降りる・水を飲む'], ['E（長押し）', '倒れた仲間を起こす'], ['1〜0・ホイール', 'ホットバーの切り替え'], ['R', 'リロード（建物を持っている時は回転）'], ['Q', '建物を回転'], ['G', '持っている物を落とす'], ['F', '恐竜に乗っている時：生き物をつかむ／はなす'], ['X', '恐竜に乗っている時：特技／乗っていない時：口笛ホイール'], ['N', '暗視ゴーグルのオン・オフ']]],
+      ['移動・視点', [['W A S D', '移動'], ['マウス', '視点を回す（動かすだけで回る）。クリックでマウスを固定、Escで解除'], ['Space', 'ジャンプ／泳いでいる時は上へ／空を飛ぶ恐竜は飛び立つ・上昇'], ['Shift', 'ダッシュ'], ['C・左Ctrl', 'しゃがむ（切り替え）。空を飛ぶ恐竜に乗っている時は左Ctrlで下降'], ['V', '視点の切り替え（1人称・3人称）']]],
+      ['行動', [['左クリック', '攻撃・道具を使う・建物を置く'], ['右クリック（押している間）', 'ねらう（望遠鏡・双眼鏡・スコープはズーム）'], ['E', '調べる・拾う・開ける・恐竜に乗る／降りる・水を飲む'], ['E（長押し）', '倒れた仲間を起こす'], ['1〜0・ホイール', 'ホットバーの切り替え'], ['R', 'リロード（建物を持っている時は回転）'], ['Q', '建物を回転'], ['G', '持っている物を落とす'], ['F', '恐竜に乗っている時：生き物をつかむ／はなす'], ['X', '乗っていない時：口笛ホイール'], ['N', '暗視ゴーグルのオン・オフ']]],
+      ['恐竜に乗って戦う', [['左クリック（長押しで連続）', 'メイン攻撃（噛みつき・ひっかき・角突きなど）'], ['右クリック', 'サブ攻撃・特殊攻撃（尻尾なぎ払い・踏みつけ・突進・飛びかかり・つかむ。ワイバーンは長押しでブレス）'], ['C（X）', '第3アクション（威嚇咆哮・転がるなど）'], ['カメラの向き', '向けた方へ首と体を回して攻撃する（斜め前・横の相手にも当たる）']]],
       ['恐竜への命令', [['T（短く押す）', 'ねらった自分の恐竜に「こっちに来い」／野生をねらうと仲間がその相手を攻撃'], ['T（長押し）', '命令ホイール（ねらった1体、または口笛で全員）'], ['H', '待機（ここで待て）'], ['U', '攻撃しろ（ねらった相手）'], ['遠くの自分の恐竜をねらって E', '呼んで、そばに来たら自動で乗る']]],
       ['画面', [['I・Tab', 'インベントリ'], ['K', '能力・スキルボード'], ['M', '地図'], ['O', '🌀 テレポート'], ['J', 'ノート'], ['P', 'パーティー'], ['B・中クリック', 'ピンを置く'], ['Enter', 'チャット'], ['Esc', 'メニュー（マウスの固定も解除）']]],
     ];
@@ -847,7 +852,7 @@ export class UI {
       h += `<div class="ctitle">動作の記録（固まった時）</div><div class="sumline">${L.length ? L.map(esc).join('<br>') : 'まだ記録はありません（0.12秒以上止まった時に記録）'}<br><small class="dim">${esc(info)}</small></div>${L.length ? `<button data-a="copy" data-v="${esc([info, ...L].join(' / '))}" class="mini">記録をコピー</button>` : ''}`; } // v10.1
     h += `<div class="rb"><button data-a="help">❓ 遊び方・操作</button><button data-a="fullscreen">⛶ 全画面</button><button data-a="saveQuit" class="danger">💾 セーブしてタイトルへ</button></div></div><div class="col right">`;
     h += `<div class="ctitle">設定</div><div class="setrow">視点感度 ${opt('sens', [[0.5, '低'], [1, '中'], [1.6, '高'], [2.4, '最高']])}</div><div class="setrow">カメラ距離 ${opt('view', [[1, '近い'], [3, '普通'], [5, '遠い']])}</div><div class="setrow">視野角 ${opt('fov', [[60, '60'], [70, '70'], [85, '85']])}</div><div class="setrow">視点 ${opt('fpv', [[true, '一人称'], [false, '三人称']])}<small class="dim"> （V キー/📷でも切替）</small></div><div class="setrow">画質 ${opt('quality', [[0, '低'], [1, '中'], [2, '高']])}</div><div class="setrow">🪶 軽量化モード ${opt('lite', [[false, 'OFF'], [true, 'ON']])}</div><div class="sumline dim">軽量化モード：解像度・描画距離を下げ、影・足元の草・鳥や蛍などの演出を省略して動きを軽くします（再読み込みで反映）</div><div class="setrow">他のアプリの音楽と同時再生 ${opt('mix', [[true, 'ON'], [false, 'OFF']])}</div><div class="sumline dim">ON：Spotifyなどを流したままゲームの音も鳴ります（iPhoneはマナーモード中はゲーム音が消えます）</div><div class="setrow">音量 ${opt('sound', [[0, 'OFF'], [0.3, '小'], [0.6, '中'], [1, '大']])}</div><div class="setrow">上下反転 ${opt('invert', [[false, 'OFF'], [true, 'ON']])}</div>`;
-    h += `<div class="sumline dim">${G.day}日目　バージョン v11.11</div></div></div>`; return h;
+    h += `<div class="sumline dim">${G.day}日目　バージョン v12.1</div></div></div>`; return h;
   }
   // ---------- HUD ----------
   buildHotbar() { const hb = $('#hotbar'); hb.innerHTML = Array.from({ length: 10 }, (_, i) => `<div class="hs" data-hot="${i}"><span class="k">${(i + 1) % 10}</span><span class="ic"></span><span class="q"></span><i class="dur"></i></div>`).join(''); }
@@ -953,9 +958,17 @@ export class UI {
       show('[data-btn="reload"]', it && (it.cat === 'ranged' || it.ammo)); show('[data-btn="rotate"]', it && it.cat === 'struct');
       if (!this._tameT || G.t - this._tameT > 2) { this._tameT = G.t; let n = 0; for (const c of G.cr.list.values()) if (c.tamed && c.owner === G.code && !c.dead) { n = 1; break; } this._hasTame = n; } show('[data-btn="whistle"]', this._hasTame);
       const I = G.input; if (I) { const sb = $('[data-btn="sprint"]'), cb = $('[data-btn="crouch"]'); if (sb) sb.classList.toggle('on', !!I.sprintToggle); if (cb) cb.classList.toggle('on', !!I.crouchToggle); } }
-    { const sb = $('[data-btn="special"]'); if (sb) { const m = p.mount && G.cr.get(p.mount), S = m && specialOf(m.sp); sb.classList.toggle('show', !!S); if (S) { sb.classList.toggle('cd', (m.mySpCd || 0) > G.t); if (sb.dataset.k !== m.sp) { sb.dataset.k = m.sp; sb.innerHTML = pict('b_special') + `<small style="position:absolute;bottom:-14px;left:50%;transform:translateX(-50%);font-size:9px;white-space:nowrap;text-shadow:0 1px 2px #000">${S.n}</small>`; } } } }
+    { const m = p.mount && G.cr.get(p.mount), sb = $('[data-btn="special"]'), ab = $('[data-btn="atk2"]'), rh = $('#rideHud'); // v12.1：騎乗の3系統の攻撃（ボタンと右下の操作ガイド・クールタイム）
+      const mv = m ? [0, 1, 2].map(i => MOVES[rideSet(m.sp)[i]]) : null;
+      if (sb) { sb.classList.toggle('show', !!mv); if (mv) { sb.classList.toggle('cd', (m.mySpCd || 0) > G.t); if (sb.dataset.k !== m.sp) { sb.dataset.k = m.sp; sb.innerHTML = pict('b_special') + `<small>${mv[2].n}</small>`; } } }
+      if (ab) { ab.classList.toggle('show', !!mv); if (mv) { ab.classList.toggle('cd', (m.myBCd || 0) > G.t); if (ab.dataset.k !== m.sp) { ab.dataset.k = m.sp; ab.innerHTML = pict('b_atk') + `<small>${mv[1].n.replace('（長押し）', '')}</small>`; } } }
+      if (rh) { if (!mv) { if (rh.style.display !== 'none') rh.style.display = 'none'; } else { if (rh.style.display === 'none') rh.style.display = '';
+        const tch = G.input && G.input.touch, keys = tch ? ['攻撃', '重撃', '特技'] : ['左', '右', 'C'], sig = m.sp + (tch ? 't' : 'k');
+        if (rh.dataset.k !== sig) { rh.dataset.k = sig; rh.innerHTML = mv.map((v, i) => `<div class="rh ${'abc'[i]}"><b>${keys[i]}</b><span>${v.n}</span><em></em><i></i></div>`).join(''); }
+        const rows = rh.children, cds = [[p.cd || 0, p.cd0 || 1], [(m.myBCd || 0) - G.t, m.myBCd0 || 1], [(m.mySpCd || 0) - G.t, m.mySpCd0 || 1]];
+        for (let i = 0; i < 3 && i < rows.length; i++) { const [l, T] = cds[i], on = l > 0.05, el = rows[i]; el.classList.toggle('cd', on); const bar = el.lastChild, em = el.children[2]; const w = on ? clamp(l / T, 0, 1) * 100 : 0; bar.style.width = w.toFixed(0) + '%'; const tx = on && i > 0 ? Math.ceil(l) + '秒' : i === 1 && mv[1].breath ? '長押し' : i === 2 && m.rolling ? 'ON' : ''; if (em.textContent !== tx) em.textContent = tx; } } } }
     { const gb = $('[data-btn="grab"]'); if (gb) { const m = p.mount && G.cr.get(p.mount); const can = !!(m && G.cr.canCarry(m)); gb.classList.toggle('hidden', !can); if (can) { const k = m.carry ? 'b_drop' : 'b_grab'; if (gb.dataset.k !== k) { gb.dataset.k = k; gb.innerHTML = pict(k); } } } }
-    const mb = $('#mountbar'); if (p.mount) { const c = G.cr.get(p.mount); if (c) { const st = calcStats(c); mb.style.display = ''; const hpv = G.isHost ? c.hp : (c.hpPct ?? 1) * st.hp; mb.innerHTML = `<b>${esc(c.name)}</b> Lv${c.lv}<div class="mb"><i style="width:${pct(hpv, st.hp)};background:#e55"></i></div><div class="mb${p.mexh ? ' exh' : ''}"><i style="width:${pct(p.mst ?? st.st, st.st)};background:#5c5"></i></div><small>${SPECIES[c.sp].fly ? 'ジャンプ:離陸・上昇 しゃがみ:下降 カメラを下に向けて前進:急降下' : ''}${G.cr.canCarry(c) ? ' F/🦅:つかむ・放す' : ''} E/✋:降りる</small>`; } } else mb.style.display = 'none';
+    const mb = $('#mountbar'); if (p.mount) { const c = G.cr.get(p.mount); if (c) { const st = calcStats(c); mb.style.display = ''; const hpv = G.isHost ? c.hp : (c.hpPct ?? 1) * st.hp; mb.innerHTML = `<b>${esc(c.name)}</b> Lv${c.lv}<div class="mb"><i style="width:${pct(hpv, st.hp)};background:#e55"></i></div><div class="mb${p.mexh ? ' exh' : ''}"><i style="width:${pct(p.mst ?? st.st, st.st)};background:#5c5"></i></div><small>${SPECIES[c.sp].fly ? 'ジャンプ:離陸・上昇 Ctrl/しゃがみ:下降 カメラを下に向けて前進:急降下' : ''}${G.cr.canCarry(c) ? ' F/🦅:つかむ・放す' : ''} E/✋:降りる</small>`; } } else mb.style.display = 'none';
     this.downHud(p); this.scopeHud(p); this.gpsHud(p); { const nb = $('[data-btn="nv"]'); if (nb) { nb.classList.toggle('show', p.tekOn('head', true)); nb.classList.toggle('on', !!p.nvOn); } const nf = $('#nvfx'); if (nf) nf.classList.toggle('on', !!p.nvOn); }
     this.netAimHud(p); // v11.10：ネットガンでねらった相手の状態
     // ターゲット
@@ -1011,6 +1024,8 @@ export class UI {
     // v10：近くの受精卵：孵化の進み具合と温度（適温か）
     for (const e of G.cr.eggs.values()) { const dd = Math.hypot(e.x - p.pos.x, e.z - p.pos.z); if (dd > 14) continue; const sp = R.project(e.x, e.y + 0.9, e.z); if (!sp) continue; const [lo, hi] = incubRange(e.sp), T = e.temp, ok = T != null && T >= lo && T <= hi;
       out.push([sp, `🥚 ${Math.floor((e.inc || 0) * 100)}%${T != null ? ` ${T}℃${ok ? '✅' : T < lo ? '❄️' : '🔥'}` : ''}${(e.hp ?? 1) < 0.99 ? ` 💔${Math.round((e.hp ?? 1) * 100)}%` : ''}`, ok ? 't' : 'k']); }
+    // v12：威嚇中の生き物の頭上に赤い「！」（プレイヤーや仲間の恐竜を狙っているとき）
+    for (const c of G.cr.list.values()) { if (!c.warnOn || !c.warnP || c.dead || c.ko) continue; const d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z); if (d > 90) continue; const s = SPECIES[c.sp], sp = R.project(c.x, c.y + s.h * G.cr.scaleOf(c) + 0.9 + Math.min(2, d * 0.02), c.z); if (sp) out.push([sp, '!', 'wn']); }
     // v11：照準の先の自分の恐竜（遠くでも）と、命令を受けた恐竜の頭上アイコン
     { const tc = G.game.cmdTgt; if (tc && !tc.dead) { const s = SPECIES[tc.sp], sp = R.project(tc.x, tc.y + s.h * G.cr.scaleOf(tc) + 1.0, tc.z); if (sp) out.push([sp, `[ターゲット中] ${tc.name || s.n}(Lv${tc.lv}) ${Math.round(Math.hypot(tc.x - p.pos.x, tc.z - p.pos.z))}m`, 'tgt']); } }
     for (const c of G.cr.list.values()) { if (!c.cmdIcon || c.cmdIcon.t < G.t || c.dead) continue; const s = SPECIES[c.sp], sp = R.project(c.x, c.y + s.h * G.cr.scaleOf(c) + 1.6, c.z); if (sp) out.push([sp, `📣 ${c.cmdIcon.txt}`, 'cmdi']); }
@@ -1029,6 +1044,8 @@ const HELP = `<div class="help"><h2>❓ 遊び方</h2>
 <p><b>目的</b>：裸一貫で謎の島を生き抜き、恐竜をテイムし、拠点を築き、5つの洞窟でアーティファクトを集めてオベリスクの守護者を倒そう。最後は赤のオベリスクの炎竜。</p>
 <p><b>サバイバル</b>：体力・スタミナ・食料・水分・重量・気絶値・酸素・体温を管理。寒い場所では食料、暑い場所では水分の消費が増える。防具の耐寒・耐暑、焚き火、屋根の下で体温を保とう。重量オーバーだと動けない。</p>
 <p><b>序盤</b>：素手で木を叩く→わら・木材、茂みでE→ベリー・繊維、小石でE→石。エングラム（Iキー→エングラム）で石のピッケル・斧・焚き火・槍・寝袋・わらの建築物を習得。</p>
+<p><b>恐竜に乗って戦う</b>：左クリック（攻撃ボタン）＝メイン攻撃、右クリック（重撃ボタン）＝サブ・特殊攻撃、C（特技ボタン）＝咆哮などの第3アクション。技は恐竜ごとに違い、右下（スマホは下）に表示される。カメラを向けた方へ攻撃する。</p>
+<p><b>威嚇に注意</b>：肉食恐竜などは襲う前に咆哮・身を低く構える・足踏みなどで威嚇する（頭上と画面端に赤い「！」、画面のふちが赤く光る）。威嚇のあいだに距離をとるか、迎え撃つ準備をしよう。20〜30秒逃げ切れば、たいていはあきらめる。</p>
 <p><b>テイム</b>：棍棒・パチンコ・麻酔矢などで気絶値を溜めて気絶させる→Eで好物を入れる（草食はベリー、肉食は生肉。キブルが最高）。目覚めそうならナルコベリー/麻酔薬を与える。攻撃するとテイム効率が下がる。</p>
 <p><b>テイムした恐竜</b>：Eで命令ホイール（乗る・ついてこい・待機・うろつく・受動/中立/攻撃的・持ち物・能力値）。命令しないと基本その場で待機。中立は自分が襲われた時と<b>飼い主が襲われた時（近く35m）</b>だけ反撃、受動は何もしない、攻撃的は近くの敵に向かう。好物（合うキブル／草食はメジョベリー／肉食は極上の生肉）を持ち物に入れると、ケガをした時に勝手に食べて回復。食料が無いと飢えて死ぬ（その前に通知）。重量を超える荷物を持たせると動けない。死んだ恐竜は生き返らない。恐竜のレベルが上がるとポイントがもらえ、能力値に振れる（リセット不可）。</p>
 <p><b>スポーンと死亡</b>：死ぬたびにスポーン地点を選べる。場所ごとに難易度があり、北や火山のふもとは肉食恐竜が多い。ベッド／簡易ベッド（3回で壊れる）を置くとそこからも復活できる。死ぬと持ち物はすべて遺体バッグとして落ち、緑の光の柱が目印。拾えば全部取り戻せる。</p>

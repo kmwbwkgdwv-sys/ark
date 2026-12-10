@@ -42,6 +42,12 @@ export class FX {
   }
   remoteFx(k, p, d) {
     if (k === 'netshot') { this.projectile({ x: p.x, y: p.y, z: p.z, vx: d[0], vy: d[1], vz: d[2], g: 9.8, dmg: 0, tor: 0, owner: '', kind: 'netP', visual: true, life: 4 }); G.audio && G.audio.play3d && G.audio.play3d('netgun', p.x, p.y, p.z, 1, 0.8); return; } // v11.9
+    if (k === 'rroar') { // v12.1：騎乗中・野生の咆哮／鳴き声（みんなの画面で音・揺れ・砂ぼこり）
+      const sz = d && d[0] || 1, sk = d && d[1] || 0, pitch = Math.max(0.45, Math.min(2.4, 1.7 / Math.sqrt(sz + 0.3))); G.audio && G.audio.warnSnd && G.audio.warnSnd(['roar', 'stomp', 'screech', 'jaw'][sk] || 'roar', p.x, p.y, p.z, sz, pitch);
+      let best = null, bd = 6; for (const c of G.cr.list.values()) { const dd = Math.hypot(c.x - p.x, c.z - p.z); if (dd < bd) { bd = dd; best = c; } } if (best && !(best.roarT > 0)) best.roarT = 1.4;
+      const pp = G.player && G.player.pos; if (pp && sk === 0) { const dd = Math.hypot(pp.x - p.x, pp.z - p.z), R = 20 + sz * 8; if (dd < R) { G.game.shake = Math.max(G.game.shake || 0, (0.15 + Math.min(0.4, sz * 0.12)) * (1 - dd / R)); if (dd < 20 && sz >= 1.25) G.ui && G.ui.roarBlur && G.ui.roarBlur(0.4 + (1 - dd / 20) * 0.5); }
+        if (best && G.cr.dustRing) G.cr.dustRing(best, sz, 0.8); }
+      return; }
     if (k === 'netpop') { this.netBurst(p); G.audio && G.audio.play3d && G.audio.play3d('nethit', p.x, p.y, p.z, 1, 1); return; }
     if (k === 'netbreak') { this.netBurst(p, 0.7, true); G.audio && G.audio.play3d && G.audio.play3d('netbreak', p.x, p.y, p.z, 1, 1); return; }
     if (k === 'tpIn') { G.game && G.game.tpArrive && G.game.tpArrive(p, d); return; } // v11.3：転送の到着（光の柱＋再構成）
@@ -51,7 +57,7 @@ export class FX {
     else if (k === 'zap') { for (let i = 0; i < 7; i++) { const sp = rnd(12, 22); this.p(p.x, p.y, p.z, d[0] * sp + rnd(-3, 3), d[1] * sp + rnd(-2, 2), d[2] * sp + rnd(-3, 3), rnd(0.25, 0.5), [0.55, 0.8, 1], 0.9, rnd(0.3, 0.7), true); } }
     else if (k === 'gas') { for (let i = 0; i < 6; i++) { const sp = rnd(6, 12); this.p(p.x, p.y, p.z, d[0] * sp + rnd(-2, 2), d[1] * sp + rnd(-1, 1.5), d[2] * sp + rnd(-2, 2), rnd(0.9, 1.6), [0.45, 0.85, 0.25], 0.55, rnd(1.2, 2.2), true); } }
     else if (k === 'slam') { for (let i = 0; i < 40; i++) { const a = i / 40 * 6.28; this.p(p.x + Math.cos(a) * 3, p.y + 0.3, p.z + Math.sin(a) * 3, Math.cos(a) * 14, rnd(1, 4), Math.sin(a) * 14, 0.8, [0.6, 0.55, 0.45], 0.8, 0.6, false, 6); } G.audio && G.audio.play('hit'); }
-    else if (k === 'ratk') { this.burst(p, [0.8, 0.8, 0.8], 5, 2); if (d && d[0] > 0) this.blood(p, null, 10, 1.2); }
+    else if (k === 'ratk') { this.burst(p, [0.8, 0.8, 0.8], 5, 2); if (d && d[0] > 0) { this.blood(p, null, 10, 1.2); for (let i = 0; i < 6; i++) this.p(p.x, p.y, p.z, rnd(-3, 3), rnd(0.5, 3), rnd(-3, 3), rnd(0.25, 0.5), [1, 0.95, 0.8], 0.8, rnd(0.08, 0.16), true, 4); } } // v12.1：当たった瞬間の白い閃光
     else if (k === 'blood') this.blood(p, d && d.length === 3 ? d : null, 12, 1);
     else if (k === 'bola') this.burst(p, [0.6, 0.4, 0.2], 10, 2);
     else if (k === 'bones') { G.game.addBones(p, d); this.burst(p, [0.85, 0.82, 0.74], 8, 1.5); }

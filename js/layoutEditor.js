@@ -1,7 +1,7 @@
 // スマホのボタン配置・サイズの調整（⚙️ 設定 →「ボタン配置・サイズ」）
 import { G } from './state.js';
 
-const NAMES = { attack: '⚔️ 攻撃', use: '✋ アクション', jump: '⤴️ ジャンプ', sprint: '🏃 ダッシュ', crouch: '🧎 しゃがみ', reload: '🔁 弾薬', rotate: '🔄 回転', cam: '👁 視点', whistle: '📣 口笛', grab: '🦅 つかむ' };
+const NAMES = { attack: '⚔️ 攻撃', use: '✋ アクション', jump: '⤴️ ジャンプ', sprint: '🏃 ダッシュ', crouch: '🧎 しゃがみ', reload: '🔁 弾薬', rotate: '🔄 回転', cam: '👁 視点', whistle: '📣 口笛', grab: '🦅 つかむ', special: '✨ 特技（第3アクション）', atk2: '💥 重撃（サブ攻撃）' };
 const $ = (s) => document.querySelector(s);
 const save = () => { try { localStorage.setItem('primal_settings', JSON.stringify(G.settings)); } catch { } };
 

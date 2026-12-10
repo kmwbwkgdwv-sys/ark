@@ -1,6 +1,7 @@
 // プレイヤー：サバイバルステータス・移動・採取・戦闘・クラフト・騎乗
 import { G } from './state.js';
 import { ABIL, crWeight, spdMul, riderSpecial, shoulderInsul } from './abilities.js';
+import { rideMove } from './rideAtk.js';
 import { ITEMS, item, RECIPES, SLOTS, STARTER_ENGRAMS, ENGRAMS, PREREQ } from './data/items.js';
 import { SPECIES, calcStats, speeds, weightMul } from './data/species.js';
 import { clamp, lerp, rnd, rndi, angDiff, pick } from './engine/math.js';
@@ -201,7 +202,9 @@ export class Player {
     if (!raw && !(o && o.boss) && this.hp >= this.maxHp * 0.7 && amt >= this.hp) { amt = Math.max(0, this.hp - rndi(1, 10)); G.ui.notify('💢 根性で踏みとどまった！ 今のうちに逃げろ'); }
     this.hp -= amt; this.tor = clamp(this.tor + tor * (1 - this.fort * 0.005), 0, this.maxTor * 1.2);
     if (!raw) { this.ifrU = G.t + 0.5; // 無敵時間と軽いノックバック（体勢を立て直して逃げられる）
-      if (o && o.from && !this.mount && !this.swim) { const dx = this.pos.x - o.from[0], dz = this.pos.z - o.from[1], l = Math.hypot(dx, dz) || 1, k = 5 + Math.min(4, (o.sz || 1) * 1.3); this.vel.x = dx / l * k; this.vel.z = dz / l * k; if (this.onGround) this.vel.y = Math.max(this.vel.y, 3.2); this.kbU = G.t + 0.28; } }
+      if (o && o.from && !this.mount && !this.swim) { const km = o.km || 1, dx = this.pos.x - o.from[0], dz = this.pos.z - o.from[1], l = Math.hypot(dx, dz) || 1, k = (5 + Math.min(4, (o.sz || 1) * 1.3)) * km; this.vel.x = dx / l * k; this.vel.z = dz / l * k; if (this.onGround) this.vel.y = Math.max(this.vel.y, 3.2 + (km - 1) * 2.5); this.kbU = G.t + 0.28 + (km - 1) * 0.25; }
+      // v12：大型の一撃は重い衝撃音と画面の揺れ
+      if (o && (o.sz || 0) >= 1.25) { const q = Math.min(1, (o.sz - 1) / 2) * Math.sqrt(o.km || 1); G.game.shake = Math.max(G.game.shake || 0, 0.2 + q * 0.45); G.audio && G.audio.play('heavyhit', 0.6 + q * 0.5); try { navigator.vibrate && navigator.vibrate(90 + Math.round(q * 120)); } catch { } } }
     this.hurtT = 0.4; G.ui.hurtFlash(); G.audio && G.audio.play('hurt');
     if (src && amt > 2 && !raw) G.fx.blood({ x: this.pos.x, y: this.pos.y + 1.15, z: this.pos.z }, null, 6 + Math.min(10, amt / 4), 0.7);
     if (this.hp <= 0) { if (this.canGoDown(src)) this.goDown(src); else this.die(src); }
@@ -245,7 +248,7 @@ export class Player {
 
   // ---------- 毎フレーム ----------
   update(dt, I) {
-    if (this.netU > G.t) I = { ...I, mx: 0, mz: 0, jump: false, jumpPressed: false, attack: false, attackPressed: false, sprint: false, specialPressed: false, reloadPressed: false, grabPressed: false }; // v11.10：ネットに捕まっている間は動けない・攻撃できない
+    if (this.netU > G.t) I = { ...I, mx: 0, mz: 0, jump: false, jumpPressed: false, attack: false, attackPressed: false, sprint: false, specialPressed: false, reloadPressed: false, grabPressed: false, attack2: false, attack2Pressed: false }; // v11.10：ネットに捕まっている間は動けない・攻撃できない
     this.playT += dt; this.cd = Math.max(0, this.cd - dt); this.atkT = Math.max(0, this.atkT - dt); this.hurtT = Math.max(0, this.hurtT - dt);
     if (this.pendingHit) { this.pendingHit.t -= dt; if (this.pendingHit.t <= 0) { const h = this.pendingHit; this.pendingHit = null; this.meleeHit(h.held, h.it); } }
     if (this.dead) return;
@@ -367,7 +370,11 @@ export class Player {
     if (this.reloadT > 0) { this.reloadT -= dt; if (this.reloadT <= 0) this.finishReload(); }
     if (it && it.cat === 'struct' && !this.mount) G.build.updateGhost(this, it); else G.build.hideGhost();
     if (I.rotatePressed && it && it.cat === 'struct') G.build.rotateGhost();
-    if (this.mount && (G.cr.get(this.mount) || {}).netU > G.t) { /* ネットで動けない恐竜は特技・攻撃もできない */ } else if (this.mount) { if (I.specialPressed) { const c = G.cr.get(this.mount); if (c && !riderSpecial(c, this)) G.ui.notify('この恐竜には特技がない'); } if (I.attack && this.cd <= 0) this.mountAttack(); return; }
+    if (this.mount && (G.cr.get(this.mount) || {}).netU > G.t) { /* ネットで動けない恐竜は特技・攻撃もできない */ } else if (this.mount) { const c = G.cr.get(this.mount); if (c) { // v12.1：騎乗中の3系統の攻撃（左＝メイン・右＝サブ・C＝第3アクション）
+        const mvB = rideMove(c.sp, 'b');
+        if (I.specialPressed) G.cr.rideAction(c, this, 'c');
+        if (mvB && mvB.breath) { if (I.attack2) G.cr.rideBreath(c, this, dt); } else if (I.attack2Pressed) G.cr.rideAction(c, this, 'b');
+        if (I.attack && this.cd <= 0) G.cr.rideAction(c, this, 'a'); } return; }
     const fire = it && it.auto ? I.attack : I.attackPressed || (I.attack && (!it || it.cat === 'tool'));
     if (!fire || this.cd > 0) return;
     if (!it || it.cat === 'tool') return this.melee(held, it);
@@ -542,7 +549,7 @@ export class Player {
     if (this.zone && this.zone.kind === 'cave' && (sp.r || 1) * scale > (ABIL[c.sp] && ABIL[c.sp].cave ? 1.6 : 1.0)) { G.ui.notify('この恐竜は洞窟に入れない'); this.dismount(true); }
   }
   mountAttack() {
-    const c = G.cr.get(this.mount); if (!c) return; const sp = SPECIES[c.sp]; this.cd = sp.atk.cd * 0.9; this.atkT = 0.3;
+    const c = G.cr.get(this.mount); if (!c) return; return G.cr.rideAction(c, this, 'a'); // v12.1：種族ごとの攻撃へ const sp = SPECIES[c.sp]; this.cd = sp.atk.cd * 0.9; this.atkT = 0.3;
     // v9：攻撃でもスタミナを使う。0のまま無理に攻撃し続けると、恐竜の気絶値が上がる（限界で気を失い振り落とされる）
     const st = calcStats(c), cost = Math.max(3, st.st * 0.035);
     if (this.mst > 1) { this.mst = Math.max(0, this.mst - cost); this.mrest = Math.max(this.mrest || 0, 0.8); }

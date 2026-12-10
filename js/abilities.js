@@ -90,7 +90,7 @@ export function abilTick(dt) {
     if (c.dead) continue; const a = ABIL[c.sp];
     if (a && a.water) { if (inWater(c)) c.wetT = a.water.t; else if (c.wetT > 0) c.wetT -= dt; }
     if (c.bleedT > 0) { c.bleedT -= dt; const st = calcStats(c); c.hp -= st.hp * 0.012 * dt; if (c.hp <= 0 && !c.dead) G.cr.damage(c, 1, 0, c.bleedBy || {}); }
-    if (a && a.sp && !c.tamed && !c.ko && !c.sleeping && c.target && (c.spCd || 0) <= G.t) wildSpecial(c, a);
+    if (a && a.sp && !c.tamed && !c.ko && !c.sleeping && c.target && !(c.warnT > 0) && !(c.netU > G.t) && (c.spCd || 0) <= G.t) wildSpecial(c, a); // v12：威嚇が終わるまで特技は使わない
     if (c.rolling && !c.rider) c.rolling = false;
   }
 }
@@ -124,16 +124,24 @@ export function riderSpecial(c, pl) {
   G.net.ev({ t: 'special', id: c.id, k: S.k, x: c.x + fx * ahead, z: c.z + fz * ahead, ry: c.ry, from: G.code }, applySpecial);
   G.ui.notify(`特技：${S.n}`); return true;
 }
+// v12.1：騎乗の3系統の攻撃から使う特技（種族の表にない特技も、内容をいっしょに送る）
+export function riderSpecialS(c, pl, S) {
+  if (S.k === 'roll') { c.rolling = !c.rolling; G.ui.notify(c.rolling ? '体を丸めて転がる！（もう一度Cで戻る）' : '転がるのをやめた'); G.net.ev({ t: 'special', id: c.id, k: 'roll', on: c.rolling, S, from: G.code }, applySpecial); return; }
+  if (S.k === 'pounce' || S.k === 'charge') pl.mountDash = { t: S.k === 'charge' ? 0.7 : 0.38, spd: S.k === 'charge' ? 19 : 24 };
+  if (S.k === 'barrel') c.barrelT = G.t + 0.7;
+  const fx = Math.sin(c.ry), fz = Math.cos(c.ry), ahead = S.dist ? S.dist * 0.8 : 0;
+  G.net.ev({ t: 'special', id: c.id, k: S.k, x: c.x + fx * ahead, z: c.z + fz * ahead, ry: c.ry, S, from: G.code }, applySpecial);
+}
 // ---- 特技の効果（ホストで計算） ----
 export function applySpecial(e) {
-  const C = G.cr, c = C.get(e.id); if (!c || c.dead) return; const a = ABIL[c.sp]; if (!a || !a.sp) return; const S = a.sp, s = SPECIES[c.sp], st = calcStats(c), me = sizeOf(c);
+  const C = G.cr, c = C.get(e.id); if (!c || c.dead) return; const a = ABIL[c.sp]; const S = e.S || (a && a.sp); if (!S) return; const s = SPECIES[c.sp], st = calcStats(c), me = sizeOf(c);
   const foes = (r, x = c.x, z = c.z) => { const out = []; for (const o of C.list.values()) { if (o === c || o.dead || o.area !== c.area || o.boss || o.carriedBy) continue; if (c.tamed ? (o.tamed && o.owner === c.owner) || o.rider : !(o.tamed || o.rider)) continue; if (Math.hypot(o.x - x, o.z - z) < r + sizeOf(o)) out.push(o); } return out; };
   const people = (r, x = c.x, z = c.z) => c.tamed ? [] : G.game.playerPositions().filter(p => !p.dead && p.area === c.area && Math.hypot(p.x - x, p.z - z) < r);
   const scare = (o, t) => { o.fleeFrom = { x: c.x, z: c.z }; o.fleeT = t; o.target = null; o.calmT = null; o.state = 'flee'; };
   c.roarT = 0;
   if (S.k === 'roll') { c.rolling = !!e.on; return; }
   if (S.k === 'roar' || S.k === 'courage' || S.k === 'scare') {
-    c.roarT = 2.4; C.roarSnd && C.roarSnd(c);
+    c.roarT = e.wild ? 2.4 : 1.4; G.game.netFx('rroar', { x: c.x, y: c.y + SPECIES[c.sp].h * G.cr.scaleOf(c) * 0.7, z: c.z }, [+me.toFixed(1), S.k !== 'scare' ? 0 : s.fly ? 2 : s.swim ? 3 : 1]); // v12.1：咆哮の音と揺れはみんなの画面で
     for (const o of foes(S.r)) { const os = SPECIES[o.sp]; if (S.carnOnly && os.diet !== 'carn') continue; if (sizeOf(o) <= me * S.size) scare(o, o.tamed ? 3 : S.fear); }
     if (S.k === 'courage') { // 味方を強化
       const until = G.t + S.buff;
@@ -152,15 +160,15 @@ export function applySpecial(e) {
       return;
     }
     let best = null, bd = 4.5; for (const o of foes(4.5, e.x, e.z)) { const d = Math.hypot(o.x - e.x, o.z - e.z); if (d < bd) { bd = d; best = o; } }
-    if (best) { C.damage(best, dmg * 1.5, 0, { cr: c.id, fx: c.x, fz: c.z }); if (sizeOf(best) <= me * S.size) best.bolaT = S.pin; c.atkT = 0.45; c.atkFlag = true; }
+    if (best) { C.damage(best, dmg * 1.5, 0, { cr: c.id, fx: c.x, fz: c.z }); if (sizeOf(best) <= me * S.size) best.bolaT = S.pin; if (S.bleed && !best.dead) { best.bleedT = 8; best.bleedBy = { cr: c.id }; } c.atkT = 0.45; c.atkFlag = true; G.game.netFx('ratk', { x: best.x, y: best.y + 1, z: best.z }, [1, 5]); }
     return;
   }
   if (S.k === 'charge') {
     const fx = Math.sin(e.ry), fz = Math.cos(e.ry); c.atkT = 0.6; c.atkFlag = true;
-    if (e.wild) { c.ry = e.ry; c.leapT = G.t + 0.6; c.leapSpd = 15; }
+    if (e.wild) { c.ry = e.ry; c.leapT = G.t + 0.6; c.leapSpd = 15; c.chargeU = G.t + 0.6; c.atkK = 2; } // v12：角を下げた突進の姿勢・大きく吹き飛ばす
     const hx = e.wild ? c.x + fx * 8 : e.x, hz = e.wild ? c.z + fz * 8 : e.z;
-    for (const o of foes(4.5, hx, hz)) { C.damage(o, dmg * S.dmg, 0, { cr: c.id, fx: c.x, fz: c.z }); scare(o, 1.2); }
-    for (const p of people(4, hx, hz)) { if (p.mt) continue; if (!c.tamed) C.defendOwner(p.code, c); if (p.code === G.code) G.player.hurt(dmg * S.dmg, 0, C.label(c)); else G.game.sendTo(p.code, { t: 'dmg', a: dmg * S.dmg, tor: 0, n: C.label(c) }); }
+    for (const o of foes(4.5, hx, hz)) { C.damage(o, dmg * S.dmg, 0, { cr: c.id, fx: c.x, fz: c.z }); scare(o, 1.2); if (S.kb && !o.dead) { o.kbU = G.t + 0.4; const dx = o.x - c.x, dz = o.z - c.z, l = Math.hypot(dx, dz) || 1, k = S.kb * Math.min(1.6, me / Math.max(0.3, sizeOf(o))); o.vx = (o.vx || 0) + dx / l * k; o.vz = (o.vz || 0) + dz / l * k; if (!SPECIES[o.sp].fly && !SPECIES[o.sp].swim) o.vy = Math.max(o.vy || 0, k * 0.3); } } // v12.1：大きく吹き飛ばす
+    for (const p of people(4, hx, hz)) { if (p.mt) continue; if (!c.tamed) C.defendOwner(p.code, c); const kb = { from: [c.x, c.z], sz: +sizeOf(c).toFixed(1), km: 2.2 }; if (p.code === G.code) G.player.hurt(dmg * S.dmg, 0, C.label(c), false, kb); else G.game.sendTo(p.code, { t: 'dmg', a: dmg * S.dmg, tor: 0, n: C.label(c), kb: kb.from, sz: kb.sz, km: kb.km }); }
     return;
   }
   if (S.k === 'spin') {
