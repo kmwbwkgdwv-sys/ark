@@ -24,7 +24,7 @@ const TAILW = new Set(['stego', 'ankylo', 'kentro', 'saurope', 'doed', 'bronto',
 export const WARN_N = ['roar', 'crouch', 'frill', 'stomp', 'screech', 'jaw', 'hiss'];
 function warnStyle(c, sz) { const s = SPECIES[c.sp], sh = (MP[c.sp] || {}).shape; if (!s || s.boss) return -1;
   if (s.swim) return 5; if (sh === 'spider' || sh === 'scorpion') return 6; if (c.sp === 'dilo') return 2;
-  if (s.fly) return sh === 'dragon' ? 0 : 4; if (s.diet === 'herb') return 3; return sz >= 1.25 ? 0 : 1; }
+  if (s.fly) return sh === 'dragon' && c.sp !== 'griffin' ? 0 : 4; if (s.diet === 'herb') return 3; return sz >= 1.25 ? 0 : 1; }
 const warnDur = (k, sz) => k === 0 ? 1.5 + Math.min(0.5, Math.max(0, sz - 1.25) * 0.35) : k === 1 ? 1.25 + Math.min(0.3, sz * 0.2) : k === 3 ? 1.7 : k === 2 ? 1.6 : 1.4; // 1.2〜2.0秒（同じ値をホストとゲストで計算）
 const hid = (id) => { id = String(id); let h = 7; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0; return h >>> 0; };
 const NEST = new Set(['raptor', 'dilo', 'carno', 'trike', 'pachy', 'parasaur', 'compy', 'galli', 'iguano', 'kentro', 'yuty']); // 野生の巣を作る
@@ -704,7 +704,7 @@ export class Creatures {
     else if (c.warnS === 3 && CHARGE.has(c.sp) && d > 4 && d < 18) this.startCharge(c, st, ang, d); // 足踏みのあと角を下げて突進
   }
   startCharge(c, st, ang, d = 10) { const s = sx(c); c.ry = ang; c.leapSpd = s.spd[1] * st.sp * 1.3; const T = clamp((d - s.atk.r * this.scaleOf(c) * 0.5) / c.leapSpd + 0.2, 0.5, 1.5); c.leapT = G.t + T; c.chargeU = G.t + T + 0.35; c.chargeCd = G.t + 7; c.vx = Math.sin(ang) * c.leapSpd * 0.6; c.vz = Math.cos(ang) * c.leapSpd * 0.6; } // 相手に届くまで突っ込む
-  canTail(c) { if (c._tail == null) { const s = sx(c), sh = (MP[c.sp] || {}).shape; c._tail = TAILW.has(c.sp) || ((sh === 'biped' || sh === 'quad' || sh === 'dragon') && s.r * this.scaleOf(c) >= 1.2 && !s.fly); } return c._tail; }
+  canTail(c) { if (c._tail == null) { const s = sx(c), sh = (MP[c.sp] || {}).shape; c._tail = TAILW.has(c.sp) || (c.sp !== 'griffin' && (sh === 'biped' || sh === 'quad' || sh === 'dragon') && s.r * this.scaleOf(c) >= 1.2 && !s.fly); } return c._tail; }
   bigEaterAt(c) { const s = sx(c), mine = s.r * this.scaleOf(c); for (const o of this.list.values()) { if (o === c || !o.eating || !o.eatAt || o.tamed || o.dead || SCAV.has(o.sp)) continue; if (Math.hypot(o.eatAt.x - c.eatAt.x, o.eatAt.z - c.eatAt.z) > 5) continue; if (sx(o).r * this.scaleOf(o) > mine * 1.3) return o; } return null; }
   // 自分が狙われている威嚇か（ホストは標的、ゲストは体の向きで判断）
   warnsMe(c) { const p = G.player; if (!p || p.dead) return false; if (G.isHost && c.target) return (c.target.k === 'p' && c.target.id === G.code) || (c.target.k === 'c' && !!p.mount && c.target.id === p.mount); const d = Math.hypot(p.pos.x - c.x, p.pos.z - c.z); return d < 60 && Math.abs(angDiff(c.ry, Math.atan2(p.pos.x - c.x, p.pos.z - c.z))) < (d < 12 ? 0.9 : 0.55); }
@@ -945,7 +945,7 @@ export class Creatures {
     const I = G.input.I, rel = clamp(angDiff(c.ry, I.camYaw ?? c.ry), -1.1, 1.1);
     if (!mv.back) c.ry += rel * 0.45; // カメラを向けた方へ首と体を回して攻撃する
     c.atkK = mv.k; c.atkT = KDUR[mv.k] || 0.45; c.atkSide = rel >= 0 ? 1 : -1; c.atkFlag = true;
-    if (mv.lunge && !c.flying) pl.mountDash = { t: 0.16, spd: 5 + s.r * sc * 1.5 }; // 前に踏み込みながら噛みつく
+    if (mv.lunge && (!c.flying || mv.air)) pl.mountDash = { t: 0.16, spd: 5 + s.r * sc * 1.5 }; // 前に踏み込みながら噛みつく
     G.net.ev({ t: 'rideAnim', id: c.id, k: mv.k, sd: c.atkSide, ry: +c.ry.toFixed(2) }, (e) => this.applyRideAnim(e));
     { const sz = s.r * sc; if ((sz > 1.2 || mv.back) && G.audio && G.audio.play3d) G.audio.play3d('swoosh', c.x, c.y + sz * 0.5, c.z, Math.min(1.4, 0.4 + sz * 0.25), mv.back ? 0.8 : 1); }
     mv.hit.forEach((h, i) => setTimeout(() => { if (pl.mount !== c.id || c.dead || pl.dead) return; this.rideStrike(c, pl, mv, key, i); }, h * 1000));
@@ -1472,7 +1472,7 @@ export class Creatures {
 const M_BIPED = new Set(['biped', 'human', 'ape']);
 // アルファ（ARK風）：島に常に一定数いる強化個体。赤いオーラ・高い攻撃力・回復・群れのリーダー
 // 飛行恐竜がつかめる相手の大きさ（半径）
-export const CARRY = { ptera: 0.5, argent: 1.2, quetz: 1.3, pela: 0.35, tape: 0.45, wyv_fire: 1.0, wyv_light: 1.0, wyv_poison: 1.0 }; // v12.1：アルゲンはアンキロサウルスくらいまで運べる。v12.2：タペヤラ・ワイバーンも（味方プレイヤーもつかめる） // ×飛行生物の大きさ
+export const CARRY = { ptera: 0.5, argent: 1.2, quetz: 1.3, pela: 0.35, tape: 0.45, griffin: 1.0, snowowl: 0.75, wyv_fire: 1.0, wyv_light: 1.0, wyv_poison: 1.0 }; // v12.1：アルゲンはアンキロサウルスくらいまで運べる。v12.2：タペヤラ・ワイバーンも（味方プレイヤーもつかめる） // ×飛行生物の大きさ
 // 恐竜の3Dモデル（メッシュ・骨・模様）を作る。ゲーム内とタイトル画面で共用（v8）
 export function creatureModel(R, sp, col, sad = false, detail = 1) {
   const r = withDetail(detail || 1, () => buildCreature(sp, col, { saddle: sad, herb: SPECIES[sp].diet === 'herb' })); const pt = PATTERN[sp];
@@ -1495,7 +1495,7 @@ const SURP = 0.04; // 驚きの高レベルが混ざる確率（3〜5%）
 // 種ごとの「本来のランク」。これより低いランクの場所には出にくい
 const SP_RANK = { dodo: 1, parasaur: 1, trike: 1, ptera: 1, dilo: 1, galli: 1, lystro: 1, moschops: 1, compy: 1, dimorph: 1, otter: 1, pela: 1, ovis: 1, equus: 1, diplo: 1, castor: 1, megalo: 1, ichthy: 1, paracer: 1,
   stego: 2, iguano: 2, raptor: 2, theri: 2, sarco: 2, pachy: 2, bronto: 2, mega: 2,
-  carno: 3, thyla: 3, bary: 3, megather: 3, argent: 3, kapro: 3, spino: 3, kentro: 3, daeodon: 3, tape: 3, scorp: 3, spider: 3, bat: 3, megalania: 3, arthro: 3, dunkle: 3,
+  carno: 3, thyla: 3, bary: 3, megather: 3, argent: 3, snowowl: 3, griffin: 4, kapro: 3, spino: 3, kentro: 3, daeodon: 3, tape: 3, scorp: 3, spider: 3, bat: 3, megalania: 3, arthro: 3, dunkle: 3,
   rex: 4, yuty: 4, mammoth: 4, direwolf: 4, ankylo: 4, doed: 4, quetz: 4, saber: 4, rhino: 4, allo: 4, plesio: 4, basilo: 4,
   giga: 5, mosa: 5, wyv_fire: 5, wyv_light: 5, wyv_poison: 5,
   ovirap: 1, proto: 1, phiomia: 1, rhampho: 1, maia: 2, gastor: 2, pachyrh: 2, styraco: 2, chalico: 2, hyaeno: 2, troodon: 2, terator: 2, helico: 2, // v11.7

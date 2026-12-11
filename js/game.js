@@ -559,6 +559,7 @@ export class Game {
       case 'tpGo': if (!p.dead && !p.downed) this.warpTo({ x: v.x, y: v.y, z: v.z }, { msg: v.m, keepMount: true }); break; // v11：TEKテレポーターのパッドに一緒に乗っていた
       case 'tamed': p.tames++; G.audio && G.audio.play('tame'); if (v.id) setTimeout(() => G.ui.showNameTame(v.id, SPECIES[v.sp] ? SPECIES[v.sp].n : ''), 600); break;
       case 'grabbed': p.carriedBy = v.by; if (p.mount) p.dismount(true); G.ui.notify(`🦅 ${v.n} につかまれた！`); break;
+      case 'healp': p.hp = Math.min(p.maxHp, p.hp + p.maxHp * (v.f || 0.1)); G.ui.notify('💚 スノーアウルの鳴き声で回復した'); break; // v12.3
       case 'dropped': p.carriedBy = null; p.vel.y = 0; if (v.para) { p.chuteU = G.t + 40; G.ui.notify('🦅 放された：🪂 パラシュートでゆっくり降りる'); } else G.ui.notify('🦅 放された'); break;
       case 'kill': p.kills++; break;
       case 'bossWin': this.bossReward(v.boss); break;

@@ -252,6 +252,13 @@ export const SPECIES = {
   SPECIES.wyv_poison = W('ポイズン・ワイバーン', 'p', [0x3a5a2a, 0xa8c060, 0x2a1a30], { breath: 'poison', bd: 11 });
   SPECIES.eel = { n: 'デンキウナギ', shape: 'fish', temper: 'aggressive', diet: 'carn', sc: 1, r: 0.6, h: 0.35, hp: 140, st: 200, fd: 800, wt: 60, me: 7, spd: [4, 11], tor: 300, atk: { r: 1.7, cd: 1.2, shock: 45 },
     tame: { u: 6, ei: 2, td: 0.005, kib: 1 }, tameable: false, swim: true, egg: null, xp: 12, drop: { meat: [1, 2] }, biome: {}, pack: [4, 7], col: [0x2a3438, 0x8ab8c8, 0xf0e040] }; }
+// v12.3：グリフィン（山の高所に住む、ライオンの体とワシの頭・翼をもつ空の狩人）とスノーアウル（雪原の大きな白いフクロウ）
+SPECIES.griffin = { n: 'グリフィン', shape: 'dragon', temper: 'territorial', diet: 'carn', sc: 1.0, r: 1.5, h: 2.2, hp: 980, st: 900, fd: 3000, wt: 380, me: 42, spd: [5, 23], tor: 850,
+  atk: { r: 3.0, cd: 0.95 }, tame: { u: 18, ei: 3.5, td: 0.0035, kib: 3 }, ride: true, fly: true, egg: null, xp: 60, drop: { meat: [8, 14], hide: [6, 10], pelt: [2, 4] },
+  biome: { mountain: 0.45, snow: 0.15 }, pack: [1, 1], col: [0xb48a48, 0xe8d8b0, 0x6a4a28] };
+SPECIES.snowowl = { n: 'スノーアウル', shape: 'flyer', temper: 'territorial', diet: 'carn', sc: 1.35, r: 1.2, h: 1.7, hp: 560, st: 620, fd: 2400, wt: 260, me: 30, spd: [4, 19], tor: 520,
+  atk: { r: 2.4, cd: 1.0 }, tame: { u: 15, ei: 3, td: 0.004, kib: 3 }, ride: true, fly: true, egg: 'l', xp: 40, drop: { meat: [5, 9], hide: [3, 6], pelt: [2, 5] },
+  biome: { snow: 0.9, mountain: 0.12 }, pack: [1, 1], col: [0xf6f5f0, 0xe8e6de, 0x3a3630] };
 // v8：肩に乗せるカワウソ（川辺・海岸）と、洞窟の巨大ムカデ（酸で防具を溶かす）
 SPECIES.otter = { n: 'カワウソ', shape: 'mammal', temper: 'skittish', diet: 'carn', sc: 1.0, r: 0.35, h: 0.42, hp: 70, st: 150, fd: 900, wt: 40, me: 5, spd: [2.0, 7.5], tor: 60, amph: true,
   atk: { r: 0.8, cd: 1.0 }, tame: { u: 6, ei: 2, td: 0.005, kib: 1 }, egg: null, xp: 8, drop: { meat: [1, 2], pelt: [1, 2] },
@@ -277,7 +284,7 @@ export const PATTERN = {
   direwolf: [3, 1, 0.5, 'dark'], sarco: [4, 1.5, 0.6, 'dark'], mega: [3, 0.6, 0.6, 'dark'], scorp: [1, 3, 0.5, 'dark'], spider: [2, 2.5, 0.6, 'accent'], queen: [2, 1, 0.6, 'accent'],
   dragon: [4, 0.8, 0.6, 'dark'], allo: [1, 1.2, 0.6, 'dark'], giga: [3, 0.8, 0.6, 'dark'], compy: [1, 3, 0.6, 'dark'], galli: [2, 2, 0.4, 'dark'], pachy: [1, 1.8, 0.5, 'dark'],
   theri: [4, 1, 0.4, 'dark'], diplo: [1, 0.6, 0.4, 'dark'], lystro: [2, 3, 0.5, 'dark'], megalo: [2, 3, 0.4, 'light'], dimorph: [1, 3, 0.5, 'accent'], argent: [3, 1, 0.4, 'dark'],
-  ichthy: [3, 1, 0.6, 'dark'], mosa: [3, 0.5, 0.6, 'dark'], plesio: [2, 0.8, 0.5, 'dark'], dodo: [0, 1, 0, 'dark'],
+  ichthy: [3, 1, 0.6, 'dark'], snowowl: [2, 3.2, 0.5, 'dark'], griffin: [0, 1, 0, 'dark'], mosa: [3, 0.5, 0.6, 'dark'], plesio: [2, 0.8, 0.5, 'dark'], dodo: [0, 1, 0, 'dark'],
   iguano: [4, 1.2, 0.45, 'dark'], bary: [2, 1.6, 0.55, 'dark'], yuty: [3, 1, 0.5, 'dark'], kentro: [1, 1.4, 0.55, 'dark'], moschops: [4, 1.5, 0.4, 'dark'], doed: [2, 2.5, 0.35, 'dark'],
   kapro: [4, 1.6, 0.6, 'dark'], megalania: [2, 2.2, 0.6, 'accent'], daeodon: [3, 1, 0.4, 'dark'], thyla: [1, 2.4, 0.75, 'dark'], castor: [3, 1, 0.3, 'dark'], equus: [3, 0.8, 0.35, 'dark'],
   ovis: [0, 1, 0, 'dark'], paracer: [3, 0.6, 0.35, 'dark'], megather: [3, 1, 0.35, 'dark'], quetz: [3, 0.8, 0.4, 'dark'], pela: [3, 1, 0.5, 'dark'], tape: [1, 2, 0.45, 'accent'],

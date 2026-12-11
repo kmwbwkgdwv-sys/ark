@@ -46,6 +46,10 @@ export const MOVES = {
   screech: { n: '金切り声', sp: { k: 'scare', cd: 12, r: 22, fear: 6, size: 0.45 } },
   thrum: { n: '威嚇の脈動', sp: { k: 'scare', cd: 12, r: 22, fear: 6, size: 0.5 } },
   rollT: { n: '体を丸めて転がる', sp: { k: 'roll', cd: 0.6 } },
+  // v12.3：グリフィン・スノーアウル
+  swoop: { n: '急降下キック', k: 5, hit: [0.25], arc: 1.0, rng: 1.3, dmg: 1.8, kb: 10, stun: 0.6, cd: 6, st: 0.1, lunge: true, air: true, shake: 0.2 },
+  talon: { n: '鉤爪の連続斬り', k: 4, hit: [0.16, 0.38], arc: 0.95, rng: 1.0, dmg: 0.7, cdm: 0.9, bleed: true },
+  heal: { n: '癒やしの鳴き声', sp: { k: 'heal', cd: 30, r: 22, amt: 0.15 } },
 };
 
 // 種族ごとの [メイン, サブ, 第3]
@@ -61,7 +65,7 @@ const SET = {
   bronto: ['stompA', 'tailS', 'bellow'], diplo: ['stompA', 'tailS', 'bellow'], brachio: ['stompA', 'tailS', 'bellow'], paracer: ['stompA', 'headb', 'bellow'],
   parasaur: ['bite', 'tailS', 'pscare'],
   ptera: ['peck', 'barrel', 'screech'], tape: ['peck', 'barrel', 'screech'], terator: ['peck', 'barrel', 'screech'], rhampho: ['peck', 'barrel', 'screech'], dimorph: ['peck', 'barrel', 'screech'],
-  argent: ['peck', 'grab', 'screech'], quetz: ['peck', 'grab', 'screech'], pela: ['peck', 'grab', 'screech'],
+  argent: ['peck', 'grab', 'screech'], griffin: ['talon', 'swoop', 'screech'], snowowl: ['peck', 'grab', 'heal'], quetz: ['peck', 'grab', 'screech'], pela: ['peck', 'grab', 'screech'],
   wyv_fire: ['bite', 'breath', 'roar'], wyv_light: ['bite', 'breath', 'roar'], wyv_poison: ['bite', 'breath', 'roar'],
 };
 export function rideSet(sp) {

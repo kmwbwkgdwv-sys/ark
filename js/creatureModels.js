@@ -82,6 +82,9 @@ export const MP = {
   // 飛行
   ptera: { shape: 'flyer', bl: 0.55, bw: 0.3, bh: 0.32, nl: 0.45, hl: 0.9, hw: 0.14, hh: 0.18, ws: 3.4, crest: true },
   dimorph: { shape: 'flyer', bl: 0.3, bw: 0.16, bh: 0.17, nl: 0.15, hl: 0.35, hw: 0.12, hh: 0.16, ws: 1.1, bigHead: true },
+  // v12.3：グリフィン（ライオンの体＋ワシの頭と羽の翼）とスノーアウル（大きな白いフクロウ）
+  griffin: { shape: 'dragon', griffin: true, hip: 1.0, bl: 1.1, bw: 0.5, bh: 0.55, nl: 0.75, na: 0.65, hl: 0.55, hw: 0.25, hh: 0.27, tl: 1.7, tr: 0.11, lr: 0.16, ws: 4.8, fur: true, cat: true, iris: 0xffb020 },
+  snowowl: { shape: 'flyer', bl: 0.62, bw: 0.5, bh: 0.52, nl: 0.1, hl: 0.42, hw: 0.36, hh: 0.34, ws: 4.0, bird: true, owl: true },
   argent: { shape: 'flyer', bl: 0.7, bw: 0.4, bh: 0.45, nl: 0.35, hl: 0.45, hw: 0.2, hh: 0.22, ws: 3.6, bird: true },
   bat: { shape: 'flyer', bl: 0.35, bw: 0.25, bh: 0.25, nl: 0.1, hl: 0.25, hw: 0.14, hh: 0.14, ws: 1.2, bat: true },
   // 海
@@ -296,6 +299,15 @@ function buildQuad(g, p, c0, c1, c2, opt) {
     if (p.mane) { g.pat = 0; for (let k = 0; k < 5; k++) g.blade(p.hw * 0.6, p.hh * 0.9, c2, { y: p.hh * 0.85, z: -k * 0.1 + 0.05, rx: -1.15 }, 2, -0.08); g.pat = 1; }
     if (p.curl) { g.pat = 0; for (const s of [-1, 1]) g.tube(arc(7, t => { const a = t * PI * 1.6; return [s * (p.hw * 0.7 + Math.sin(a) * 0.04 + t * 0.06), p.hh * 0.55 + Math.cos(a) * 0.12 - 0.04, -0.02 - Math.sin(a) * 0.1 + t * 0.04]; }), arc(7, t => 0.045 - t * 0.03), 0xb8a888, null, 2, 6); g.pat = 1; }
     if (p.wolf || p.cat) { teeth(g, p.hw * 0.3, -p.hh * 0.18, p.hl * (0.4), p.hl * (0.3 + snoutL * 0.9), 4, p.hh * 0.12, false, 2); }
+  } else if (p.shape === 'dragon' && p.griffin) { // ワシの頭：白い羽毛・黄色い曲がったくちばし・鋭い目
+    const WH = 0xf2efe6, BK = 0xe8b838; g.pat = 0;
+    g.ellipsoid(p.hw, p.hh, p.hl * 0.55, WH, { z: p.hl * 0.1 }, 2, 10, 7, 0, shade(WH, 0.9), 0.05);
+    g.ellipsoid(p.hw * 1.1, p.hh * 1.05, p.hl * 0.4, WH, { y: -p.hh * 0.15, z: -p.hl * 0.25 }, 2, 9, 6); // 首まわりの羽毛
+    for (let k = 0; k < 6; k++) g.feather(p.hw * 0.55, p.hh * 1.3, shade(WH, 0.92 + (k % 2) * 0.05), { x: (k - 2.5) * p.hw * 0.25, y: p.hh * 0.2, z: -p.hl * 0.2, rx: -2.2, rz: (k - 2.5) * 0.12 }, 2, -0.08, WH, { asym: 0, curl: 0.03 });
+    g.tube(arc(5, t => [0, p.hh * (0.25 - t * 0.55) - t * t * p.hh * 0.35, p.hl * (0.45 + t * 0.55 - t * t * 0.12)]), arc(5, t => [p.hw * (0.42 - t * 0.38), p.hh * (0.42 - t * 0.38)]), BK, null, 2, 8); // 上のくちばし（先が下に曲がる）
+    g.tube(arc(3, t => [0, -p.hh * 0.08, p.hl * (0.4 + t * 0.38)]), arc(3, t => [p.hw * (0.32 - t * 0.28), p.hh * 0.12]), shade(BK, 0.9), null, 3, 6); // 下のくちばし
+    g.ellipsoid(p.hw * 0.72, p.hh * 0.18, p.hl * 0.12, shade(WH, 0.8), { y: p.hh * 0.42, z: p.hl * 0.38 }, 2, 6, 3); // 目の上の張り出し
+    eyes(g, p.hw * 0.62, p.hh * 0.22, p.hl * 0.36, p.hw * 0.17, p.iris || 0xffb020, 2); g.pat = 1;
   } else if (p.shape === 'dragon') {
     buildHead(g, { ...p, croc: false }, c0, c1, c2, 2, 3);
   } else {
@@ -324,7 +336,12 @@ function buildQuad(g, p, c0, c1, c2, opt) {
     else if (p.cat || p.wolf) { g.ellipsoid(lr * 1.1, lr * 0.5, lr * 1.4, shade(c0, 0.9), { y: -legLen * 0.48, z: lr * 0.4 }, b2, 7, 4); for (const a of [-0.3, -0.1, 0.1, 0.3]) claw(g, a * lr * 2.5, -legLen * 0.5, lr * 1.6, lr * 0.4, 1.9, b2); }
     else { g.ellipsoid(lr * 1.15, lr * 0.45, lr * 1.2, mixHex(shade(c0, 0.8), MUD, 0.45), { y: -legLen * 0.48, z: lr * 0.15 }, b2, 8, 4); g.pat = 0; for (const a of [-0.45, 0, 0.45]) g.ellipsoid(lr * 0.28, lr * 0.2, lr * 0.25, HORN, { x: Math.sin(a) * lr * 1.05, y: -legLen * 0.48, z: lr * 0.15 + Math.cos(a) * lr * 1.1 }, b2, 5, 3); g.pat = 1; }
   }
-  if (p.shape === 'dragon') { g.pat = 0; for (const [b1, b2, sx] of [[wingBase, wingBase + 1, 1], [wingBase + 2, wingBase + 3, -1]]) { g.tube([[0, 0, 0], [sx * p.ws * 0.5, 0, 0]], [0.14, 0.1], c0, null, b1, 6); g.tube([[0, 0, 0], [sx * p.ws * 0.5, 0.1, -0.2]], [0.1, 0.04], c0, null, b2, 6); membrane(g, [[0, 0, 0.1], [sx * p.ws * 0.5, 0, 0], [sx * p.ws * 0.45, -0.1, -p.ws * 0.55], [sx * p.ws * 0.1, -0.2, -p.ws * 0.4]], c2, b1); membrane(g, [[0, 0, 0], [sx * p.ws * 0.5, 0.1, -0.2], [sx * p.ws * 0.2, -0.1, -p.ws * 0.5], [-sx * 0.05, -0.1, -p.ws * 0.55]], shade(c2, 0.85), b2); } g.pat = 1; }
+  if (p.shape === 'dragon' && p.griffin) { g.pat = 0; for (const [b1, b2, sx] of [[wingBase, wingBase + 1, 1], [wingBase + 2, wingBase + 3, -1]]) { // 羽の翼（雨覆・次列風切・初列風切）
+      g.tube([[0, 0, 0], [sx * p.ws * 0.5, 0, 0]], [0.13, 0.07], c0, null, b1, 6); g.tube([[0, 0, 0], [sx * p.ws * 0.45, 0.05, -0.1]], [0.07, 0.03], c0, null, b2, 6);
+      for (let k = 0; k < 9; k++) { const t = k / 8; g.feather(p.ws * 0.075, p.ws * (0.42 - t * 0.05), k % 2 ? c2 : shade(c2, 0.9), { x: sx * p.ws * (0.03 + t * 0.46), y: -0.01 * k, z: 0.05, rx: -H, ry: sx * (0.04 + t * 0.06) }, b1, 0.06, shade(c2, 1.1), { asym: 0.15, curl: 0.02 }); }
+      for (let k = 0; k < 8; k++) { const t = k / 7; g.feather(p.ws * (0.07 - t * 0.012), p.ws * (0.5 - t * 0.17), k % 2 ? shade(c2, 0.95) : shade(c2, 0.8), { x: sx * p.ws * (0.02 + t * 0.42), y: -0.01 * k, z: 0.03, rx: -H - 0.04, ry: sx * (0.15 + t * 0.6) }, b2, 0.08, shade(c2, 1.05), { asym: 0.4, curl: 0.02 }); }
+      for (let k = 0; k < 10; k++) { const t = k / 9; g.feather(p.ws * 0.06, p.ws * 0.2, shade(c1, 0.92 + 0.08 * (k % 2)), { x: sx * p.ws * (0.03 + t * 0.46), y: 0.05, z: 0.09, rx: -H + 0.08, ry: sx * 0.05 }, b1, 0.03, c1, { asym: 0.05, curl: 0.02 }); } } g.pat = 1; }
+  else if (p.shape === 'dragon') { g.pat = 0; for (const [b1, b2, sx] of [[wingBase, wingBase + 1, 1], [wingBase + 2, wingBase + 3, -1]]) { g.tube([[0, 0, 0], [sx * p.ws * 0.5, 0, 0]], [0.14, 0.1], c0, null, b1, 6); g.tube([[0, 0, 0], [sx * p.ws * 0.5, 0.1, -0.2]], [0.1, 0.04], c0, null, b2, 6); membrane(g, [[0, 0, 0.1], [sx * p.ws * 0.5, 0, 0], [sx * p.ws * 0.45, -0.1, -p.ws * 0.55], [sx * p.ws * 0.1, -0.2, -p.ws * 0.4]], c2, b1); membrane(g, [[0, 0, 0], [sx * p.ws * 0.5, 0.1, -0.2], [sx * p.ws * 0.2, -0.1, -p.ws * 0.5], [-sx * 0.05, -0.1, -p.ws * 0.55]], shade(c2, 0.85), b2); } g.pat = 1; }
   anatomyQuad(g, p, c0, c1, legLen, lr, seg, BP, BR, longNeck, nl, dir, nr0, nr1);
   const legMap = [{ u: 8, l: 9, ph: 0 }, { u: 10, l: 11, ph: PI }, { u: 12, l: 13, ph: PI }, { u: 14, l: 15, ph: 0 }];
   const meta = { seat: [0, hip + p.bh * 0.92, p.bl * (longNeck ? 0.1 : 0.15)], head: 2, mouth: [0, 0, p.hl], map: { neck: neckBones, head: 2, jaw: 3, tail: [4, 5, 6, 7], legs: legMap, quad: true, wings: p.shape === 'dragon' ? [[wingBase, wingBase + 1, 1], [wingBase + 2, wingBase + 3, -1]] : null } };
@@ -340,13 +357,18 @@ function buildFlyer(g, p, c0, c1, c2, opt) {
   g.pat = 1;
   g.ellipsoid(p.bw, p.bh, p.bl, c0, {}, 0, 11, 8, 0, c1, p.bird ? 0.08 : 0, p.bird ? 0.2 : 0);
   g.tube(arc(3, t => [0, p.nl * 0.6 * t, p.nl * 0.8 * t]), arc(3, t => p.bh * (0.4 - t * 0.15)), c0, null, 1, 8, c1, false);
-  g.ellipsoid(p.hw, p.hh, p.hl * (p.bigHead ? 0.4 : 0.3), c0, { z: p.hl * 0.15 }, 2, 9, 6, 0, c1);
+  g.ellipsoid(p.hw, p.hh, p.hl * (p.owl ? 0.62 : p.bigHead ? 0.4 : 0.3), c0, { z: p.hl * 0.15 }, 2, 9, 6, 0, c1);
   if (p.bat) { g.pat = 0; for (const s of [-1, 1]) g.cyl(0.07, 0.01, 0.22, c0, { x: s * 0.08, y: p.hh * 0.6 }, 2, 4); teeth(g, 0.04, -0.03, 0.12, 0.2, 2, 0.05, false, 2); g.pat = 1; }
+  else if (p.owl) { g.pat = 0; const FD = 0xfbfaf6; // フクロウ：顔の皿・短く曲がったくちばし・正面を向いた大きな黄色い目
+    g.ellipsoid(p.hw * 0.9, p.hh * 0.84, 0.07, FD, { y: -p.hh * 0.02, z: p.hl * 0.72 }, 2, 12, 6);
+    g.tube(arc(3, t => [0, p.hh * (0.02 - t * 0.28) - t * t * p.hh * 0.1, p.hl * (0.76 + t * 0.14)]), arc(3, t => [p.hw * (0.14 - t * 0.12), p.hh * (0.14 - t * 0.12)]), 0x3a3634, null, 2, 6);
+    for (const sx of [-1, 1]) { const ex = sx * p.hw * 0.36, ey = p.hh * 0.16, ez = p.hl * 0.79, r = p.hw * 0.2; g.ellipsoid(r * 1.2, r * 0.9, r * 0.5, 0x1a1410, { x: ex, y: ey + r * 0.15, z: ez - 0.01 }, 2, 8, 4); g.ellipsoid(r, r, r * 0.5, 0xffd21e, { x: ex, y: ey, z: ez + r * 0.08 }, 2, 10, 6); g.ellipsoid(r * 0.34, r * 0.34, r * 0.2, BLACK, { x: ex, y: ey, z: ez + r * 0.4 }, 2, 8, 5); g.ellipsoid(r * 0.14, r * 0.14, r * 0.1, 0xffffff, { x: ex + r * 0.2, y: ey + r * 0.22, z: ez + r * 0.42 }, 2, 5, 3); }
+    g.ellipsoid(p.bw * 0.7, p.bh * 0.6, 0.18, 0xfbfaf6, { y: -p.bh * 0.12, z: -0.02 }, 1, 8, 5); g.pat = 1; }
   else if (p.bird) { g.pat = 0; g.tube(arc(4, t => [0, -t * p.hh * 0.4 + t * t * p.hh * 0.1, p.hl * (0.2 + t * 0.7)]), arc(4, t => [p.hw * (0.5 - t * 0.45), p.hh * (0.6 - t * 0.5)]), 0xe0c040, null, 2, 7); g.ellipsoid(p.bw * 0.6, p.bh * 0.5, 0.15, 0xf0f0f0, { y: -p.bh * 0.1, z: -0.05 }, 1, 8, 5); g.pat = 1; }
   else { g.pat = 0; g.tube(arc(4, t => [0, -p.hh * 0.05 * t, p.hl * (0.2 + t * (p.bigHead ? 0.5 : 0.9))]), arc(4, t => [p.hw * (0.6 - t * 0.55), p.hh * (0.6 - t * 0.55)]), c1, null, 2, 7); if (p.bigHead) teeth(g, p.hw * 0.4, -p.hh * 0.2, p.hl * 0.25, p.hl * 0.6, 4, 0.05, false, 2); g.pat = 1; }
   if (p.crest) { g.pat = 0; g.tube(arc(4, t => [0, p.hh * (0.3 + t * 0.3), -p.hl * (0.05 + t * 0.85)]), arc(4, t => [0.02, p.hh * (0.35 - t * 0.3)]), c2, null, 2, 6); g.pat = 1; }
   if (p.sailCrest) { g.pat = 0; membrane(g, [[0, p.hh * 0.3, p.hl * 0.35], [0, p.hh * 1.2, p.hl * 0.4], [0, p.hh * 3.4, p.hl * 0.05], [0, p.hh * 2.6, -p.hl * 0.35], [0, p.hh * 0.4, -p.hl * 0.25]], c2, 2); g.cyl(0.015, 0.004, p.hh * 3.0, shade(c2, 0.6), { y: p.hh * 0.4, z: p.hl * 0.1, rx: -0.12 }, 2, 4); g.pat = 1; }
-  eyes(g, p.hw * 0.7, p.hh * 0.3, p.hl * 0.2, Math.max(p.hw * 0.2, 0.02), p.bird ? 0x302010 : 0xc09020, 2, p.bird ? null : { c: c0, rept: true });
+  if (!p.owl) eyes(g, p.hw * 0.7, p.hh * 0.3, p.hl * 0.2, Math.max(p.hw * 0.2, 0.02), p.bird ? 0x302010 : 0xc09020, 2, p.bird ? null : { c: c0, rept: true });
   g.tube([[0, 0, 0], [0, 0, -p.bl * 0.7]], [p.bw * 0.3, 0.01], c0, null, 4, 6);
   if (p.bird) { g.pat = 0; for (let k = 0; k < 9; k++) { const q = (k - 4) / 4; g.feather(0.11 + 0.02 * (1 - Math.abs(q)), p.bl * (0.85 - Math.abs(q) * 0.12), shade(c0, 0.78 + 0.08 * (k % 2)), { x: q * 0.17, y: 0.012 * (4 - Math.abs(k - 4)), z: -p.bl * 0.2, rx: -H - 0.12 - 0.015 * Math.abs(k - 4), rz: q * 0.42 }, 4, 0.05, shade(c0, 0.95), { asym: q * 0.3, curl: 0.02 }); } g.pat = 1; } // v10：尾羽（扇形に重なる）
   g.pat = 0;
@@ -362,7 +384,7 @@ function buildFlyer(g, p, c0, c1, c2, opt) {
     }
     else { membrane(g, [[0, 0, p.bl * 0.3], [sx * p.ws * 0.45, 0, 0.05], [sx * p.ws * 0.4, -0.02, -p.bl * 0.4], [0, -0.05, -p.bl * 0.9]], c2, b1); membrane(g, [[0, 0, 0.05], [sx * p.ws * 0.45, 0, -0.05], [0, -0.02, -p.bl * 0.4]], shade(c2, 0.85), b2); }
   }
-  for (const b of [9, 10]) { g.tube([[0, 0, 0], [0, -0.35, 0.05]], [0.05, 0.03], p.bird ? 0xd0b040 : shade(c0, 0.7), null, b, 5); for (const a of [-0.4, 0, 0.4]) claw(g, Math.sin(a) * 0.08, -0.37, 0.05 + Math.cos(a) * 0.08, 0.06, 1.8, b); }
+  for (const b of [9, 10]) { g.tube([[0, 0, 0], [0, -0.35, 0.05]], p.owl ? [0.09, 0.06] : [0.05, 0.03], p.owl ? 0xf4f2ec : p.bird ? 0xd0b040 : shade(c0, 0.7), null, b, 5); /* フクロウは羽毛の生えた足 */ for (const a of [-0.4, 0, 0.4]) claw(g, Math.sin(a) * 0.08, -0.37, 0.05 + Math.cos(a) * 0.08, 0.06, 1.8, b); }
   const meta = { seat: [0, p.bh * 1.5 + 0.4, 0], head: 2, mouth: [0, 0, p.hl * 0.6], map: { neck: [1], head: 2, jaw: 3, tail: [4], fwings: [[5, 6, 1], [7, 8, -1]], flegs: [9, 10] } };
   if (opt.saddle) g.box(p.bw * 1.6, 0.15, p.bl * 0.9, 0x5a3a20, { y: p.bh * 0.85 }, 0);
   return { bones, meta };

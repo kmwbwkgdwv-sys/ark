@@ -55,6 +55,8 @@ export const ABIL = {
   rhampho: { role: '海辺の小さな翼竜', desc: '海辺や川辺を飛び回る小さな翼竜' },
   helico: { role: '海の狩人', desc: 'ぐるぐる巻きの歯をもつ古代のサメの仲間' },
   krono: { role: '海の戦闘の主力', desc: '巨大な頭の海生爬虫類。モササウルスに次ぐ海の強者' },
+  griffin: { role: '空の狩人・運び手', desc: '速く飛ぶ。右で急降下キック（大きく吹き飛ばす）。味方や中型までの生き物を足でつかんで運べる（F／🦅）' }, // v12.3
+  snowowl: { role: '雪原の癒やし手・運び手', desc: 'C の鳴き声でまわりの仲間とテイム恐竜の体力を回復。味方や小型の生き物をつかんで運べる（右／F）' },
   otter: { role: '肩乗せ・保温', shoulder: { hypo: 25, hyper: 25 }, desc: '肩に乗せると、寒さと暑さに強くなる（耐寒+25・耐暑+25）' },
 };
 export const specialOf = (sp) => ABIL[sp] && ABIL[sp].sp || null;
@@ -140,6 +142,10 @@ export function applySpecial(e) {
   const scare = (o, t) => { o.fleeFrom = { x: c.x, z: c.z }; o.fleeT = t; o.target = null; o.calmT = null; o.state = 'flee'; };
   c.roarT = 0;
   if (S.k === 'roll') { c.rolling = !!e.on; return; }
+  if (S.k === 'heal') { // v12.3：スノーアウルの癒やしの鳴き声：まわりのテイム恐竜（同じ持ち主）とプレイヤーの体力を回復
+    let n = 0; for (const o of C.list.values()) { if (o.dead || !o.tamed || o.owner !== c.owner || o.area !== c.area || Math.hypot(o.x - c.x, o.z - c.z) > S.r) continue; const os = calcStats(o); o.hp = Math.min(os.hp, o.hp + os.hp * S.amt); o.dirty = true; n++; }
+    for (const p of G.game.playerPositions()) { if (p.dead || Math.hypot(p.x - c.x, p.z - c.z) > S.r) continue; if (p.code === G.code) G.player.hp = Math.min(G.player.maxHp, G.player.hp + G.player.maxHp * S.amt); else G.game.sendTo(p.code, { t: 'healp', f: S.amt }); n++; }
+    G.game.netFx('rroar', { x: c.x, y: c.y + 1.5, z: c.z }, [+me.toFixed(1), 2]); G.game.netFx('heal', { x: c.x, y: c.y + 1, z: c.z }, [S.r]); if (e.from) G.game.sendTo(e.from, { t: 'note', m: `💚 癒やしの鳴き声：${n}体・人を回復した` }); return; }
   if (S.k === 'roar' || S.k === 'courage' || S.k === 'scare') {
     c.roarT = e.wild ? 2.4 : 1.4; G.game.netFx('rroar', { x: c.x, y: c.y + SPECIES[c.sp].h * G.cr.scaleOf(c) * 0.7, z: c.z }, [+me.toFixed(1), S.k !== 'scare' ? 0 : s.fly ? 2 : s.swim ? 3 : 1]); // v12.1：咆哮の音と揺れはみんなの画面で
     for (const o of foes(S.r)) { const os = SPECIES[o.sp]; if (S.carnOnly && os.diet !== 'carn') continue; if (sizeOf(o) <= me * S.size) scare(o, o.tamed ? 3 : S.fear); }

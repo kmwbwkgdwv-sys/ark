@@ -862,7 +862,7 @@ export class UI {
       h += `<div class="ctitle">動作の記録（固まった時）</div><div class="sumline">${L.length ? L.map(esc).join('<br>') : 'まだ記録はありません（0.12秒以上止まった時に記録）'}<br><small class="dim">${esc(info)}</small></div>${L.length ? `<button data-a="copy" data-v="${esc([info, ...L].join(' / '))}" class="mini">記録をコピー</button>` : ''}`; } // v10.1
     h += `<div class="rb"><button data-a="help">❓ 遊び方・操作</button><button data-a="fullscreen">⛶ 全画面</button><button data-a="saveQuit" class="danger">💾 セーブしてタイトルへ</button></div></div><div class="col right">`;
     h += `<div class="ctitle">設定</div><div class="setrow">視点感度 ${opt('sens', [[0.5, '低'], [1, '中'], [1.6, '高'], [2.4, '最高']])}</div><div class="setrow">カメラ距離 ${opt('view', [[1, '近い'], [3, '普通'], [5, '遠い']])}</div><div class="setrow">視野角 ${opt('fov', [[60, '60'], [70, '70'], [85, '85']])}</div><div class="setrow">視点 ${opt('fpv', [[true, '一人称'], [false, '三人称']])}<small class="dim"> （V キー/📷でも切替）</small></div><div class="setrow">画質 ${opt('quality', [[0, '低'], [1, '中'], [2, '高']])}</div><div class="setrow">🪶 軽量化モード ${opt('lite', [[false, 'OFF'], [true, 'ON']])}</div><div class="sumline dim">軽量化モード：解像度・描画距離を下げ、影・足元の草・鳥や蛍などの演出を省略して動きを軽くします（再読み込みで反映）</div><div class="setrow">他のアプリの音楽と同時再生 ${opt('mix', [[true, 'ON'], [false, 'OFF']])}</div><div class="sumline dim">ON：Spotifyなどを流したままゲームの音も鳴ります（iPhoneはマナーモード中はゲーム音が消えます）</div><div class="setrow">音量 ${opt('sound', [[0, 'OFF'], [0.3, '小'], [0.6, '中'], [1, '大']])}</div><div class="setrow">上下反転 ${opt('invert', [[false, 'OFF'], [true, 'ON']])}</div>`;
-    h += `<div class="sumline dim">${G.day}日目　バージョン v12.2</div></div></div>`; return h;
+    h += `<div class="sumline dim">${G.day}日目　バージョン v12.3</div></div></div>`; return h;
   }
   // ---------- HUD ----------
   buildHotbar() { const hb = $('#hotbar'); hb.innerHTML = Array.from({ length: 10 }, (_, i) => `<div class="hs" data-hot="${i}"><span class="k">${(i + 1) % 10}</span><span class="ic"></span><span class="q"></span><i class="dur"></i></div>`).join(''); }
@@ -1057,7 +1057,7 @@ const HELP = `<div class="help"><h2>❓ 遊び方</h2>
 <p><b>アイテムの移動</b>：持ち物・ホットバー・収納箱のマスを長押し（PCは押したまま少し動かす）でつかみ、スライドして離すと移動・入れ替え・まとめる。上に出るホットバーの枠で登録、「🗑 捨てる」に落とすと捨てる（何もない所で離すと元に戻る）。</p>
 <p><b>クラフトの場所</b>：手持ちで作れるのはサバイバルの基本（石の道具・たいまつ・槍・弓と矢・わら/木の建築・ベッド・寝袋・布/革の防具・すり鉢・焚き火・小型収納箱・精錬炉・鍛冶台など）だけ。サドル・金属の道具・銃・弾薬などは鍛冶台やファブリケーターで。</p>
 <p><b>拠点の安全</b>：仲間が誰も45m以内にいない「待機」中の恐竜は、野生に狙われにくい（先に手を出した時は別）。ベッド・寝袋・収納箱は恐竜に壊されず、建物から30m以内には肉食恐竜が湧かない。収納箱が壊れた・解体した時は中身がまわりに散らばる（30分残る）。</p>
-<p><b>味方を運ぶ</b>：アルゲンタヴィス・プテラノドン・タペヤラ・ワイバーンなどに乗って、仲間の真上で「つかむ」（F／🦅）。つかまれた仲間はぶら下がったまま武器を切り替え・リロード・ねらって撃てる（つかんでいる恐竜には当たらない）。ジャンプで自分から降りられ、高い所ではパラシュートでゆっくり降りる。</p>
+<p><b>味方を運ぶ</b>：アルゲンタヴィス・プテラノドン・タペヤラ・グリフィン・スノーアウル・ワイバーンなどに乗って、仲間の真上で「つかむ」（F／🦅）。つかまれた仲間はぶら下がったまま武器を切り替え・リロード・ねらって撃てる（つかんでいる恐竜には当たらない）。ジャンプで自分から降りられ、高い所ではパラシュートでゆっくり降りる。</p>
 <p><b>恐竜に乗って戦う</b>：左クリック（攻撃ボタン）＝メイン攻撃、右クリック（重撃ボタン）＝サブ・特殊攻撃、C（特技ボタン）＝咆哮などの第3アクション。技は恐竜ごとに違い、右下（スマホは下）に表示される。カメラを向けた方へ攻撃する。</p>
 <p><b>威嚇に注意</b>：肉食恐竜などは襲う前に咆哮・身を低く構える・足踏みなどで威嚇する（頭上と画面端に赤い「！」、画面のふちが赤く光る）。威嚇のあいだに距離をとるか、迎え撃つ準備をしよう。20〜30秒逃げ切れば、たいていはあきらめる。</p>
 <p><b>テイム</b>：棍棒・パチンコ・麻酔矢などで気絶値を溜めて気絶させる→Eで好物を入れる（草食はベリー、肉食は生肉。キブルが最高）。目覚めそうならナルコベリー/麻酔薬を与える。攻撃するとテイム効率が下がる。</p>

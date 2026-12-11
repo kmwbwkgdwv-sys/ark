@@ -132,6 +132,7 @@ export const SADDLES = { parasaur: 'パラサウロロフス', raptor: 'ラプ�
   iguano: 'イグアノドン', equus: 'エクウス', pela: 'ペラゴルニス', castor: 'カストロイデス', tape: 'タペジャラ', kapro: 'カプロスクス', thyla: 'ティラコレオ', bary: 'バリオニクス', kentro: 'ケントロサウルス',
   megalania: 'メガラニア', doed: 'ドエディクルス', daeodon: 'ダエオドン', megather: 'メガテリウム', dunkle: 'ダンクルオステウス', paracer: 'パラケラテリウム', yuty: 'ユウティラヌス', basilo: 'バシロサウルス', quetz: 'ケツァルコアトルス', arthro: 'アースロプレウラ',
   // v11.7：追加の恐竜の鞍
+  griffin: 'グリフィン', snowowl: 'スノーアウル', // v12.3
   maia: 'マイアサウラ', acro: 'アクロカントサウルス', cerato: 'ケラトサウルス', deinon: 'ディノニクス', gastor: 'ガストルニス', pachyrh: 'パキリノサウルス', styraco: 'スティラコサウルス', brachio: 'ブラキオサウルス',
   dimetro: 'ディメトロドン', saurope: 'サウロペルタ', chalico: 'カリコテリウム', andrew: 'アンドリューサルクス', direbear: 'ダイアベア', phiomia: 'フィオミア', terator: 'テラトルニス', krono: 'クロノサウルス' };
 for (const [sp, n] of Object.entries(SADDLES)) def(`saddle_${sp}`, { n: `${n}の鞍`, ic: '🪑', st: 1, cat: 'saddle', sp, w: 4, arm: 25 });
@@ -302,6 +303,8 @@ R('saddle_equus', 1, { hide: 90, fiber: 40 }, null, 15, 8, 4, 10);
 R('saddle_pela', 1, { hide: 100, fiber: 50 }, null, 20, 10, 4, 12);
 R('saddle_castor', 1, { hide: 150, fiber: 80 }, null, 22, 10, 4, 12);
 R('saddle_tape', 1, { hide: 160, fiber: 70, ingot: 10 }, 'smithy', 27, 12, 5, 15);
+R('saddle_snowowl', 1, { hide: 300, fiber: 140, ingot: 30, pelt: 20 }, 'smithy', 55, 18, 6, 25); // v12.3
+R('saddle_griffin', 1, { hide: 380, fiber: 160, ingot: 45, pelt: 25, chitin: 20 }, 'smithy', 62, 22, 6, 32);
 R('saddle_kapro', 1, { hide: 180, fiber: 80, ingot: 10 }, 'smithy', 26, 12, 5, 15);
 R('saddle_thyla', 1, { hide: 260, fiber: 120, ingot: 25 }, 'smithy', 32, 14, 5, 18);
 R('saddle_bary', 1, { hide: 280, fiber: 130, ingot: 25 }, 'smithy', 33, 14, 5, 18);
@@ -403,7 +406,7 @@ export const PREREQ = {};
   add('binoc', 'spyglass'); add('st_igrill', 'st_campfire'); add('shotgun', 'rifle'); add('shell', 'shotgun'); add('st_gen', 'st_fab'); add('st_lamp', 'st_gen'); add('st_fridge', 'st_gen'); add('st_iforge', 'st_forge', 'st_gen'); add('st_chem', 'st_mortar', 'st_gen'); add('c4', 'gunpowder'); add('det', 'c4');
   add('rocketl', 'ar'); add('rocket', 'rocketl'); add('st_turret', 'st_gen', 'bullet_a'); add('gps', 'elec'); add('cryopod', 'st_replicator'); add('st_replicator', 'st_fab'); add('tekrifle', 'st_replicator'); add('st_tekport', 'st_replicator'); add('saddle_arthro', 'saddle_scorp');
   for (const sl of ['head', 'chest', 'hands', 'legs', 'feet']) { add(`haz_${sl}`, `cloth_${sl}`); add(`tek_${sl}`, 'st_replicator', `flak_${sl}`); }
-  add('saddle_giga', 'saddle_rex'); add('saddle_quetz', 'saddle_argent'); add('saddle_yuty', 'saddle_rex'); add('netgun', 'xbow'); add('netshot', 'netgun'); add('saddle_brachio', 'saddle_bronto'); add('saddle_acro', 'saddle_carno'); add('saddle_krono', 'saddle_plesio'); add('saddle_deinon', 'saddle_raptor'); add('saddle_styraco', 'saddle_trike'); add('saddle_pachyrh', 'saddle_trike'); // v11.7
+  add('saddle_giga', 'saddle_rex'); add('saddle_quetz', 'saddle_argent'); add('saddle_yuty', 'saddle_rex'); add('netgun', 'xbow'); add('saddle_snowowl', 'saddle_argent'); add('saddle_griffin', 'saddle_argent'); add('netshot', 'netgun'); add('saddle_brachio', 'saddle_bronto'); add('saddle_acro', 'saddle_carno'); add('saddle_krono', 'saddle_plesio'); add('saddle_deinon', 'saddle_raptor'); add('saddle_styraco', 'saddle_trike'); add('saddle_pachyrh', 'saddle_trike'); // v11.7
   const E = new Map(ENGRAMS.map(r => [r.out, r]));
   for (const k of Object.keys(PREREQ)) { const r = E.get(k); PREREQ[k] = r ? [...new Set(PREREQ[k])].filter(q => E.has(q) && E.get(q).lv <= r.lv && q !== k) : []; if (!PREREQ[k].length) delete PREREQ[k]; } }
 

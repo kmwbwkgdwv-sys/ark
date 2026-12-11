@@ -42,6 +42,7 @@ export class FX {
   }
   remoteFx(k, p, d) {
     if (k === 'netshot') { this.projectile({ x: p.x, y: p.y, z: p.z, vx: d[0], vy: d[1], vz: d[2], g: 9.8, dmg: 0, tor: 0, owner: '', kind: 'netP', visual: true, life: 4 }); G.audio && G.audio.play3d && G.audio.play3d('netgun', p.x, p.y, p.z, 1, 0.8); return; } // v11.9
+    if (k === 'heal') { const R = (d && d[0]) || 15; for (let i = 0; i < 26; i++) { const a = i / 26 * Math.PI * 2, r = Math.random() * Math.min(R, 8); this.p(p.x + Math.cos(a) * r, p.y + Math.random(), p.z + Math.sin(a) * r, 0, 1.2 + Math.random(), 0, 1.2 + Math.random() * 0.6, [0.45, 1, 0.55], 0.7, 0.2 + Math.random() * 0.15, true, -0.4); } return; } // v12.3：癒やしの光
     if (k === 'rroar') { // v12.1：騎乗中・野生の咆哮／鳴き声（みんなの画面で音・揺れ・砂ぼこり）
       const sz = d && d[0] || 1, sk = d && d[1] || 0, pitch = Math.max(0.45, Math.min(2.4, 1.7 / Math.sqrt(sz + 0.3))); G.audio && G.audio.warnSnd && G.audio.warnSnd(['roar', 'stomp', 'screech', 'jaw'][sk] || 'roar', p.x, p.y, p.z, sz, pitch);
       let best = null, bd = 6; for (const c of G.cr.list.values()) { const dd = Math.hypot(c.x - p.x, c.z - p.z); if (dd < bd) { bd = dd; best = c; } } if (best && !(best.roarT > 0)) best.roarT = 1.4;
