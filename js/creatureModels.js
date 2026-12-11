@@ -78,6 +78,7 @@ export const MP = {
   wyv_fire: { shape: 'dragon', hip: 1.15, bl: 1.25, bw: 0.55, bh: 0.62, nl: 1.7, na: 0.8, hl: 0.85, hw: 0.3, hh: 0.3, tl: 3.6, tr: 0.32, lr: 0.2, ws: 5.8, horns: true, spines: true, iris: 0xffc020 },
   get wyv_light() { return this.wyv_fire; }, get wyv_poison() { return this.wyv_fire; },
   eel: { shape: 'fish', bl: 2.4, bw: 0.17, bh: 0.22, hl: 0.35 },
+  piranha: { shape: 'fish', bl: 0.95, bw: 0.24, bh: 0.55, hl: 0.38 },
   dragon: { shape: 'dragon', hip: 1.6, bl: 1.8, bw: 0.9, bh: 0.95, nl: 2.0, na: 0.7, hl: 1.2, hw: 0.45, hh: 0.45, tl: 4.5, tr: 0.5, lr: 0.32, ws: 6, horns: true, spines: true, iris: 0xffc020 },
   // 飛行
   ptera: { shape: 'flyer', bl: 0.55, bw: 0.3, bh: 0.32, nl: 0.45, hl: 0.9, hw: 0.14, hh: 0.18, ws: 3.4, crest: true },
@@ -823,6 +824,13 @@ export function buildPerson(g, look, eq = {}) {
     if (hm === 'flak') { g.mat = M(MAT.METAL, 0.42); g.ellipsoid(0.124 * hs, 0.108, 0.136 * hs, helm, { y: 0.19, z: -0.014 }, 2, 20, 12); hemRing(g, { ...hO, add: 0.018, y: 0.148, r: 0.0085, col: shade(helm, 1.1), n: 30 }); g.mat = M(MAT.METAL, 0.85); for (const a of [0.4, 1.2, 1.94, 2.74, 3.5, 5.0, 5.9]) { const q = surfPt({ ...hO, add: 0.02 }, 0.165, a); g.ellipsoid(0.004, 0.004, 0.004, 0x6a6c6e, { x: q[0], y: q[1], z: q[2] }, 2, 6, 4); } g.mat = M(MAT.LEATHER, 0.7); for (const sx of [-1, 1]) g.tube([[sx * 0.11, 0.15, 0.0], [sx * 0.085, 0.07, 0.035], [0, 0.015, 0.06]], [0.004, 0.004, 0.004], LEA, null, 2, 5); }
     else if (hm === 'chitin') { g.mat = M(MAT.BONE, 0.65); g.ellipsoid(0.122 * hs, 0.104, 0.134 * hs, helm, { y: 0.19, z: -0.014 }, 2, 20, 12); g.tube([[0, 0.3, 0.06], [0, 0.31, -0.03], [0, 0.27, -0.13]], [0.012, 0.016, 0.01], shade(helm, 0.8), null, 2, 6); hemRing(g, { ...hO, add: 0.016, y: 0.15, r: 0.007, col: shade(helm, 0.75) }); }
     else if (hm === 'fur') { g.mat = M(MAT.LEATHER, 0.5); g.ellipsoid(0.12 * hs, 0.102, 0.132 * hs, helm, { y: 0.195, z: -0.014 }, 2, 18, 12, 0, null, 0.08, 0.3); furTrim(hO, 0.152, 0.02, helm, 30); }
+    else if (hm === 'gasmask' || hm === 'scuba') { const scu = hm === 'scuba'; // v12.5：ガスマスク（フードと2つの吸収缶）／スキューバマスク（ゴーグルとシュノーケル）
+      if (!scu) { g.mat = M(MAT.CLOTH, 0.5); g.ellipsoid(0.116 * hs, 0.1, 0.128 * hs, helm, { y: 0.19, z: -0.016 }, 2, 16, 10); }
+      g.mat = M(MAT.LEATHER, 0.6); g.ellipsoid(0.113 * hs, 0.012, 0.124 * hs, 0x202020, { y: 0.135, z: -0.01 }, 2, 16, 3);
+      g.mat = M(MAT.METAL, 0.3); for (const sx of [-1, 1]) { g.cyl(0.03, 0.03, 0.022, 0x303438, { x: sx * 0.04, y: 0.135, z: 0.098, rx: Math.PI / 2 }, 2, 10); g.cyl(0.024, 0.024, 0.006, scu ? [0.5, 0.8, 0.95] : [0.35, 0.55, 0.4], { x: sx * 0.04, y: 0.135, z: 0.118, rx: Math.PI / 2 }, 2, 10, 0.3); }
+      if (scu) { g.ellipsoid(0.08, 0.05, 0.028, [0.55, 0.75, 0.85], { y: 0.125, z: 0.108 }, 2, 12, 6, 0.15); g.mat = M(MAT.LEATHER, 0.3); g.tube([[0.07, 0.06, 0.07], [0.095, 0.15, 0.045], [0.09, 0.27, 0.0]], [0.012, 0.012, 0.011], 0xe0a020, null, 2, 6); }
+      else { g.mat = M(MAT.LEATHER, 0.4); g.ellipsoid(0.06, 0.05, 0.05, 0x2a2e30, { y: 0.06, z: 0.1 }, 2, 10, 6); g.mat = M(MAT.METAL, 0.5); for (const sx of [-1, 1]) g.cyl(0.026, 0.026, 0.05, 0x4a5a3a, { x: sx * 0.05, y: 0.045, z: 0.115, rz: sx * 1.1, rx: 0.4 }, 2, 10); }
+      g.mat = 0; }
     else if (hm === 'hide') { g.mat = M(MAT.LEATHER, 0.7); g.ellipsoid(0.118 * hs, 0.1, 0.13 * hs, helm, { y: 0.19, z: -0.014 }, 2, 18, 12); for (const sx of [-1, 1]) g.ellipsoid(0.014, 0.045, 0.034, shade(helm, 0.92), { x: sx * 0.108, y: 0.12, z: -0.01 }, 2, 10, 8); hemRing(g, { ...hO, add: 0.014, y: 0.152, r: 0.0055, col: shade(helm, 0.75) }); stitches(g, { ...hO, add: 0.0125 }, [[0.155, FR], [0.21, FR], [0.27, FR - 0.01]], 0xd8c8a0); }
     else { g.mat = M(MAT.CLOTH, 0.7); g.ellipsoid(0.114 * hs, 0.098, 0.126 * hs, helm, { y: 0.19, z: -0.016 }, 2, 18, 12, 0, null, 0.04, 0.2); hemRing(g, { ...hO, add: 0.008, y: 0.15, r: 0.0065, col: shade(helm, 0.85), fray: 0.0012 }); }
     g.mat = 0; }

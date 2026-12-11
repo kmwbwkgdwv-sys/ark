@@ -85,6 +85,7 @@ tool('rifle', { n: 'ロングネックライフル', ic: '🔭', cat: 'ranged', 
 tool('ar', { n: '突撃銃', ic: '🔫', cat: 'ranged', ammo: ['bullet_a'], dmg: 1, rng: 260, cd: 0.11, dur: 600, mdl: 'ar', mag: 30, gun: true, auto: true, w: 6 });
 tool('bola', { n: 'ボーラ', ic: '🪀', cat: 'throw', st: 10, dmg: 2, rng: 30, cd: 1.2, dur: 1, mdl: 'bola', bola: true, w: 1 });
 // v11：新しい道具・武器（スコープ・GPS・ショットガン・ロケットランチャー・C4・TEKライフル・クライオポッド）
+tool('climbpick', { n: 'クライミングピック', ic: '⛏️', cat: 'gadget', climb: true, dur: 9999, mdl: 'pickm', w: 2, desc: '持ち物にあると、洞窟の崖（岩棚）に向かって進みながらジャンプ長押しでよじ登れる（スタミナを使う）' }); // v12.5
 tool('spyglass', { n: '望遠鏡', ic: '🔭', cat: 'optic', zoom: 4, orng: 300, dur: 400, mdl: 'spyglass', w: 0.5, desc: '持って攻撃ボタンでのぞく（もう一度で戻る）。300m先の生き物の種類・性別・レベル・体力・気絶値がわかる' });
 tool('binoc', { n: '双眼鏡', ic: '', cat: 'optic', zoom: 7, orng: 500, dur: 600, mdl: 'binoc', w: 0.8, desc: '望遠鏡より遠くまで（500m）・大きく見える。生き物の種類・性別・レベル・体力・気絶値がわかる' });
 tool('gps', { n: 'GPS', ic: '🛰️', cat: 'gadget', gps: true, dur: 9999, mdl: 'gps', w: 0.3, desc: '持ち物にあると、画面に現在地の座標と方角が出る。地図にも正確な位置と座標が出る' });
@@ -127,6 +128,9 @@ for (const [mat, a] of Object.entries(ARMOR)) for (const s of SLOTS) {
   def(`${mat}_${s}`, { n: a.n + nm, ic: PIECE[s][1], st: 1, cat: 'armor', slot: s, arm: a.arm, hypo: a.hypo, hyper: a.hyper, dur: a.dur, col: a.col, w: a.w, mat, haz: a.haz, tek: a.tek, desc: a.tek && TEKD[s] ? `TEK防具${TEKD[s]}。エレメントの欠片を少しずつ使う` : a.haz ? '毒・酸・ガスのダメージを1つにつき15%減らす。暑さ寒さにも強い' : undefined });
 }
 
+// v12.5：洞窟の毒ガス・地底湖のためのマスク（頭）
+def('gasmask_head', { n: 'ガスマスク', ic: '😷', st: 1, cat: 'armor', slot: 'head', arm: 4, hypo: 6, hyper: 6, dur: 90, col: 0x3a4048, w: 1, mat: 'gasmask', gas: 1, desc: '毒ガスを吸わなくなる（洞窟の毒ガスの窪地・沼の裂け目）。視界も少しましになる' });
+def('scuba_head', { n: 'スキューバマスク', ic: '🤿', st: 1, cat: 'armor', slot: 'head', arm: 3, hypo: 12, hyper: 2, dur: 90, col: 0x2a6a8a, w: 1, mat: 'scuba', gas: 1, scuba: 1, desc: '水の中で息が長く続く（酸素の減りが1/4）。毒ガスも防ぐ' });
 // ---- 鞍 ----
 export const SADDLES = { parasaur: 'パラサウロロフス', raptor: 'ラプトル', trike: 'トリケラトプス', stego: 'ステゴサウルス', ptera: 'プテラノドン', ankylo: 'アンキロサウルス', carno: 'カルノタウルス', mammoth: 'マンモス', saber: 'サーベルタイガー', direwolf: 'ダイアウルフ', sarco: 'サルコスクス', scorp: 'プルモノスコルピウス', bronto: 'ブロントサウルス', mega: 'メガロドン', rex: 'ティラノサウルス', spino: 'スピノサウルス', galli: 'ガリミムス', pachy: 'パキケファロサウルス', megalo: 'メガロケロス', ichthy: 'イクチオサウルス', rhino: 'ケブカサイ', argent: 'アルゲンタヴィス', diplo: 'ディプロドクス', allo: 'アロサウルス', theri: 'テリジノサウルス', plesio: 'プレシオサウルス', mosa: 'モササウルス', giga: 'ギガノトサウルス',
   iguano: 'イグアノドン', equus: 'エクウス', pela: 'ペラゴルニス', castor: 'カストロイデス', tape: 'タペジャラ', kapro: 'カプロスクス', thyla: 'ティラコレオ', bary: 'バリオニクス', kentro: 'ケントロサウルス',
@@ -339,6 +343,9 @@ R('saddle_giga', 1, { hide: 700, fiber: 350, ingot: 180, paste: 100, polymer: 30
 R('saddle_arthro', 1, { hide: 220, fiber: 100, chitin: 40, ingot: 15 }, 'smithy', 34, 14, 5, 18);
 // ---- v11：Lv40〜65 ----
 R('spyglass', 1, { ingot: 5, crystal: 4, hide: 6, fiber: 10 }, 'smithy', 40, 10, 3, 10);
+R('climbpick', 1, { ingot: 12, hide: 8, fiber: 15, wood: 4 }, 'smithy', 28, 10, 4, 10); // v12.5
+R('gasmask_head', 1, { hide: 12, fiber: 20, chitin: 8, crystal: 6, ingot: 2 }, 'smithy', 34, 12, 4, 10);
+R('scuba_head', 1, { hide: 10, chitin: 10, crystal: 8, ingot: 4, fiber: 15 }, 'smithy', 42, 12, 4, 12);
 R('binoc', 1, { ingot: 12, crystal: 10, polymer: 4, hide: 10 }, 'fab', 60, 14, 4, 16);
 R('st_igrill', 1, { ingot: 120, paste: 30, crystal: 20, gas: 10 }, 'smithy', 60, 18, 6, 20);
 // ---- v11：Lv70〜95 ----
@@ -406,6 +413,7 @@ export const PREREQ = {};
   add('binoc', 'spyglass'); add('st_igrill', 'st_campfire'); add('shotgun', 'rifle'); add('shell', 'shotgun'); add('st_gen', 'st_fab'); add('st_lamp', 'st_gen'); add('st_fridge', 'st_gen'); add('st_iforge', 'st_forge', 'st_gen'); add('st_chem', 'st_mortar', 'st_gen'); add('c4', 'gunpowder'); add('det', 'c4');
   add('rocketl', 'ar'); add('rocket', 'rocketl'); add('st_turret', 'st_gen', 'bullet_a'); add('gps', 'elec'); add('cryopod', 'st_replicator'); add('st_replicator', 'st_fab'); add('tekrifle', 'st_replicator'); add('st_tekport', 'st_replicator'); add('saddle_arthro', 'saddle_scorp');
   for (const sl of ['head', 'chest', 'hands', 'legs', 'feet']) { add(`haz_${sl}`, `cloth_${sl}`); add(`tek_${sl}`, 'st_replicator', `flak_${sl}`); }
+  add('gasmask_head', 'spyglass'); add('scuba_head', 'gasmask_head'); add('climbpick', 'pick_m'); // v12.5
   add('saddle_giga', 'saddle_rex'); add('saddle_quetz', 'saddle_argent'); add('saddle_yuty', 'saddle_rex'); add('netgun', 'xbow'); add('saddle_snowowl', 'saddle_argent'); add('saddle_griffin', 'saddle_argent'); add('netshot', 'netgun'); add('saddle_brachio', 'saddle_bronto'); add('saddle_acro', 'saddle_carno'); add('saddle_krono', 'saddle_plesio'); add('saddle_deinon', 'saddle_raptor'); add('saddle_styraco', 'saddle_trike'); add('saddle_pachyrh', 'saddle_trike'); // v11.7
   const E = new Map(ENGRAMS.map(r => [r.out, r]));
   for (const k of Object.keys(PREREQ)) { const r = E.get(k); PREREQ[k] = r ? [...new Set(PREREQ[k])].filter(q => E.has(q) && E.get(q).lv <= r.lv && q !== k) : []; if (!PREREQ[k].length) delete PREREQ[k]; } }

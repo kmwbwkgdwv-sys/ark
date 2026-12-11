@@ -10,7 +10,7 @@ import { Build, partOf, structName, CONTAINER, boxesOf } from './building.js';
 import { FX } from './fx.js';
 import { Rig, humanBones, buildPlayer, buildHeld, buildMisc } from './models.js';
 import { SPECIES, calcStats } from './data/species.js';
-import { ITEMS, item } from './data/items.js';
+import { ITEMS, item, ENGRAMS } from './data/items.js';
 import { NOTES } from './data/notes.js';
 import { Decor } from './decor.js';
 import { Weather, Life, WEATHER } from './weather.js';
@@ -21,6 +21,7 @@ import { furCoat } from './anatomy.js';
 import { buildHeldItem } from './itemModels.js';
 import * as Inv from './inventory.js';
 import { Pins } from './pins.js';
+import { CF, buildIcicle } from './caveGen.js';
 
 const HUMAN_PAT = [0, 0, 0, [0, 0, 0]];
 export const BOSS_REQ = {
@@ -716,7 +717,7 @@ export class Game {
     if (G.isHost) G.weather.hostTick(dt);
     G.weather.update(dt); G.life.update(dt);
     G.decor.update(p.pos.x, p.pos.z, p.zone ? 0 : this.grassR);
-    if (!p.zone) this.world.updateNear(p.pos.x, p.pos.z);
+    this.world.updateNear(p.pos.x, p.pos.z); // v12.5.1：洞窟の中の資源も近くは高精細で
     // アルファ接近の警告
     this.alphaChk = (this.alphaChk || 0) - dt; if (this.alphaChk <= 0 && !p.dead) { this.alphaChk = 1; this.alphaWarn = this.alphaWarn || {};
       for (const c of G.cr.list.values()) if (c.elite && !c.dead && !c.tamed && Math.hypot(c.x - p.pos.x, c.z - p.pos.z) < 90 && G.t - (this.alphaWarn[c.id] || -999) > 180) { this.alphaWarn[c.id] = G.t; G.ui.notify(`✨ エリート・${SPECIES[c.sp].n}（Lv${c.lv}）がいる！ 金色のオーラ＝とても強い`, 'lv'); } /* v11 */
@@ -737,7 +738,27 @@ export class Game {
     { const now = performance.now(); if (!this.svClock) this.svClock = now; this.saveT -= Math.min(1, (now - this.svClock) / 1000); this.svClock = now; } // 実時間で数える（重くてフレームが遅い時も間隔が延びない）
     if (this.saveT <= 0) { this.saveT = 4; this.netSaveT = (this.netSaveT ?? 0) - 4; const net = this.netSaveT <= 0 || this.saveNow; if (net) { this.netSaveT = 12; this.saveNow = false; } this.save(!net); }
     if (this.fadeT > 0) this.fadeT -= dt * 1.5;
+    this.caveWalkTick(); this.caveTick(dt);
+    if (!G.player.zone) { const pp = G.player.pos; for (const e of this.world.caveEntrances) if (Math.abs(pp.x - e.x) < 70 && Math.abs(pp.z - e.z) < 70) { this.world.prebuildCave(this.world.caves[e.id], 5); break; } } // v12.5.1：入口の近くで、中を少しずつ先に作る
     G.ui.update(dt);
+  }
+  // v12.5：洞窟の中の仕掛け（各自の画面で）：落ちてくるつらら・近道の岩棚の案内・入った部屋の雰囲気の案内
+  caveTick(dt) {
+    const p = G.player, zone = p.zone; if (!zone || zone.kind !== 'cave' || !zone.icicles) return; const W = this.world;
+    { if (!zone.seen) zone.seen = new Uint8Array(zone.W * zone.Hh); const gx = Math.floor((p.pos.x - zone.ox) / zone.C), gz = Math.floor((p.pos.z - zone.oz) / zone.C); for (let dz = -4; dz <= 4; dz++) for (let dx = -4; dx <= 4; dx++) { const x = gx + dx, z = gz + dz; if (x >= 0 && z >= 0 && x < zone.W && z < zone.Hh && dx * dx + dz * dz <= 18) zone.seen[z * zone.W + x] = 1; } } // 地図：歩いて見た所
+    for (const ic of zone.icicles) {
+      if (ic.st === 0) { if (!p.dead && Math.abs(p.pos.x - ic.x) < 2.6 && Math.abs(p.pos.z - ic.z) < 2.6 && p.pos.y < ic.y - 2) { ic.st = 1; ic.t = 0; G.audio && G.audio.play3d && G.audio.play3d('icecrack', ic.x, ic.y - 1, ic.z, 1, 1); for (let k = 0; k < 6; k++) G.fx.p(ic.x + rnd(-0.3, 0.3), ic.y - 0.3, ic.z + rnd(-0.3, 0.3), rnd(-0.3, 0.3), rnd(-1, 0), rnd(-0.3, 0.3), 1.2, [0.85, 0.92, 1], 0.7, 0.06, false, 9); } }
+      else if (ic.st === 1) { ic.t += dt; if (ic.t > 0.75) { ic.st = 2; ic.t = 0; ic.fy = ic.y; ic.vy = 0; } }
+      else if (ic.st === 2) { ic.vy -= 22 * dt; ic.fy += ic.vy * dt; const gy = W.groundH(ic.x, ic.z) + 2.2; if (ic.fy <= gy) { ic.st = 3; ic.t = 0; G.audio && G.audio.play3d && G.audio.play3d('iceshatter', ic.x, gy - 2, ic.z, 1, 1); G.fx.burst({ x: ic.x, y: gy - 1.9, z: ic.z }, [0.85, 0.93, 1], 16, 3.5);
+          if (!p.dead && Math.hypot(p.pos.x - ic.x, p.pos.z - ic.z) < 1.7 && Math.abs(p.pos.y - (gy - 2.2)) < 2.5) { p.hurt(28, 0, 'つらら'); this.shake = Math.max(this.shake, 0.5); G.ui.notify('🧊 つららが落ちてきた！'); } } }
+      else if (ic.st === 3) { ic.t += dt; if (ic.t > 90) { ic.st = 0; } }
+    }
+    // 近道の岩棚：はじめて立った時に案内
+    if (zone.ledge && !p.mount && !(this.ledgeTip && this.ledgeTip[zone.id]) && Math.hypot(p.pos.x - zone.ledge.x, p.pos.z - zone.ledge.z) < 8 && Math.abs(p.pos.y - zone.ledge.y) < 1.5) { (this.ledgeTip = this.ledgeTip || {})[zone.id] = 1; G.ui.notify('↓ 近道：ここから飛び降りると入口近くの広間へ戻れる（下からは登れない）', 'lv'); }
+    const f = W.caveFlags(p.pos.x, p.pos.z, zone), tipK = f & CF.GAS ? 'gas' : f & CF.COLD ? 'cold' : null;
+    if (f & CF.COLD) { this.blizT = (this.blizT || 0) + dt; const wd = Math.sin(this.blizT * 0.4) > 0 ? 1 : -1; for (let k = 0; k < 3; k++) G.fx.p(p.pos.x + rnd(-9, 9), p.pos.y + rnd(0.2, 5), p.pos.z + rnd(-9, 9), wd * rnd(4, 8), rnd(-0.6, 0.3), rnd(-1.5, 1.5), rnd(1, 2), [0.92, 0.95, 1], 0.7, rnd(0.03, 0.07), false, 0.2); } // 吹雪の広間：横殴りの雪
+    if (f & CF.GAS && Math.random() < dt * 3) G.fx.p(p.pos.x + rnd(-5, 5), W.groundH(p.pos.x, p.pos.z) + 0.3, p.pos.z + rnd(-5, 5), 0, rnd(0.3, 0.8), 0, rnd(2, 3.5), [0.45, 0.7, 0.2], 0.5, rnd(0.3, 0.6), true, -0.05); // 沼から湧く泡とガス
+    if (tipK && !(this.caveTips && this.caveTips[tipK])) { (this.caveTips = this.caveTips || {})[tipK] = 1; G.ui.notify(tipK === 'gas' ? '☠️ 毒ガスがたまっている！ ガスマスク（スキューバマスク・ハザードスーツのマスク）があれば平気' : '🥶 吹雪の広間：とても寒い。毛皮の防具で寒さに備えよう'); }
   }
   // v11：近く（2m）でダウンしている仲間がいれば、✋（E）長押しで蘇生（0.3秒ごとに合図を送る。相手側で進みを数える）
   // v11.9：ネットに絡まった生き物のそばで ✋／E を長押し（1.5秒）＝ネットを切って解放する
@@ -771,22 +792,29 @@ export class Game {
   }
   caveCrates() {
     { const r = this.world.abyssRuin; if (r) { let has = false; for (const d of G.build.drops.values()) if (d.kind === 'supply' && Math.hypot(d.x - r.x, d.z - r.z) < 14) has = true; if (!has) this.spawnSupply(r.x + 4, r.z + 3, 0xb060ff); } } // 深淵の遺跡の奥のお宝
-    for (const cv of this.world.caves) {
-      // アーティファクトのない崖のダンジョンは、最奥と途中の部屋にお宝（補給物資）がある
-      const spots = cv.ent.abyss ? [cv.rooms[cv.rooms.length - 2], cv.rooms[Math.floor(cv.rooms.length / 2)], cv.rooms[cv.rooms.length - 4]].filter(Boolean) : cv.ent.art ? [cv.rooms[Math.max(1, cv.rooms.length - 2)]] : [cv.rooms[cv.rooms.length - 1], cv.rooms[Math.floor(cv.rooms.length / 2)]];
-      for (const r of spots) {
-        const x = cv.ox + (r.x + r.w / 2 + 1) * cv.C, z = cv.oz + (r.z + r.h / 2) * cv.C; let has = false;
-        for (const d of G.build.drops.values()) if (d.kind === 'supply' && Math.hypot(d.x - x, d.z - z) < 8) has = true; if (has) continue;
-        const col = cv.ent.abyss ? 0xb060ff : [0x40ff40, 0x40a0ff, 0xc060ff, 0xffe040, 0xff4040][Math.min(4, cv.ent.diff + (cv.ent.art ? 0 : 1))]; this.spawnSupply(x, z, col);
-      }
+    // v12.5：洞窟だけの補給物資（祭壇の赤・黄色の箱は上質な設計図と装備。分かれ道の小部屋・岩棚・湖の小島にも）
+    for (const cv of this.world.caves) for (const o of cv.crateSpots || []) {
+      let has = false; for (const d of G.build.drops.values()) if (d.kind === 'supply' && Math.hypot(d.x - o.x, d.z - o.z) < 4) has = true; if (has) continue;
+      this.spawnCaveCrate(cv, o);
     }
+  }
+  spawnCaveCrate(cv, o) {
+    const d = cv.ent.diff, items = [], tab = LOOT[o.col] || LOOT[0xffe040], n = o.why === 'altar' ? 5 : 3;
+    for (let k = 0; k < n; k++) { const [id, q] = pick(tab); const it = item(id); items.push(Inv.newStack(id, it.st > 1 ? Math.max(1, Math.round(q * rnd(0.7, 1.3))) : 1, it.dur && it.st === 1 && it.cat !== 'water' ? { d: +rnd(0.85, 1).toFixed(2) } : undefined)); }
+    // 上質な設計図（洞窟の難しさ・箱の色ほど上のランク）
+    const nb = o.why === 'altar' ? (o.col === 0xff4040 || o.col === 0xb060ff ? 2 : 1) : Math.random() < 0.5 ? 1 : 0, lo = 10 + d * 8, hi = Math.min(90, 30 + d * 14 + (o.col === 0xff4040 ? 12 : 0));
+    const C = ENGRAMS.filter(r => r.lv >= lo && r.lv <= hi && ITEMS[r.out] && ['tool', 'ranged', 'armor', 'saddle', 'gadget'].includes(ITEMS[r.out].cat));
+    for (let k = 0; k < nb && C.length; k++) { const r = pick(C); items.push(Inv.newStack('bp_any', 1, { x: { bp: [r.out], n: `設計図：${item(r.out).n}` } })); }
+    if (o.why === 'altar' && Math.random() < 0.5) items.push(Inv.newStack(pick(['climbpick', 'gasmask_head', 'scuba_head']), 1));
+    if (o.why === 'altar') items.push(Inv.newStack('crystal', rndi(8, 20)), Inv.newStack('ingot', rndi(10, 25)));
+    const id = 'd' + uid(9), y = this.world.groundH(o.x, o.z); this.netDrop(id, { x: o.x, y, z: o.z, kind: 'supply', col: o.col, items: Inv.serialize(items), exp: this.now() + 1800000, ry: Math.random() * 6 });
   }
   netTick(dt) {
     const net = G.net; if (!net.room) return; const p = G.player;
     this.netT -= dt;
     if (this.netT <= 0) {
       this.netT = 0.1; const h = p.heldItem();
-      const a = (p.moving > 0.5 ? (p.sprint ? 2 : 1) : 0) | (p.crouch ? 4 : 0) | (p.swim || p.under ? 8 : 0) | (p.atkT > 0 ? 16 : 0) | (p.dead ? 32 : 0) | (p.ko || p.downed ? 64 : 0) | (p.downed ? 128 : 0) | ((p.whT || 0) > G.t ? 256 : 0) | (p.netU > G.t ? 512 : 0) | (p.carriedBy ? 1024 : 0); // v12.2：飛行恐竜につかまれて吊られている
+      const a = (p.moving > 0.5 ? (p.sprint ? 2 : 1) : 0) | (p.crouch ? 4 : 0) | (p.swim || p.under ? 8 : 0) | (p.atkT > 0 ? 16 : 0) | (p.dead ? 32 : 0) | (p.ko || p.downed ? 64 : 0) | (p.downed ? 128 : 0) | ((p.whT || 0) > G.t ? 256 : 0) | (p.netU > G.t ? 512 : 0) | (p.carriedBy || p.climbing ? 1024 : 0); // v12.2（v12.5：崖をよじ登る時も同じ姿勢）：飛行恐竜につかまれて吊られている
       const st = { x: +p.pos.x.toFixed(2), y: +p.pos.y.toFixed(2), z: +p.pos.z.toFixed(2), r: +p.yaw.toFixed(2), c: +(G.input.I.camYaw || 0).toFixed(2), a, h: h ? h.id : '', ar: this.areaOf(p.pos.x, p.pos.z) }; // c：見ている方向（ホストが背後に湧かせないため）
       if (p.downed) st.dn = [Math.ceil(p.downed.t), Math.round(p.downed.prog * 100)]; /* v11：ダウン中の残り秒数と蘇生の進み */
       if (p.mount) { const c = G.cr.get(p.mount); if (c) st.m = [c.id, +c.x.toFixed(2), +c.y.toFixed(2), +c.z.toFixed(2), +c.ry.toFixed(2), +(c.spdNow || 0).toFixed(1), c.flying ? 1 : 0]; }
@@ -827,7 +855,14 @@ export class Game {
     if (zone && zone.kind === 'cave') { this.world.ensureCave(zone); indoor = 1; sunCol = [0, 0, 0];
       // 入口近くは外の光が回り込み、奥へ進むほど真っ暗に近づく（光と闇のコントラスト）
       const en = zone.entrance, de = en && p ? Math.hypot(p.pos.x - en.x, p.pos.z - en.z) : 99, k = 1 - Math.min(1, Math.max(0, (de - 4) / 34));
-      skyA = mix3([0.1, 0.095, 0.11], [0.26, 0.27, 0.3], k * k); gnd = mix3([0.06, 0.05, 0.05], [0.13, 0.12, 0.11], k * k); fogCol = mix3([0.015, 0.015, 0.02], [0.09, 0.1, 0.11], k * k); fogNear = 8; fogFar = 70; expo = 1.15 + (1 - k) * 0.2; if (zone.id === 4) { fogCol = [0.12, 0.03, 0.01]; skyA = [0.25, 0.1, 0.06]; } }
+      skyA = mix3([0.1, 0.095, 0.11], [0.26, 0.27, 0.3], k * k); gnd = mix3([0.06, 0.05, 0.05], [0.13, 0.12, 0.11], k * k); fogCol = mix3([0.015, 0.015, 0.02], [0.09, 0.1, 0.11], k * k); fogNear = 8; fogFar = 70; expo = 1.15 + (1 - k) * 0.2; if (zone.id === 4) { fogCol = [0.12, 0.03, 0.01]; skyA = [0.25, 0.1, 0.06]; }
+      // v12.5：洞窟のテーマごとの空気の色（結晶＝青緑、氷＝青白、溶岩＝赤、沼＝緑）、毒ガス・地底湖の中・吹雪
+      const th = zone.theme, tf = th === 'crystal' ? [0.012, 0.03, 0.05] : th === 'ice' ? [0.05, 0.065, 0.085] : th === 'magma' ? [0.11, 0.035, 0.012] : th === 'swamp' ? [0.03, 0.05, 0.02] : null; if (tf) fogCol = mix3(fogCol, tf, 1 - k * 0.6);
+      if (th === 'ice') skyA = mix3(skyA, [0.16, 0.19, 0.24], 0.5); if (th === 'crystal') skyA = mix3(skyA, [0.08, 0.13, 0.18], 0.45);
+      if (p) { const f = this.world.caveFlags(p.pos.x, p.pos.z, zone), wy = this.world.waterY(this.cam ? this.cam[0] : p.pos.x, this.cam ? this.cam[2] : p.pos.z, zone);
+        if (f & CF.GAS && p.pos.y < this.world.groundH(p.pos.x, p.pos.z) + 2.6) { const m = p.gasProt && p.gasProt(); fogCol = mix3(fogCol, [0.08, 0.12, 0.03], 0.85); fogNear = 0.5; fogFar = m ? 22 : 12; }
+        if (f & CF.COLD) { fogCol = mix3(fogCol, [0.55, 0.6, 0.68], 0.55); fogNear = 1; fogFar = 32; }
+        if (camY < wy - 0.15) { fogCol = th === 'crystal' ? [0.03, 0.16, 0.2] : th === 'swamp' ? [0.08, 0.1, 0.03] : [0.03, 0.08, 0.1]; fogNear = 0.5; fogFar = th === 'crystal' ? 26 : 14; } } }
     else if (zone && zone.kind === 'arena') { skyTop = zone.sky; skyHor = zone.sky.map(v => v * 1.5 + 0.05); fogCol = skyHor; fogNear = 80; fogFar = 300; sunCol = [1.6, 1.4, 1.2]; skyA = [0.45, 0.42, 0.48]; expo = 1; }
     else {
       fogNear *= lerp(1, wc.fog, 0.9); fogFar *= wc.fog; fogCol = grey(fogCol, (1 - wc.fog) * 0.8);
@@ -882,7 +917,7 @@ export class Game {
     if (this.fp && !p.mount) { ex = tx + fx * 0.25; ey = ty + 0.1; ez = tz + fz * 0.25; this.camDist = 0; }
     else {
       const rx = -Math.cos(yaw) * 0.55, rz = Math.sin(yaw) * 0.55; tx += rx; tz += rz;
-      let d = dist; for (let s = 0.4; s <= dist; s += 0.3) { const x = tx - fx * s, y = ty - fy * s, z = tz - fz * s; const g = this.world.groundH(x, z) + 0.25; if (y < g || (zone && zone.kind === 'cave' && (y > zone.y + zone.height * 0.42 + 0.8 + (this.world.caveSolid(zone, x + 3, z) || this.world.caveSolid(zone, x - 3, z) || this.world.caveSolid(zone, x, z + 3) || this.world.caveSolid(zone, x, z - 3) ? 0 : 2.5) || this.world.caveSolid(zone, x + 1.5, z) || this.world.caveSolid(zone, x - 1.5, z) || this.world.caveSolid(zone, x, z + 1.5) || this.world.caveSolid(zone, x, z - 1.5)))) { d = s - 0.3; break; } } // 洞窟：ゴツゴツした壁と低い天井の中にカメラが入らないように
+      let d = dist; for (let s = 0.4; s <= dist; s += 0.3) { const x = tx - fx * s, y = ty - fy * s, z = tz - fz * s; const g = this.world.groundH(x, z) + 0.25; if (y < g || (zone && zone.kind === 'cave' && (y > this.world.caveCeilAt(x, z, zone) - 0.9 || this.world.caveSolid(zone, x + 1.5, z) || this.world.caveSolid(zone, x - 1.5, z) || this.world.caveSolid(zone, x, z + 1.5) || this.world.caveSolid(zone, x, z - 1.5)))) { d = s - 0.3; break; } } // 洞窟：ゴツゴツした壁と低い天井の中にカメラが入らないように
       ex = tx - fx * d; ey = ty - fy * d; ez = tz - fz * d; this.camDist = d; this.camHit = d < dist - 0.05;
       if (p.carriedBy && ey > ty + 0.2) { const ov = ey - (ty + 0.2), hl = Math.hypot(fx, fz) || 1; ey = ty + 0.2; ex -= fx / hl * ov * 0.6; ez -= fz / hl * ov * 0.6; } // v12.2：つかんでいる恐竜の体で前が見えなくならないよう、カメラは頭の高さより上に行かない
     }
@@ -919,7 +954,7 @@ export class Game {
       for (const o of this.world.obelisks) add('ob', o, o.x, o.y + 2, o.z, 3, o.n);
       for (const b of this.beacons()) add('beacon', b, b.x, b.y + 1.5, b.z, 2.5, b.n); // v11
       for (const c of this.world.caveEntrances) add('cave', c, c.x, c.y + 3, c.z, 4, c.n);
-      for (const cv of this.world.caves) { add('exit', cv, cv.exitPos.x, cv.y + 3, cv.exitPos.z, 3, '洞窟の出口'); if (cv.ent.art) add('art', cv, cv.artPos.x, cv.y + 1.6, cv.artPos.z, 1.2, item(cv.ent.art).n); }
+      for (const cv of this.world.caves) { add('exit', cv, cv.exitPos.x, cv.y + 3, cv.exitPos.z, 3, '洞窟の出口'); if (cv.ent.art) add('art', cv, cv.artPos.x, cv.artPos.y + 1.9, cv.artPos.z, 1.2, item(cv.ent.art).n); }
       for (const a of this.world.arenas) if (this.boss && this.boss.won) add('arenaExit', a, a.x, a.y + 1, a.z, 4, '帰還の光');
     }
     if (!cands.length) return null;
@@ -944,14 +979,35 @@ export class Game {
       case 'note': { const n = t.o; p.notes.add(n.id); const nt = NOTES.find(x => x.id === n.id); p.addXp(40 + n.id * 8); G.ui.showNote(nt); this.saveSoon(); break; }
       case 'ob': G.ui.openObelisk(t.o); break;
       case 'beacon': G.ui.openPanel('beacon', { beacon: true }); break;
-      case 'cave': { const cv = this.world.caves[t.o.id]; if (p.mount) { const c = G.cr.get(p.mount); if (c && SPECIES[c.sp].r * G.cr.scaleOf(c) > 1.0) { G.ui.notify('大きな恐竜は洞窟に入れません'); break; } } this.bringFollowers(cv.start.x, cv.y, cv.start.z, 'c' + cv.id, true); this.teleport(cv.start.x, cv.y, cv.start.z, `${t.o.n}に入った（大型の恐竜は入れません）`); break; }
-      case 'exit': { const e = t.o.ent; this.bringFollowers(e.x + Math.sin(e.ry) * 10, e.y, e.z + Math.cos(e.ry) * 10, 's', true); this.teleport(e.x + Math.sin(e.ry) * 8, e.y, e.z + Math.cos(e.ry) * 8, '地上へ戻った'); break; }
+      case 'cave': this.enterCave(t.o.id); break;
+      case 'exit': this.exitCave(t.o); break;
       case 'art': this.pickArtifact(t.o); break;
       case 'arenaExit': this.returnFromArena(); break;
     }
   }
   bringFollowers(x, y, z, area, smallOnly) {
-    for (const c of G.cr.list.values()) { if (!c.tamed || c.cmd !== 'follow' || c.follow !== G.code || c.dead) continue; const s = SPECIES[c.sp]; if (Math.hypot(c.x - G.player.pos.x, c.z - G.player.pos.z) > 40) continue; if (smallOnly && s.r * G.cr.scaleOf(c) > 1.0) continue; G.cr.command(c, 'teleport', { x: x + rnd(-2, 2), y, z: z + rnd(-2, 2), area }); }
+    for (const c of G.cr.list.values()) { if (!c.tamed || c.cmd !== 'follow' || c.follow !== G.code || c.dead) continue; if (Math.hypot(c.x - G.player.pos.x, c.z - G.player.pos.z) > 40) continue; if (smallOnly && !G.cr.caveFit(c)) continue; G.cr.command(c, 'teleport', { x: x + rnd(-2, 2), y, z: z + rnd(-2, 2), area }); }
+  }
+  // v12.5：洞窟へ入る（ボタン、または入口のトンネルへ歩いて入る）。中は入口の広間から始まり、奥へ進むほど暗くなる
+  enterCave(id) {
+    const cv = this.world.caves[id], p = G.player; if (!cv) return; if (p.mount) { const c = G.cr.get(p.mount); if (c && !G.cr.caveFit(c)) { if (G.t - (this.bigNoteT || -9) > 4) { this.bigNoteT = G.t; G.ui.notify('大きな恐竜は洞窟に入れません（入れるのはサーベルタイガー・ダイアウルフ・ティラコレオ・バリオニクスくらいの大きさまで）'); } return; } }
+    this.caveT = G.t; this.caveArm = false; this.bringFollowers(cv.start.x, cv.y, cv.start.z, 'c' + cv.id, true); this.teleport(cv.start.x, cv.y, cv.start.z, `${cv.ent.n}に入った ─ ${cv.themeN || ''}`); this.fadeT = 0.55; this.faceYaw(Math.PI / 2); // 洞窟の奥（東）を向く
+    if (!this.caveTip) { this.caveTip = 1; setTimeout(() => G.ui.notify('💡 奥へ進むほど暗い。たいまつを持とう。崖の上の岩棚はクライミングピックで登れる（つるのある所は素手でも）'), 2500); }
+  }
+  exitCave(cv) { const e = cv.ent; this.caveT = G.t; this.caveArm = false; this.bringFollowers(e.x + Math.sin(e.ry) * 10, e.y, e.z + Math.cos(e.ry) * 10, 's', true); this.teleport(e.x + Math.sin(e.ry) * 8, e.y, e.z + Math.cos(e.ry) * 8, '地上へ戻った'); this.fadeT = 0.55; this.faceYaw(e.ry); } // 洞窟に背を向ける
+  // v12.5.1：向きはカメラの向き（camYaw）で決まるので、両方を変える（以前は p.yaw だけ変えていたため、前に進み続けると入口と出口を行ったり来たりして固まった）
+  faceYaw(a) { const p = G.player, I = G.input && G.input.I; p.yaw = a; if (I) I.camYaw = a; if (p.mount) { const c = G.cr.get(p.mount); if (c) c.ry = a; } }
+  // 入口・出口のトンネルへ歩いて入ると、そのまま切り替わる（ボタンを押さなくてよい）
+  caveWalkTick() {
+    const p = G.player, W = this.world, zone = p.zone; if (p.dead || p.carriedBy || this.warp) return;
+    // 入ったり出たりした直後は、いったん入口・出口から離れる（または立ち止まる）まで自動では切り替えない
+    if (!this.caveArm) { const mv0 = p.mount ? G.cr.get(p.mount) : null, sp0 = mv0 ? Math.hypot(mv0.vx || 0, mv0.vz || 0) : Math.hypot(p.vel.x, p.vel.z); let far = true;
+      if (!zone) { for (const e of W.caveEntrances) if (Math.hypot(p.pos.x - e.x, p.pos.z - e.z) < 7) far = false; } else if (zone.kind === 'cave') { if (p.pos.x - zone.exitPos.x < 5 && Math.abs(p.pos.z - zone.exitPos.z) < 6) far = false; }
+      if ((far || sp0 < 0.3) && G.t - (this.caveT || -9) > 1.5) this.caveArm = true; return; }
+    if (G.t - (this.caveT || -9) < 2.5) return; const mv = p.mount ? G.cr.get(p.mount) : null, sp = mv ? Math.hypot(mv.vx || 0, mv.vz || 0) : Math.hypot(p.vel.x, p.vel.z); if (sp < 0.8) return;
+    const vx = mv ? mv.vx : p.vel.x, vz = mv ? mv.vz : p.vel.z;
+    if (!zone) { for (const e of W.caveEntrances) { const dx = p.pos.x - e.x, dz = p.pos.z - e.z; if (Math.abs(dx) > 6 || Math.abs(dz) > 6) continue; const fx = Math.sin(e.ry), fz = Math.cos(e.ry), along = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx); if (along < 1.2 && along > -3 && side < 2.6 && (vx * fx + vz * fz) < -0.5 * sp) { this.enterCave(e.id); return; } } }
+    else if (zone.kind === 'cave') { const ex = zone.exitPos; if (p.pos.x - ex.x < 1.6 && Math.abs(p.pos.z - ex.z) < 3.5 && vx < -0.5 * sp) this.exitCave(zone); }
   }
   async pickArtifact(cv) {
     const now = this.now(); const ra = this.arts[cv.id] || 0; if (now < ra) { G.ui.notify(`アーティファクトは再生成中です（あと${Math.ceil((ra - now) / 60000)}分）`); return; }
@@ -1045,7 +1101,7 @@ export class Game {
       const it = p.heldItem(); const A = this.pRig; A.reset(); const moving = p.moving; p.walkPh = p.walkPh || 0;
       const atk = p.atkT > 0 ? Math.sin((1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.5)) * Math.PI) : 0;
       const melee = !p.mount && (!it || !['ranged', 'throw', 'food', 'water'].includes(it.cat)), swing = melee && p.atkT > 0 ? 1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.55) : null;
-      humanAnim(A, p.walkPh * 3.2, Math.min(1, moving / 4), atk, G.t, moving > 0.3, { aim: it && (it.cat === 'ranged') && (G.input.I.aim || p.atkT > 0), hold: !!it, swim: p.swim, sit: !!p.mount, crouch: p.crouch && !p.mount && !p.carriedBy, hang: !!p.carriedBy, swayR: p.carriedBy ? -clamp(((G.cr.get(p.carriedBy) || {}).anim || {}).turn || 0, -2, 2) * 0.12 : 0, ko: p.ko || !!p.downed, wh: (p.whT || 0) > G.t, swing, fist: !it && p.atkT > 0 });
+      humanAnim(A, p.walkPh * 3.2, Math.min(1, moving / 4), atk, G.t, moving > 0.3, { aim: it && (it.cat === 'ranged') && (G.input.I.aim || p.atkT > 0), hold: !!it, swim: p.swim, sit: !!p.mount, crouch: p.crouch && !p.mount && !p.carriedBy, hang: !!p.carriedBy || !!p.climbing, swayR: p.carriedBy ? -clamp(((G.cr.get(p.carriedBy) || {}).anim || {}).turn || 0, -2, 2) * 0.12 : 0, ko: p.ko || !!p.downed, wh: (p.whT || 0) > G.t, swing, fist: !it && p.atkT > 0 });
       const myN = p.netU > G.t, myY = p.pos.y + (p.mount ? -0.55 : 0), myO = this.tpHuman('me', myY, p.hurtT > 0 || myN ? { ...(p.hurtT > 0 ? { tint: [1.5, 0.7, 0.7] } : {}), ...(myN ? { net: p.netU - G.t } : {}) } : null);
       if (myO !== null || !(this.warp && this.warp.st === 'load')) out.push({ me: true, rig: A, mesh: this.pModel, x: p.pos.x, y: myY, z: p.pos.z, ry: p.mount ? (G.cr.get(p.mount) || {}).ry || p.yaw : p.yaw, sc: p.look && p.look.h || 1, held: it ? it.id : null, opts: myO });
     }
@@ -1078,7 +1134,9 @@ export class Game {
       if (W.cliffInst) { const cl = shadow ? lim : Math.min(this.farDist, this.lite ? 480 : 900); for (const I of W.cliffInst) { const d = Math.hypot(I.cx - sc[0], I.cz - sc[2]) - I.r; if (d > cl) continue; if (!R.visible(I.cx, I.cy, I.cz, I.r + 40)) continue; R.drawInst(I, { wind: 0 }); } } // 断崖の岩棚・ガレ場
       for (const l of W.landmarks) { if (!l.mesh) continue; const d = Math.hypot(l.x - sc[0], l.z - sc[2]) - l.r * 2; if (d > llim) continue; if (!R.visible(l.x, l.y + 5, l.z, l.r * 2 + 10)) continue; if (!l.mat) { l.mat = m4(); m4Compose(l.mat, l.x, l.y, l.z, 0, l.ry, 0); } R.draw(l.mesh, l.mat); if (l.water && !shadow) R.draw(l.water, l.mat, { alpha: 0.72, emit: [0.12, 0.14, 0.16] }); }
       if (!shadow) { if (W.lavaMesh) R.draw(W.lavaMesh, null, { emit: [0.25 + Math.sin(G.t * 1.7) * 0.05, 0.06, 0] }); G.decor.render(R); this.renderSpecial(R); }
-    } else if (zone.kind === 'cave') { if (!shadow) { this.world.ensureCave(zone); R.draw(zone.back, null); R.draw(zone.mesh, null); R.draw(zone.floor, null); this.renderCave(R, zone); } }
+    } else if (zone.kind === 'cave') { if (!shadow) { this.world.ensureCave(zone); R.draw(zone.back, null); R.draw(zone.mesh, null); R.draw(zone.floor, null);
+      for (const I of W.ninst) if (I.cave === zone.id) R.drawInst(I, { wind: 0 }); for (const t in W.nearInst) { const I = W.nearInst[t]; if (I.count) R.drawInst(I, { wind: 0 }); } // v12.5：洞窟の中の資源
+      this.renderCave(R, zone); } }
     else { R.draw(zone.floor, null); R.draw(zone.mesh, null); }
     G.build.render(R); if (!shadow) { G.pins.render(R); this.renderTp(R); }
     if (this.bonePiles && this.bonePiles.length) { if (!this.boneMesh) this.boneMesh = R.mesh(buildMisc('bones')); const now = performance.now(); this.bonePiles = this.bonePiles.filter(b => now - b.t0 < 45000);
@@ -1182,16 +1240,22 @@ export class Game {
   renderSpecial(R) {
     const W = this.world, M = W.mesh, cam = this.cam;
     for (const o of W.obelisks) { m4Compose(this.mat, o.x, o.y + 18 + Math.sin(G.t * 0.5) * 0.8, o.z, 0, G.t * 0.05, 0); R.draw(M.obelisk[o.id], this.mat); m4Compose(this.mat, o.x, o.y - 0.4, o.z, 0, 0, 0); R.draw(M.terminal[o.id], this.mat); }
-    for (const c of W.caveEntrances) { if (Math.hypot(c.x - cam[0], c.z - cam[2]) > this.viewDist) continue; m4Compose(this.mat, c.x, c.y - 0.6, c.z, 0, c.ry, 0); R.draw(M.cave[c.id], this.mat); }
+    for (const c of W.caveEntrances) { const dc = Math.hypot(c.x - cam[0], c.z - cam[2]); if (dc > this.viewDist) continue; m4Compose(this.mat, c.x, c.y - 0.6, c.z, 0, c.ry, 0); R.draw(M.cave[c.id], this.mat); if (M.caveDeco[c.id]) R.draw(M.caveDeco[c.id], this.mat);
+      if (M.caveFall[c.id]) { R.draw(M.caveFall[c.id], this.mat, { alpha: 0.6 + Math.sin(G.t * 9 + c.id) * 0.06, emit: [0.12, 0.14, 0.16] }); if (dc < 70 && Math.random() < 0.7) { const s = Math.sin(c.ry), co = Math.cos(c.ry), lx = rnd(-4, 4), lz = rnd(2, 3.2); G.fx.p(c.x + co * lx + s * lz, c.y + rnd(-0.2, 0.6), c.z - s * lx + co * lz, rnd(-0.6, 0.6), rnd(0.5, 1.8), rnd(-0.6, 0.6), rnd(0.8, 1.6), [0.85, 0.92, 1], 0.45, rnd(0.25, 0.6), false, 2); } } } // v12.5：入口の飾り（大樹の根・氷・滝・割れ目）
     for (const n of W.notes) { if (G.player.notes.has(n.id) || Math.hypot(n.x - cam[0], n.z - cam[2]) > 220) continue; m4Compose(this.mat, n.x, n.y, n.z, 0, n.id, 0); R.draw(M.note, this.mat, { emit: [0.05, 0.08, 0.12] }); if (Math.random() < 0.05) G.fx.p(n.x, n.y + 1.2, n.z, 0, 0.6, 0, 1.5, [0.5, 0.8, 1], 0.7, 0.12, true); }
   }
   renderCave(R, cv) {
     const M = this.world.mesh;
     // 入口のまぶしい開口部と、差し込む光の筋（ほこりが舞う）
     if (cv.opening) { R.draw(cv.opening, null); R.draw(cv.shafts, null, { alpha: 0.05 + Math.sin(G.t * 0.7) * 0.01, add: true }); if (cv.mist) R.draw(cv.mist, null, { alpha: 0.1 + Math.sin(G.t * 0.4) * 0.025, add: true }); const en = cv.entrance; if (en && Math.random() < 0.35) G.fx.p(en.x + 1 + Math.random() * 8, en.y - 1 + Math.random() * 3, en.z + (Math.random() - 0.5) * 4, 0.05, (Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.08, 4, [1, 0.95, 0.8], 0.35, 0.05, true); }
+    // v12.5：地底湖の水面・溶岩の川・毒ガスの層・落ちてくるつらら
+    if (cv.water) R.draw(cv.water, null, { alpha: cv.theme === 'swamp' ? 0.86 : 0.7, emit: cv.theme === 'crystal' ? [0.04, 0.16 + Math.sin(G.t * 0.8) * 0.02, 0.2] : [0.02, 0.03, 0.035] });
+    if (cv.lava) { R.draw(cv.lava, null, { emit: [0.22 + Math.sin(G.t * 1.7) * 0.05, 0.05 + Math.sin(G.t * 2.3 + 1) * 0.015, 0.0] }); const p = G.player; if (Math.random() < 0.5) { const a = Math.random() * 6.28, r = rnd(2, 16), x = p.pos.x + Math.cos(a) * r, z = p.pos.z + Math.sin(a) * r, ly = this.world.caveLavaY(x, z, cv); if (ly > -1e8) G.fx.p(x, ly + 0.1, z, rnd(-0.2, 0.2), rnd(0.8, 2), rnd(-0.2, 0.2), rnd(0.8, 1.6), [1, rnd(0.35, 0.6), 0.1], 0.9, rnd(0.04, 0.09), true, -0.5); } }
+    if (cv.gas) R.draw(cv.gas, null, { alpha: 0.22 + Math.sin(G.t * 0.6) * 0.05, add: true });
+    if (cv.icicles && cv.icicles.length) { if (!this.icicleMesh) this.icicleMesh = R.mesh(buildIcicle()); for (const ic of cv.icicles) { if (ic.st === 3) continue; const y = ic.st === 2 ? ic.fy : ic.y + 0.05, sh = ic.st === 1 ? Math.sin(G.t * 60) * 0.04 : 0; m4Compose(this.mat, ic.x + sh, y, ic.z, sh, ic.x * 3, 0); R.draw(this.icicleMesh, this.mat); } }
     if (!cv.ent.art) return;
-    m4Compose(this.mat, cv.artPos.x, cv.y, cv.artPos.z, 0, 0, 0); R.draw(M.pedestal[cv.id], this.mat);
-    if (this.now() >= (this.arts[cv.id] || 0)) { m4Compose(this.mat, cv.artPos.x, cv.y + 1.9 + Math.sin(G.t * 2) * 0.15, cv.artPos.z, 0, G.t, 0); R.draw(M.artifact[cv.id], this.mat); if (Math.random() < 0.2) G.fx.p(cv.artPos.x, cv.y + 1.9, cv.artPos.z, rnd(-0.5, 0.5), rnd(0.2, 1), rnd(-0.5, 0.5), 1, hexToRgb(cv.ent.col), 0.8, 0.12, true); }
+    const ay = cv.artPos.y; m4Compose(this.mat, cv.artPos.x, ay, cv.artPos.z, 0, 0, 0); R.draw(M.pedestal[cv.id], this.mat);
+    if (this.now() >= (this.arts[cv.id] || 0)) { m4Compose(this.mat, cv.artPos.x, ay + 1.9 + Math.sin(G.t * 2) * 0.15, cv.artPos.z, 0, G.t, 0); R.draw(M.artifact[cv.id], this.mat, { emit: hexToRgb(cv.ent.col).map(v => v * (0.35 + Math.sin(G.t * 3) * 0.1)) }); if (Math.random() < 0.3) G.fx.p(cv.artPos.x + rnd(-0.4, 0.4), ay + 1.6, cv.artPos.z + rnd(-0.4, 0.4), rnd(-0.3, 0.3), rnd(0.4, 1.3), rnd(-0.3, 0.3), 1.4, hexToRgb(cv.ent.col), 0.8, 0.12, true); }
   }
 }
 // v11：テレポートのクールタイム（ベッド4分・TEKテレポーター10秒）と、残り時間の表示

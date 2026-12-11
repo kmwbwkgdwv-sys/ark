@@ -221,6 +221,14 @@ export class Audio {
       case 'pant': this.nz(PK, t, 0.32, 0.12 * v, 'bandpass', 900, 1.1, { bus: this.master, wet: 0, a: 0.12 }, 1500); this.nz(PK, t + 0.38, 0.4, 0.16 * v, 'bandpass', 1300, 1, { bus: this.master, wet: 0, a: 0.03 }, 600); break;
       case 'chatter': for (let i = 0; i < 9; i++) this.nz(W, t + i * rnd(0.055, 0.075), 0.012, 0.1 * v, 'bandpass', rnd(2800, 4200), 3, { bus: this.master, wet: 0 }); break;
       case 'drip': this.osc('sine', rnd(900, 1500), t, 0.12, 0.2 * v, { ...P, wet: 0.9, a: 0.001 }, rnd(400, 700)); break;
+      // v12.5：洞窟の音（ピックで岩をかく・むせる・つららのひび割れと砕ける音・洞窟を抜ける風・遠い地響き・溶岩の泡）
+      case 'pick': this.osc('triangle', rnd(2400, 3200) * pitch, t, 0.07, 0.16 * v, { ...P, wet: 0.4, a: 0.001 }, 1800); this.nz(W, t, 0.09, 0.12 * v, 'bandpass', 2600, 1.5, { ...P, wet: 0.3 }); break;
+      case 'cough': for (let i = 0; i < 2; i++) this.nz(PK, t + i * 0.24, 0.16, 0.42 * v, 'bandpass', rnd(500, 700), 1.1, { a: 0.01, wet: 0.2 }, 300); break;
+      case 'icecrack': for (let i = 0; i < 7; i++) this.nz(W, t + i * rnd(0.04, 0.11), 0.03, 0.2 * v, 'highpass', rnd(2500, 5000), 0.8, { ...P, wet: 0.6 }); this.osc('sine', 1900, t, 0.25, 0.05 * v, { ...P, wet: 0.7 }, 900); break;
+      case 'iceshatter': this.nz(W, t, 0.5, 0.55 * v, 'highpass', 2600, 0.7, { ...P, wet: 0.5 }, 6000); for (let i = 0; i < 6; i++) this.osc('sine', rnd(2500, 5200), t + rnd(0, 0.25), 0.18, 0.07 * v, { ...P, wet: 0.6, a: 0.001 }); this.osc('sine', 90, t, 0.3, 0.3 * v, { ...P, wet: 0.3 }, 45); break;
+      case 'cavewind': this.nz(PK, t, 3.2, 0.22 * v, 'bandpass', rnd(260, 520), 3, { ...P, a: 1.2, wet: 0.95 }, rnd(300, 700)); break;
+      case 'rumble': this.nz(BR, t, 2.6, 0.5 * v, 'lowpass', 120, 0.8, { ...P, a: 0.4, wet: 0.9 }, 60); for (let i = 0; i < 5; i++) this.nz(W, t + rnd(0.3, 2), 0.05, 0.05 * v, 'bandpass', rnd(1500, 3000), 1.2, { ...P, wet: 0.9 }); break;
+      case 'lavabub': this.osc('sine', rnd(80, 160), t, 0.18, 0.22 * v, { ...P, wet: 0.4, a: 0.01 }, rnd(200, 320)); this.nz(BR, t, 0.25, 0.18 * v, 'lowpass', 400, 1, { ...P, wet: 0.3 }); break;
       case 'bird': this.bird(t, v, P); break;
     }
   }
@@ -313,6 +321,15 @@ export class Audio {
     // 鳥（昼）・洞窟の水滴・遠くの生き物の声
     if (!zone && !snow && night < 0.4 && wetAir < 0.4 && Math.random() < 0.06 + forest * 0.05) { const a = Math.random() * 6.28, r = rnd(12, 45); this.play('bird', 1, 1, { pos: [p.pos.x + Math.cos(a) * r, p.pos.y + rnd(4, 14), p.pos.z + Math.sin(a) * r], maxD: 80 }); }
     if (cave && Math.random() < 0.35) { const a = Math.random() * 6.28, r = rnd(3, 22); this.play('drip', rnd(0.6, 1.2), 1, { pos: [p.pos.x + Math.cos(a) * r, p.pos.y + rnd(2, 7), p.pos.z + Math.sin(a) * r], maxD: 40 }); }
+    // v12.5：洞窟の奥の音（風が抜ける反響・遠い地響き・闇の奥の唸り声・溶岩の泡）。入口近くは外の風の音が残り、奥へ行くほど洞窟の音になる
+    if (cave) { const en = zone.entrance, deep = en ? Math.min(1, Math.max(0, (Math.hypot(p.pos.x - en.x, p.pos.z - en.z) - 6) / 40)) : 1;
+      this.set('wind', (1 - deep) * 0.07, 0.8); this.set('cave', 0.04 + deep * 0.07);
+      const far = (r0, r1) => { const a = Math.random() * 6.28, r = rnd(r0, r1); return [p.pos.x + Math.cos(a) * r, p.pos.y + rnd(-2, 6), p.pos.z + Math.sin(a) * r]; };
+      if (Math.random() < 0.02 + deep * 0.03) this.play('cavewind', 0.5 + deep * 0.6, 1, { pos: far(15, 45), maxD: 90 });
+      if (Math.random() < deep * 0.006) this.play('rumble', 0.6, 1, { pos: far(30, 70), maxD: 120 });
+      if (Math.random() < deep * 0.008) this.roar(t + 0.01, 0.25 + deep * 0.2, rnd(0.45, 0.8), { pos: far(40, 80), maxD: 130 });
+      if (zone.theme === 'magma' && W.caveLavaNear && W.caveLavaNear(p.pos.x, p.pos.z, zone) && Math.random() < 0.5) this.play('lavabub', 0.8, 1, { pos: far(2, 8), maxD: 30 }); }
+    else if (!zone && W.caveEntrances) { for (const e of W.caveEntrances) { const d = Math.hypot(p.pos.x - e.x, p.pos.z - e.z); if (d < 25 && Math.random() < 0.03) this.play('cavewind', 0.35 * (1 - d / 25), 1, { pos: [e.x, e.y + 3, e.z], maxD: 40 }); } }
     if (!zone && Math.random() < 0.004) { const a = Math.random() * 6.28, r = rnd(140, 220); this.roar(t + 0.01, 0.5, rnd(0.5, 1.2), { pos: [p.pos.x + Math.cos(a) * r, p.pos.y + 10, p.pos.z + Math.sin(a) * r], maxD: 260 }); }
     // 体の危険：心音と耳鳴り（音がこもる）・荒い呼吸・歯の震え
     const hpF = p.hp / (p.maxHp || 100); this.muffle.frequency.setTargetAtTime(hpF < 0.2 && !p.dead ? 700 + hpF * 6000 : this.nyq, t, 0.4);

@@ -805,7 +805,20 @@ export class UI {
   fitMap() { const cv = $('#mapC'); if (!cv) return; const w = cv.parentElement, lg = w.querySelector('.legend'); cv.style.maxHeight = 'none'; cv.style.width = cv.style.height = '40px';
     const s = Math.floor(Math.min(w.clientWidth - 12, w.clientHeight - (lg ? lg.offsetHeight + 4 : 0) - 12)); cv.style.width = cv.style.height = Math.max(120, s) + 'px';
     if (!this._mapRs) { this._mapRs = true; addEventListener('resize', () => setTimeout(() => this.open && this.open.kind === 'map' && this.fitMap(), 120)); } }
+  // v12.5：洞窟の中の地図（歩いて見た所だけ。高さで明るさ、水・溶岩・毒ガスは色で）
+  drawCaveMap(ctx, S, zone, span) {
+    const p = G.player.pos, seen = zone.seen; ctx.fillStyle = '#0c0a09'; ctx.fillRect(0, 0, S, S); if (!seen) return;
+    const C = zone.C, k = S / span, x0 = p.x - span / 2, z0 = p.z - span / 2, gx0 = Math.max(0, Math.floor((x0 - zone.ox) / C)), gz0 = Math.max(0, Math.floor((z0 - zone.oz) / C)), gx1 = Math.min(zone.W - 1, Math.ceil((x0 + span - zone.ox) / C)), gz1 = Math.min(zone.Hh - 1, Math.ceil((z0 + span - zone.oz) / C));
+    for (let gz = gz0; gz <= gz1; gz++) for (let gx = gx0; gx <= gx1; gx++) { const i = gz * zone.W + gx; if (!seen[i] || !zone.grid[i]) continue; const f = zone.fl[i], h = zone.fh[i], b = Math.max(40, Math.min(200, 120 + h * 7));
+      ctx.fillStyle = f & 2 ? '#e8601c' : f & 1 ? '#2a6a8a' : f & 4 ? '#5a7a2a' : zone.grid[i] === 2 ? `rgb(${b * 0.8},${b * 0.6},${b * 0.4})` : `rgb(${b},${b * 0.95},${b * 0.88})`;
+      ctx.fillRect((zone.ox + gx * C - x0) * k, (zone.oz + gz * C - z0) * k, C * k + 0.6, C * k + 0.6); }
+    const dot = (x, z, col, r, t) => { const X = (x - x0) * k, Z = (z - z0) * k; if (X < -10 || Z < -10 || X > S + 10 || Z > S + 10) return; ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X, Z, r, 0, 6.29); ctx.fill(); if (t) { ctx.font = `${Math.round(r * 2.4)}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText(t, X, Z - r - 2); ctx.textAlign = 'left'; } };
+    const si = (x, z) => { const i = Math.floor((z - zone.oz) / C) * zone.W + Math.floor((x - zone.ox) / C); return i >= 0 && seen[i]; };
+    dot(zone.exitPos.x, zone.exitPos.z, '#8fd0ff', 4, '出口'); if (si(zone.altar.x, zone.altar.z)) dot(zone.altar.x, zone.altar.z, '#ffd060', 5, '祭壇'); if (zone.ledge && si(zone.ledge.x, zone.ledge.z)) dot(zone.ledge.x, zone.ledge.z, '#60ffb0', 3);
+    const yaw = G.player.yaw, X = S / 2, Z = S / 2; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(X + Math.sin(yaw) * 7, Z + Math.cos(yaw) * 7); ctx.lineTo(X + Math.sin(yaw + 2.5) * 5, Z + Math.cos(yaw + 2.5) * 5); ctx.lineTo(X + Math.sin(yaw - 2.5) * 5, Z + Math.cos(yaw - 2.5) * 5); ctx.fill();
+  }
   drawMap() {
+    const cv0 = $('#mapC'), zn = G.player && G.player.zone; if (cv0 && zn && zn.kind === 'cave') { this.drawCaveMap(cv0.getContext('2d'), cv0.width, zn, 160); return; }
     const cv = $('#mapC'); if (!cv) return; const ctx = cv.getContext('2d'), S = cv.width, V = this.mapView(), sc = S / (V.vh * 2);
     const mc = this.mapCanvas(), k = mc.width / (HALF * 2); ctx.fillStyle = '#123848'; ctx.fillRect(0, 0, S, S);
     ctx.imageSmoothingEnabled = true; ctx.drawImage(mc, (V.cx - V.vh + HALF) * k, (V.cz - V.vh + HALF) * k, V.vh * 2 * k, V.vh * 2 * k, 0, 0, S, S);
@@ -814,6 +827,7 @@ export class UI {
   drawMinimap() {
     const cv = $('#mmC'); if (!cv || !G.player) return; const ctx = cv.getContext('2d'), S = cv.width, p = G.player.pos, zone = G.player.zone;
     const mc = this.mapCanvas(), ms = this.mapS, span = 360, k = ms / (HALF * 2), src = span * k;
+    if (zone && zone.kind === 'cave' && zone.seen) { this.drawCaveMap(ctx, S, zone, 70); return; }
     if (zone) { ctx.fillStyle = zone.kind === 'cave' ? '#1a1512' : '#2a1a28'; ctx.fillRect(0, 0, S, S); ctx.fillStyle = '#ddd'; ctx.font = 'bold 22px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(zone.kind === 'cave' ? '洞窟の中' : '決戦の地', S / 2, S / 2 + 8); ctx.textAlign = 'left'; return; }
     ctx.fillStyle = '#123848'; ctx.fillRect(0, 0, S, S);
     const sx = (p.x + HALF) * k - src / 2, sz = (p.z + HALF) * k - src / 2;
@@ -862,7 +876,7 @@ export class UI {
       h += `<div class="ctitle">動作の記録（固まった時）</div><div class="sumline">${L.length ? L.map(esc).join('<br>') : 'まだ記録はありません（0.12秒以上止まった時に記録）'}<br><small class="dim">${esc(info)}</small></div>${L.length ? `<button data-a="copy" data-v="${esc([info, ...L].join(' / '))}" class="mini">記録をコピー</button>` : ''}`; } // v10.1
     h += `<div class="rb"><button data-a="help">❓ 遊び方・操作</button><button data-a="fullscreen">⛶ 全画面</button><button data-a="saveQuit" class="danger">💾 セーブしてタイトルへ</button></div></div><div class="col right">`;
     h += `<div class="ctitle">設定</div><div class="setrow">視点感度 ${opt('sens', [[0.5, '低'], [1, '中'], [1.6, '高'], [2.4, '最高']])}</div><div class="setrow">カメラ距離 ${opt('view', [[1, '近い'], [3, '普通'], [5, '遠い']])}</div><div class="setrow">視野角 ${opt('fov', [[60, '60'], [70, '70'], [85, '85']])}</div><div class="setrow">視点 ${opt('fpv', [[true, '一人称'], [false, '三人称']])}<small class="dim"> （V キー/📷でも切替）</small></div><div class="setrow">画質 ${opt('quality', [[0, '低'], [1, '中'], [2, '高']])}</div><div class="setrow">🪶 軽量化モード ${opt('lite', [[false, 'OFF'], [true, 'ON']])}</div><div class="sumline dim">軽量化モード：解像度・描画距離を下げ、影・足元の草・鳥や蛍などの演出を省略して動きを軽くします（再読み込みで反映）</div><div class="setrow">他のアプリの音楽と同時再生 ${opt('mix', [[true, 'ON'], [false, 'OFF']])}</div><div class="sumline dim">ON：Spotifyなどを流したままゲームの音も鳴ります（iPhoneはマナーモード中はゲーム音が消えます）</div><div class="setrow">音量 ${opt('sound', [[0, 'OFF'], [0.3, '小'], [0.6, '中'], [1, '大']])}</div><div class="setrow">上下反転 ${opt('invert', [[false, 'OFF'], [true, 'ON']])}</div>`;
-    h += `<div class="sumline dim">${G.day}日目　バージョン v12.4</div></div></div>`; return h;
+    h += `<div class="sumline dim">${G.day}日目　バージョン v12.5.1</div></div></div>`; return h;
   }
   // ---------- HUD ----------
   buildHotbar() { const hb = $('#hotbar'); hb.innerHTML = Array.from({ length: 10 }, (_, i) => `<div class="hs" data-hot="${i}"><span class="k">${(i + 1) % 10}</span><span class="ic"></span><span class="q"></span><i class="dur"></i></div>`).join(''); }
@@ -1064,6 +1078,9 @@ const HELP = `<div class="help"><h2>❓ 遊び方</h2>
 <p><b>テイムした恐竜</b>：Eで命令ホイール（乗る・ついてこい・待機・うろつく・受動/中立/攻撃的・持ち物・能力値）。命令しないと基本その場で待機。中立は自分が襲われた時と<b>飼い主が襲われた時（近く35m）</b>だけ反撃、受動は何もしない、攻撃的は近くの敵に向かう。好物（合うキブル／草食はメジョベリー／肉食は極上の生肉）を持ち物に入れると、ケガをした時に勝手に食べて回復。食料が無いと飢えて死ぬ（その前に通知）。重量を超える荷物を持たせると動けない。死んだ恐竜は生き返らない。恐竜のレベルが上がるとポイントがもらえ、能力値に振れる（リセット不可）。</p>
 <p><b>スポーンと死亡</b>：死ぬたびにスポーン地点を選べる。場所ごとに難易度があり、北や火山のふもとは肉食恐竜が多い。ベッド／簡易ベッド（3回で壊れる）を置くとそこからも復活できる。死ぬと持ち物はすべて遺体バッグとして落ち、緑の光の柱が目印。拾えば全部取り戻せる。</p>
 <p><b>崖の洞窟</b>：崖のふもとに口を開けた洞窟はダンジョン。アーティファクトの洞窟が5つ、お宝（補給物資）だけの洞窟が4つ。中は強い生き物がうろついている。</p>
+<p><b>洞窟の探索（v12.5）</b>：入口（崖の割れ目・滝の裏・大樹の根・氷の穴）へ歩いて入るとそのまま中へ。奥へ進むほど暗くなるので、たいまつを。洞窟ごとにテーマがある：<b>結晶と地底湖</b>（深い湖にメガピラニア・デンキウナギ）、<b>溶岩と黒曜石</b>（溶岩の川は大やけど）、<b>氷とつらら</b>（吹雪の広間・落ちてくるつらら）、<b>毒ガスの沼</b>（緑の霧の中は体力が減る。<b>ガスマスク</b>・<b>スキューバマスク</b>・ハザードスーツのマスクで防げる）。</p>
+<p>中は高低差がある：なめらかな坂・飛び降りられる段差・天然の橋のかかった裂け目・巨大なドーム（壁ぞいのらせんの坂で上の段へ）。<b>狭い抜け道</b>は大型の生き物が通れない（ドームの主から逃げ込める）。登れない崖は<b>クライミングピック</b>（鍛冶台）を持っていれば、崖に向かって進みながらジャンプ長押しでよじ登れる（<b>つる</b>の垂れた所は素手でも）。崖の上や分かれ道の小部屋・湖の小島にはお宝の箱。</p>
+<p>天井や暗がり・地面の中に<b>待ち伏せ</b>する生き物がいる（アラネオ・メガラニアは天井から落ちてくる、オニコニクテリスは天井から飛び立つ、サソリ・アースロプレウラは地面から飛び出す）。いちばん奥の<b>古代の祭壇</b>にはアーティファクトと、洞窟だけの<b>赤・黄色の補給物資</b>（上質な設計図・装備）。祭壇の間からの<b>近道</b>を進むと、入口近くの広間へ飛び降りて戻れる（一方通行）。地図（🗺️）には歩いた所が描かれる。</p>
 <p><b>騎乗・繁殖</b>：鞍を作って恐竜のインベントリへ。オスとメスを交配ONで並べると卵（哺乳類は妊娠）。卵は18〜36℃で孵化。赤ちゃんは食料をインベントリに入れて育て、要求に応えると刷り込みで強くなる。</p>
 <p><b>建築</b>：土台→壁/出入口/窓→天井と自動でスナップ。Q/🔄で回転。わら＜木＜石＜金属の順に丈夫。焚き火・精錬炉は燃料を入れて点火。ベッドで復活地点を固定。</p>
 <p><b>ボス</b>：洞窟の奥のアーティファクト＋強い恐竜の戦利品をオベリスクに捧げると守護者戦（最大20体の恐竜と転送）。</p>

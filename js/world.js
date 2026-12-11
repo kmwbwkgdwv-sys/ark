@@ -4,6 +4,7 @@ import { Geo, noise3, MAT, M } from './engine/geom.js';
 import { clamp, smooth, mulberry32, m4Compose, hexToRgb, lerp } from './engine/math.js';
 import { buildNode, buildMisc, buildLandmark } from './models.js';
 import { NOTES } from './data/notes.js';
+import { genCaveLayout, buildCaveGeo, buildCaveGeoGen, caveFloor, caveWater, caveCeil, caveCell, CF, STEP, NARROW_R, THEME_N, CAVE_THEME } from './caveGen.js';
 import { G } from './state.js';
 
 export const SEA = 0;
@@ -234,7 +235,7 @@ export class World {
   }
   // 地面の高さ（洞窟・アリーナ含む）
   groundH(x, z) {
-    const zone = this.zoneAt(x, z); if (zone) return zone.y;
+    const zone = this.zoneAt(x, z); if (zone) return zone.kind === 'cave' && zone.fh ? caveFloor(zone, x, z) : zone.y;
     return this.terrainH(x, z);
   }
   zoneAt(x, z) {
@@ -244,11 +245,21 @@ export class World {
   }
   normal(x, z) { const e = 1.5, hl = this.terrainH(x - e, z), hr = this.terrainH(x + e, z), hd = this.terrainH(x, z - e), hu = this.terrainH(x, z + e); const nx = hl - hr, nz = hd - hu, ny = 2 * e, l = Math.hypot(nx, ny, nz); return [nx / l, ny / l, nz / l]; }
   slope(x, z) { return 1 - this.normal(x, z)[1]; }
-  waterDepth(x, z) { if (this.zoneAt(x, z)) return 0; return SEA - this.terrainH(x, z); }
+  waterDepth(x, z) { const zone = this.zoneAt(x, z); if (zone) { const w = this.waterY(x, z, zone); return w > -1e8 ? w - this.groundH(x, z) : 0; } return SEA - this.terrainH(x, z); }
+  // v12.5：水面の高さ（外は海面、洞窟の中は地底湖の水面、なければ -1e9）
+  waterY(x, z, zone = this.zoneAt(x, z)) { if (!zone) return SEA; return zone.kind === 'cave' && zone.fl ? caveWater(zone, x, z) : -1e9; }
+  caveFlags(x, z, zone = this.zoneAt(x, z)) { if (!zone || zone.kind !== 'cave' || !zone.fl) return 0; const i = caveCell(zone, x, z); return i >= 0 && zone.grid[i] ? zone.fl[i] : 0; }
+  caveCeilAt(x, z, zone = this.zoneAt(x, z)) { return zone && zone.kind === 'cave' && zone.ceil ? caveCeil(zone, x, z) : 1e9; }
+  caveLavaY(x, z, zone = this.zoneAt(x, z)) { if (!zone || !zone.fl) return -1e9; const i = caveCell(zone, x, z); return i >= 0 && zone.grid[i] && zone.fl[i] & CF.LAVA ? zone.y + zone.wl[i] : -1e9; }
+  // 進む先が登れない岩棚か（クライミングピック・つる）：{ top, vine }
+  caveCliffAhead(pos, dx, dz, zone = this.zoneAt(pos.x, pos.z)) {
+    if (!zone || zone.kind !== 'cave' || !zone.fh) return null; const i0 = caveCell(zone, pos.x, pos.z); if (i0 < 0 || !zone.grid[i0]) return null;
+    for (const k of [0.75, 1.3]) { const j = caveCell(zone, pos.x + dx * k, pos.z + dz * k); if (j < 0 || j === i0 || !zone.grid[j]) continue; const top = zone.y + zone.fh[j]; if (top > pos.y + STEP && top < pos.y + 12) return { top, vine: !!((zone.fl[i0] | zone.fl[j]) & CF.VINE) }; }
+    return null; }
   // 気温（°C）
   temperature(x, y, z, dayHeat) {
     const zone = this.zoneAt(x, z);
-    if (zone) return zone.kind === 'cave' ? (zone.temp ?? 14) : (zone.temp ?? 25);
+    if (zone) { if (zone.kind !== 'cave') return zone.temp ?? 25; let t = zone.temp ?? 14; const f = this.caveFlags(x, z, zone); if (f & CF.COLD) t -= 28; if (f & CF.LAVA || (zone.theme === 'magma' && this.caveLavaNear(x, z, zone))) t += 10; if (f & CF.WATER && y < this.waterY(x, z, zone) - 0.8) t -= zone.theme === 'ice' ? 22 : 4; return t; }
     const b = this.biomeAt(x, z); let t = BASE_TEMP[b];
     if (b !== B.VOLCANO) t -= Math.max(0, y / HS - 15) * 0.11; else { const d = Math.hypot(x / WS + 470, z / WS + 120); if (d < 60) t += 14; }
     if (b === B.SNOW) t -= Math.max(0, -z / WS - 400) * 0.02;
@@ -445,28 +456,36 @@ export class World {
   genCaves() {
     this.caves = [];
     for (const e of this.caveEntrances) {
-      const rng = mulberry32(this.seed * 7 + e.id * 101), C = 3, W = 70, Hh = 50; // 3mセル
-      const ox = 3000 + e.id * 600, oz = 0, y = -200; const grid = new Uint8Array(W * Hh);
-      const carve = (cx, cz, w, h) => { for (let z = cz; z < cz + h; z++) for (let x = cx; x < cx + w; x++) if (x > 0 && z > 0 && x < W - 1 && z < Hh - 1) grid[z * W + x] = 1; };
-      const rooms = []; let cx = 3, cz = Math.floor(Hh / 2) - 3; carve(cx, cz, 6, 6); rooms.push({ x: cx, z: cz, w: 6, h: 6 });
-      const nRooms = 4 + e.diff * 2;
-      for (let k = 1; k < nRooms; k++) {
-        const pr = rooms[rooms.length - 1], w = 7 + Math.floor(rng() * 6), h = 7 + Math.floor(rng() * 6);
-        let nx = pr.x + pr.w + 3 + Math.floor(rng() * 4), nz = clamp(pr.z + Math.floor((rng() - 0.5) * 18), 2, Hh - h - 2);
-        if (nx + w > W - 2) { nx = clamp(pr.x + Math.floor((rng() - 0.5) * 10), 2, W - w - 2); nz = pr.z > Hh / 2 ? clamp(pr.z - h - 4, 2, Hh - h - 2) : clamp(pr.z + pr.h + 4, 2, Hh - h - 2); }
-        carve(nx, nz, w, h); rooms.push({ x: nx, z: nz, w, h });
-        // 通路（L字）
-        const ax = Math.floor(pr.x + pr.w / 2), az = Math.floor(pr.z + pr.h / 2), bx = Math.floor(nx + w / 2), bz = Math.floor(nz + h / 2);
-        for (let x = Math.min(ax, bx); x <= Math.max(ax, bx); x++) carve(x, az - 1, 1, 3);
-        for (let z = Math.min(az, bz); z <= Math.max(az, bz); z++) carve(bx - 1, z, 3, 1);
-      }
-      const cave = { kind: 'cave', id: e.id, ent: e, grid, W, Hh, C, ox, oz, y, x0: ox, z0: oz, x1: ox + W * C, z1: oz + Hh * C, rooms, temp: e.id === 4 ? 40 : e.id === 9 ? 38 : e.ice ? -10 : e.id === 2 || e.id === 8 ? 2 : 14,
-        start: { x: ox + (rooms[0].x + 3) * C, z: oz + (rooms[0].z + 3) * C }, height: 10 };
-      const last = rooms[rooms.length - 1]; cave.artPos = { x: ox + (last.x + last.w / 2) * C, z: oz + (last.z + last.h / 2) * C };
-      cave.exitPos = { x: ox + (rooms[0].x + 1) * C, z: oz + (rooms[0].z + 3) * C };
+      // v12.5：入口の外の地形に合わせた入口（崖の割れ目／滝の裏／大樹の根／氷の穴）
+      const b = this.biomeAt(e.x, e.z), th0 = e.abyss ? 'magma' : CAVE_THEME[e.id]; e.style = b === B.SNOW || th0 === 'ice' ? 'ice' : th0 === 'crystal' ? 'waterfall' : th0 === 'magma' ? 'crack' : (b === B.FOREST || b === B.SWAMP || th0 === 'swamp') ? 'roots' : e.id % 2 ? 'waterfall' : 'crack';
+      const L = genCaveLayout(e, this.seed), C = L.C, ox = 3000 + e.id * 600, oz = 0, y = -200;
+      const cave = { kind: 'cave', id: e.id, ent: e, ...L, ox, oz, y, x0: ox, z0: oz, x1: ox + L.W * C, z1: oz + L.Hh * C,
+        temp: e.id === 4 ? 40 : e.id === 9 ? 38 : e.ice ? -10 : e.id === 2 || e.id === 8 ? 2 : 14, height: 10, themeN: THEME_N[L.theme] };
+      const W2 = (cx, cz) => ({ x: ox + cx * C, z: oz + cz * C });
+      cave.start = W2(L.startCell[0] + 0.5, L.startCell[1] + 0.5); cave.exitPos = W2(L.exitCell[0], L.exitCell[1]);
+      const ap = W2(L.altarP[0], L.altarP[1]); cave.altar = { ...ap, y: caveFloor(cave, ap.x, ap.z) }; cave.artPos = { x: ap.x, z: ap.z, y: cave.altar.y + 1.15 };
+      if (L.ledgeHint) { const lp = W2(L.ledgeHint[0], L.ledgeHint[1] + 0.5); cave.ledge = { ...lp, y: caveFloor(cave, lp.x, lp.z) }; }
+      const cw = (i) => ({ x: ox + ((i % L.W) + 0.5) * C, z: oz + (((i / L.W) | 0) + 0.5) * C });
+      cave.crateSpots = L.spots.crates.map(o => ({ ...cw(o.i), col: o.col, why: o.why }));
+      cave.spawnPts = L.spots.spawn.map(o => ({ ...cw(o.i), k: o.k, room: o.room, deep: o.deep }));
+      cave.icicles = [...new Set(L.spots.icicles)].map(i => { const p = cw(i); return { x: p.x + (Math.random() - 0.5) * 0.01, z: p.z, y: caveCeil(cave, p.x, p.z), st: 0, t: 0 }; });
+      if (L.spots.boss != null) cave.bossPt = cw(L.spots.boss);
       this.caves.push(cave);
     }
+    this.genCaveNodes();
   }
+  // v12.5：洞窟の中の資源（光る結晶・鉄鉱石・黒曜石・原油・深淵鉱石）。全員の画面で同じ場所になるように決まった乱数で、島の資源の後ろに足す
+  genCaveNodes() {
+    if (!this.nodes) return; const rng = mulberry32(this.seed + 4242);
+    const pickT = { crystal: [['crystal', 0.7], ['metal', 0.3]], ice: [['crystal', 0.5], ['metal', 0.5]], magma: [['obsidian', 0.5], ['metal', 0.4], ['crystal', 0.1]], swamp: [['metal', 0.4], ['crystal', 0.3], ['oil', 0.3]], moss: [['metal', 0.6], ['crystal', 0.4]] };
+    for (const cv of this.caves) for (const o of cv.spots.nodes) {
+      const tab = pickT[cv.theme] || pickT.moss; let r = rng(), t = tab[0][0]; for (const [k, w] of tab) { r -= w; if (r <= 0) { t = k; break; } } if (cv.ent.abyss && rng() < 0.35) t = 'abyssite';
+      const x = cv.ox + ((o.i % cv.W) + 0.2 + rng() * 0.6) * cv.C, z = cv.oz + (((o.i / cv.W) | 0) + 0.2 + rng() * 0.6) * cv.C;
+      const n = { id: this.nodes.length, t, x, y: caveFloor(cv, x, z), z, ry: rng() * 6.28, s: 0.8 + rng() * 0.5, dead: 0, cave: cv.id };
+      this.nodes.push(n); const key = Math.floor(n.x / this.NG) + ',' + Math.floor(n.z / this.NG); if (!this.ngrid.has(key)) this.ngrid.set(key, []); this.ngrid.get(key).push(n);
+    }
+  }
+  caveLavaNear(x, z, zone) { for (const [dx, dz] of [[4, 0], [-4, 0], [0, 4], [0, -4]]) if (this.caveFlags(x + dx, z + dz, zone) & CF.LAVA) return true; return false; }
   caveSolid(c, x, z) { const gx = Math.floor((x - c.ox) / c.C), gz = Math.floor((z - c.oz) / c.C); if (gx < 0 || gz < 0 || gx >= c.W || gz >= c.Hh) return true; return !c.grid[gz * c.W + gx]; }
   genArenas() {
     this.arenas = [
@@ -569,9 +588,10 @@ export class World {
   collide(pos, r, bigR = 0) {
     const zone = this.zoneAt(pos.x, pos.z);
     if (zone && zone.kind === 'cave') {
+      const lvl = (pos.y ?? zone.y) - zone.y, big = bigR > NARROW_R; // v12.5：登れない段差（1.45mより高い）と、大型が通れない狭い抜け道も壁として扱う
       for (let it = 0; it < 2; it++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
         const gx = Math.floor((pos.x - zone.ox) / zone.C) + dx, gz = Math.floor((pos.z - zone.oz) / zone.C) + dz;
-        if (gx >= 0 && gz >= 0 && gx < zone.W && gz < zone.Hh && zone.grid[gz * zone.W + gx]) continue;
+        if (gx >= 0 && gz >= 0 && gx < zone.W && gz < zone.Hh) { const j = gz * zone.W + gx, g = zone.grid[j]; if (g && !(g === 2 && big) && ((dx === 0 && dz === 0) || !zone.fh || zone.fh[j] <= lvl + STEP)) continue; }
         const bx0 = zone.ox + gx * zone.C, bz0 = zone.oz + gz * zone.C, nx = clamp(pos.x, bx0, bx0 + zone.C), nz = clamp(pos.z, bz0, bz0 + zone.C);
         const ddx = pos.x - nx, ddz = pos.z - nz, d = Math.hypot(ddx, ddz);
         if (d < r) { if (d > 1e-4) { pos.x = nx + ddx / d * r; pos.z = nz + ddz / d * r; } else { pos.x -= dx * 0.3; pos.z -= dz * 0.3; } }
@@ -652,6 +672,7 @@ export class World {
     for (const [k, list] of byKey) {
       const [t, gx, gz] = k.split('|'); const I = R.inst(this.nodeGeo[t], list.length); I.count = list.length;
       I.cx = -HALF + (+gx + 0.5) * ncs; I.cz = -HALF + (+gz + 0.5) * ncs; I.cy = 40; I.r = ncs * 0.75 + 30; I.t = t; I.wind = NODE[t].kind === 'tree' ? 1 : 0;
+      if (list[0].cave != null) { I.cave = list[0].cave; I.cy = list[0].y; I.r = ncs * 0.75 + 60; } // v12.5：洞窟の中の資源
       list.forEach((n, i) => { n.inst = I; n.ii = i; this.setNodeMatrix(n, false); });
       I.dirty = true; this.ninst.push(I);
     }
@@ -659,11 +680,11 @@ export class World {
     // 特殊メッシュ
     Geo.detail = D.lm || 1;
     this.mesh = {
-      obelisk: {}, terminal: {}, beam: {}, cave: {}, note: R.mesh(buildMisc('note')), portal: R.mesh(buildMisc('portal')), pedestal: {}, artifact: {},
+      obelisk: {}, terminal: {}, beam: {}, cave: {}, caveDeco: {}, caveFall: {}, note: R.mesh(buildMisc('note')), portal: R.mesh(buildMisc('portal')), pedestal: {}, artifact: {},
       stalag: R.mesh(buildMisc('stalag')),
     };
     for (const o of this.obelisks) { this.mesh.obelisk[o.id] = R.mesh(buildMisc('obelisk', o.col)); this.mesh.terminal[o.id] = R.mesh(buildMisc('terminal', o.col)); this.mesh.beam[o.id] = R.mesh(buildMisc('beam', o.col)); }
-    for (const c of this.caveEntrances) { this.mesh.cave[c.id] = R.mesh(buildMisc('cave', c.col, c.id)); this.mesh.pedestal[c.id] = R.mesh(buildMisc('pedestal', c.col)); this.mesh.artifact[c.id] = R.mesh(buildMisc('artifact', c.col)); }
+    for (const c of this.caveEntrances) { this.mesh.caveDeco[c.id] = R.mesh(buildMisc('caveDeco', c.col, c.style || 'crack')); if (c.style === 'waterfall') this.mesh.caveFall[c.id] = R.mesh(buildMisc('caveFall')); this.mesh.cave[c.id] = R.mesh(buildMisc('cave', c.col, c.id)); this.mesh.pedestal[c.id] = R.mesh(buildMisc('pedestal', c.col)); this.mesh.artifact[c.id] = R.mesh(buildMisc('artifact', c.col)); }
     this.buildCaveMeshes(R); this.buildArenaMeshes(R); Geo.detail = 1;
   }
   // v11：外側のチャンクを近づいた時に作り（1フレーム1つまで）、遠く離れたら捨てる（メモリを軽く）
@@ -765,156 +786,26 @@ export class World {
     this.cliffCount = items.length + scr.length;
   }
   buildCaveMeshes(R) { this.caveR = R; for (const c of this.caves) { c.mesh = null; c.lights = []; } } // 中に入った時に作る（重いので）
-  // 洞窟の内部：ゴツゴツした岩壁（地層・亀裂・水の筋）、低くなる天井のアーチ、鍾乳石と石筍、水たまり、入口から差し込む光
+  // 洞窟の内部（v12.5：caveGen.js で作る）：岩壁・床の段差・崖・水面・溶岩・毒ガス・祭壇・入口の光
+  // v12.5.1：入口に近づいたら、1フレームに数ミリ秒ずつ先に作っておく（入った瞬間に何秒も固まらないように）
+  prebuildCave(c, ms = 6) {
+    if (c.mesh) return true; const det = Math.min(1.4, Math.max(0.8, G.detail ? G.detail.lm || 1 : 1));
+    if (!c._gen) c._gen = buildCaveGeoGen(c, { det, dripstone, glowMush });
+    const t0 = performance.now(); let r; do { r = c._gen.next(); } while (!r.done && performance.now() - t0 < ms);
+    if (r.done) { c._gen = null; this.finishCave(c, r.value); return true; } return false;
+  }
   ensureCave(c) {
-    if (c.mesh) return c; const R = this.caveR || G.R; const det = Math.min(1.4, Math.max(0.8, G.detail ? G.detail.lm || 1 : 1));
-    const C = c.C, W = c.W, H = c.Hh, rng = mulberry32(c.id * 31 + 7), sd = c.id * 17.3;
-    const wallC = c.id === 4 ? 0x52302a : c.ent && c.ent.ice ? 0x9fb8c8 : c.id === 2 || c.id === 8 ? 0x66707e : c.id === 6 ? 0x4e5646 : c.id === 7 ? 0x6a6050 : 0x5a554e, wc = hexToRgb(wallC);
-    const open = (x, z) => x >= 0 && z >= 0 && x < W && z < H && c.grid[z * W + x];
-    // 壁からの距離（セル単位）
-    const dist = new Float32Array(W * H).fill(0); { const q = []; for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) { if (!c.grid[z * W + x]) continue; let edge = false; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (!open(x + dx, z + dz)) edge = true; if (edge) { dist[z * W + x] = 0.5; q.push(z * W + x); } else dist[z * W + x] = 1e9; }
-      for (let h = 0; h < q.length; h++) { const k = q[h], x = k % W, z = (k / W) | 0; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, nz = z + dz; if (!open(nx, nz)) continue; const nk = nz * W + nx; if (dist[nk] > dist[k] + 1) { dist[nk] = dist[k] + 1; q.push(nk); } } } }
-    const dAt = (px, pz) => { const fx = (px - c.ox) / C - 0.5, fz = (pz - c.oz) / C - 0.5, x0 = Math.floor(fx), z0 = Math.floor(fz); let s2 = 0, w2 = 0; for (let dz = 0; dz < 2; dz++) for (let dx = 0; dx < 2; dx++) { const x = x0 + dx, z = z0 + dz; const v = open(x, z) ? dist[z * W + x] : 0; const w = (dx ? fx - x0 : 1 - fx + x0) * (dz ? fz - z0 : 1 - fz + z0); s2 += v * w; w2 += w; } return w2 ? s2 / w2 : 0; };
-    const smooth01 = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-    const CH = new Map(), ceilH = (px, pz) => { const key = Math.round(px * 8) * 100003 + Math.round(pz * 8); let v = CH.get(key); if (v === undefined) { v = ceilH0(px, pz); CH.set(key, v); } return v; };
-    const ceilH0 = (px, pz) => c.y + c.height * (0.42 + 0.58 * smooth01(0, 4.5, dAt(px, pz))) + (noise3(px * 0.18 + sd, pz * 0.18, 3) - 0.5) * 2.6 + (noise3(px * 0.6, pz * 0.6 + sd, 7) - 0.5) * 0.7;
-    const wetM = (w) => M(MAT.WET, w);
-    // --- 床と天井（1.5m 間隔の格子。床はわずかな凹凸、天井はアーチ状に低くなる）
-    const fl = new Geo(), g = new Geo(), S2 = C / 2, GW = W * 2 + 1, GH = H * 2 + 1;
-    const lat = new Map(), latY = (i, j, top) => { const key = (top ? 1 : 0) * 1e7 + j * GW + i; if (lat.has(key)) return lat.get(key); const px = c.ox + i * S2, pz = c.oz + j * S2;
-      const y = top ? ceilH(px, pz) : c.y + (noise3(px * 0.7 + sd, pz * 0.7, 1) - 0.5) * 0.12 - 0.02; const v = { px, y, pz }; lat.set(key, v); return v; };
-    const quad = (geo, A, Bq, Cq, D, col, top) => { // A(i,j) B(i+1,j) C(i+1,j+1) D(i,j+1)
-      const s0 = geo.vcount; for (const P of [A, Bq, Cq, D]) { const sh = 0.82 + 0.34 * noise3(P.px * 0.5, P.y * 0.5, P.pz * 0.5); geo._push(P.px, P.y, P.pz, 0, top ? -1 : 1, 0, [col[0] * sh, col[1] * sh, col[2] * sh, col[3]], 0, null); }
-      if (top) geo.i.push(s0, s0 + 1, s0 + 2, s0, s0 + 2, s0 + 3); else geo.i.push(s0, s0 + 2, s0 + 1, s0, s0 + 3, s0 + 2); };
-    const floorCol = [wc[0] * 0.72, wc[1] * 0.68, wc[2] * 0.64, wetM(0.55)], ceilCol = [wc[0] * 0.6, wc[1] * 0.58, wc[2] * 0.58, wetM(0.45)];
-    for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
-      if (!open(x, z)) continue;
-      for (let dj = 0; dj < 2; dj++) for (let di = 0; di < 2; di++) { const i = x * 2 + di, j = z * 2 + dj;
-        quad(fl, latY(i, j, false), latY(i + 1, j, false), latY(i + 1, j + 1, false), latY(i, j + 1, false), floorCol, false);
-        quad(g, latY(i, j, true), latY(i + 1, j, true), latY(i + 1, j + 1, true), latY(i, j + 1, true), ceilCol, true); }
-    }
-    // 天井の法線を格子の差分で（なめらかなアーチの陰影）
-    { const P = g.p, N = g.n; for (let v = 0; v < g.vcount; v++) { const px = P[v * 3], pz = P[v * 3 + 2], e = 0.5; const hx = ceilH(px + e, pz) - ceilH(px - e, pz), hz = ceilH(px, pz + e) - ceilH(px, pz - e); const l = Math.hypot(hx, 2 * e, hz); N[v * 3] = hx / l; N[v * 3 + 1] = -2 * e / l; N[v * 3 + 2] = hz / l; } }
-    // --- 岩壁：セルの境目ごとに、凹凸を付けた縦の格子を張る（地層の段・亀裂・上へ行くほど内側へ倒れて天井とつながる）
-    const wd = (px, py, pz) => { const a = noise3(px * 0.35 + sd, py * 0.35, pz * 0.35), b = noise3(px * 1.1, py * 1.1 + sd, pz * 1.1), st = Math.sin(py * 2.4 + a * 4) * 0.5 + 0.5;
-      const crack = Math.max(0, 1 - Math.abs(noise3(px * 0.5 + 3, py * 0.22, pz * 0.5 + sd) - 0.5) / 0.025); return 0.15 + a * 0.55 + b * 0.18 + st * 0.12 - crack * 0.3; };
-    const wallCol = (px, py, pz) => { const a = noise3(px * 0.4 + 9, py * 0.9, pz * 0.4), band = Math.sin(py * 2.4 + noise3(px * 0.35 + sd, py * 0.35, pz * 0.35) * 4) * 0.5 + 0.5; const k = (0.75 + 0.35 * a) * (0.86 + 0.2 * band); return [wc[0] * k, wc[1] * k, wc[2] * k * 0.98, wetM(0.35 + 0.3 * noise3(px * 2, py * 0.3, pz * 2))]; };
-    const nU = Math.max(3, Math.round(5 * det)), nV0 = Math.max(6, Math.round(9 * det));
-    const bk = new Geo();
-    for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
-      if (!open(x, z)) continue; const cxw = c.ox + (x + 0.5) * C, czw = c.oz + (z + 0.5) * C;
-      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        if (open(x + dx, z + dz)) continue;
-        const atDoor = dx === -1 && x === c.rooms[0].x && Math.abs(czw - c.exitPos.z) < 4.6; // 入口の開口部は岩でふさがない
-        // 奥の暗い岩（隙間から外が見えないように）
-        bk.box(dx ? 1.2 : C + 1.2, c.height * 1.6, dz ? 1.2 : C + 1.2, [wc[0] * 0.3, wc[1] * 0.3, wc[2] * 0.3], { x: cxw + dx * (C * 0.5 + 0.7), y: c.y + c.height * 0.7, z: czw + dz * (C * 0.5 + 0.7) });
-        if (atDoor) continue;
-        const ex = cxw + dx * C * 0.5, ez = czw + dz * C * 0.5, tx = -dz, tz = dx; // 壁の面の位置・接線
-        const s0 = g.vcount, PT = [];
-        const tops = []; for (let iu = 0; iu <= nU; iu++) { const u = (iu / nU - 0.5) * C; tops.push(ceilH(ex + tx * u - dx * 0.4, ez + tz * u - dz * 0.4) + 0.3); }
-        const WD = [];
-        for (let jv = 0; jv <= nV0; jv++) for (let iu = 0; iu <= nU; iu++) {
-          const u = (iu / nU - 0.5) * C, px0 = ex + tx * u, pz0 = ez + tz * u, top = tops[iu], y = c.y - 0.3 + (top - c.y + 0.3) * jv / nV0;
-          const lean = Math.pow(jv / nV0, 2.2) * 1.1, w0 = wd(px0, y, pz0); WD.push(w0); const d = Math.min(w0 + lean, 1.4);
-          PT.push([px0 - dx * d, y, pz0 - dz * d]);
-        }
-        const id = (jv, iu) => jv * (nU + 1) + iu;
-        for (let jv = 0; jv <= nV0; jv++) for (let iu = 0; iu <= nU; iu++) {
-          const P = PT[id(jv, iu)], a = PT[id(Math.min(nV0, jv + 1), iu)], b = PT[id(Math.max(0, jv - 1), iu)], l = PT[id(jv, Math.min(nU, iu + 1))], r = PT[id(jv, Math.max(0, iu - 1))];
-          const ux = a[0] - b[0], uy = a[1] - b[1], uz = a[2] - b[2], vx = l[0] - r[0], vy = l[1] - r[1], vz = l[2] - r[2];
-          let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const ln = Math.hypot(nx, ny, nz) || 1; nx /= ln; ny /= ln; nz /= ln;
-          if (nx * -dx + nz * -dz < 0) { nx = -nx; ny = -ny; nz = -nz; }
-          const col = wallCol(P[0], P[1], P[2]); if (WD[id(jv, iu)] < 0.04) { col[0] *= 0.5; col[1] *= 0.5; col[2] *= 0.5; } // 亀裂は暗く
-          g._push(P[0], P[1], P[2], nx, ny, nz, col, 0, null);
-        }
-        for (let jv = 0; jv < nV0; jv++) for (let iu = 0; iu < nU; iu++) { const A = s0 + id(jv, iu), Bq = s0 + id(jv, iu + 1), Cq = s0 + id(jv + 1, iu), D = s0 + id(jv + 1, iu + 1); g.i.push(A, Bq, Cq, Bq, D, Cq); }
-        // 壁ぎわの岩塊（半分床に埋まる）
-        if (rng() < 0.45) { const u = (rng() - 0.5) * C, sz = 0.5 + rng() * 1.1; g.mat = wetM(0.4); g.ellipsoid(sz * (1 + rng() * 0.6), sz * (0.6 + rng() * 0.5), sz * (0.9 + rng() * 0.5), [wc[0] * 0.8, wc[1] * 0.78, wc[2] * 0.76], { x: ex + tx * u - dx * sz * 0.4, y: c.y + sz * 0.15, z: ez + tz * u - dz * sz * 0.4, ry: rng() * 6, rz: (rng() - 0.5) * 0.4 }, 0, 8, 6, 0, null, 0.28, 0.25); g.mat = 0; }
-      }
-    }
-    // --- 鍾乳石（天井から垂れる）・石筍（壁ぎわの床から伸びる）・つながった石柱・水たまり
-    c.deco = []; c.lights = [];
-    const drip = [Math.min(1, wc[0] * 1.15 + 0.08), Math.min(1, wc[1] * 1.12 + 0.07), Math.min(1, wc[2] * 1.1 + 0.06)];
-    for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
-      if (!open(x, z)) continue; const dd = dist[z * W + x];
-      const n = rng() < 0.42 ? 1 + Math.floor(rng() * 4) : 0;
-      for (let k = 0; k < n; k++) { const px = c.ox + (x + rng()) * C, pz = c.oz + (z + rng()) * C, top = ceilH(px, pz), L = 0.3 + rng() * rng() * 2.4, r0 = 0.05 + L * (0.06 + rng() * 0.05);
-        g.mat = wetM(0.85); dripstone(g, px, top, pz, L, r0, -1, drip, rng); g.mat = 0; }
-      if (dd < 1.6 && rng() < 0.35) { const px = c.ox + (x + rng()) * C, pz = c.oz + (z + rng()) * C, L = 0.3 + rng() * rng() * 2.2, r0 = 0.1 + L * 0.12;
-        g.mat = wetM(0.6); dripstone(g, px, c.y - 0.1, pz, L, r0 * 1.1, 1, drip, rng); g.mat = 0;
-        if (rng() < 0.12) { const top = ceilH(px, pz); g.mat = wetM(0.7); g.tube([[0, c.y - 0.1, 0], [0, c.y + (top - c.y) * 0.35, 0], [0, c.y + (top - c.y) * 0.7, 0], [0, top + 0.2, 0]].map(q => [q[0], q[1] - c.y, q[2]]), [0.5, 0.22, 0.24, 0.55], drip, { x: px, y: c.y, z: pz }, 0, 8, null, false); g.mat = 0; } }
-      if (dd > 1 && rng() < 0.05) { const px = c.ox + (x + 0.5) * C, pz = c.oz + (z + 0.5) * C, sx_ = 0.6 + rng() * 1.1, sz_ = 0.5 + rng() * 0.9; // 水たまり（溶岩の洞窟では溶岩だまり）
-        if (c.id === 4) { fl.mat = M(MAT.LAVA, 0.7); fl.ellipsoid(sx_ * 1.4, 0.06, sz_ * 1.4, [0.3, 0.1, 0.05], { x: px, y: c.y + 0.02, z: pz, ry: rng() * 6 }, 0, 16, 4); fl.mat = M(MAT.STONE, 0.3); for (let q = 0; q < 6; q++) { const a = q / 6 * Math.PI * 2 + rng(); fl.ellipsoid(0.3 + rng() * 0.4, 0.12 + rng() * 0.1, 0.3 + rng() * 0.3, [0.08, 0.07, 0.065], { x: px + Math.cos(a) * sx_ * 1.4, y: c.y + 0.04, z: pz + Math.sin(a) * sz_ * 1.4, ry: rng() * 6 }, 0, 7, 4); } fl.mat = 0; }
-        else { fl.mat = wetM(0.98); fl.ellipsoid(sx_, 0.02, sz_, [wc[0] * 0.45, wc[1] * 0.48, wc[2] * 0.52], { x: px, y: c.y + 0.035, z: pz, ry: rng() * 6 }, 0, 12, 3); fl.mat = 0; } }
-    }
-    // --- 発光する生き物と結晶：壁ぎわ・床に自生する青白いクリスタルと発光キノコ（濡れた岩に光が映る）
-    const glowC = c.id === 4 ? [0xff6a20, 0xff9a30] : [0x2fb0ff, 0x45d0ff, 0x5a7cff, 0x30e0d0], mist = new Geo();
-    const wallPt = (r) => { // 部屋の中で壁に近い開いたセルの中の点
-      for (let t = 0; t < 20; t++) { const x = r.x + Math.floor(rng() * r.w), z = r.z + Math.floor(rng() * r.h); if (!open(x, z) || dist[z * W + x] > 1.6) continue; return { x: c.ox + (x + 0.2 + rng() * 0.6) * C, z: c.oz + (z + 0.2 + rng() * 0.6) * C, cx: x, cz: z }; } return null; };
-    c.rooms.forEach((r, ri) => {
-      const deep = ri / Math.max(1, c.rooms.length - 1);
-      for (let k = 0; k < 2 + Math.floor(deep * 3); k++) { // 結晶の群れ
-        const P = wallPt(r); if (!P) continue; const col = glowC[Math.floor(rng() * glowC.length)];
-        g.merge(buildMisc('cavecrystal', col), { x: P.x, y: c.y - 0.05, z: P.z, ry: rng() * 6, s: 0.7 + rng() * 0.9 }); c.lights.push({ x: P.x, y: c.y + 1.4, z: P.z, r: 11, c: hexToRgb(col).map(q => q * 0.7) });
-      }
-      for (let k = 0; k < 3 + Math.floor(deep * 4); k++) { // 発光キノコの群生（床と壁の根元）
-        const P = wallPt(r); if (!P) continue; const n = 3 + Math.floor(rng() * 6), q0 = rng(), cc = c.id === 4 ? 0xff8a20 : c.ent && c.ent.ice ? (q0 < 0.6 ? 0xbff4ff : 0x7fd8ff) : q0 < 0.45 ? 0x2ad8ff : q0 < 0.75 ? 0x30ffb0 : 0xb070ff;
-        for (let m = 0; m < n; m++) { const ox = P.x + (rng() - 0.5) * 1.6, oz = P.z + (rng() - 0.5) * 1.6, h = 0.12 + rng() * 0.45, cr = 0.06 + h * 0.4 + rng() * 0.08; glowMush(g, ox, c.y, oz, h, cr, cc, rng); }
-        if (rng() < 0.6) c.lights.push({ x: P.x, y: c.y + 0.6, z: P.z, r: 7, c: hexToRgb(cc).map(q => q * 0.55) });
-      }
-      // 高低差のある岩場：壁ぎわの岩棚と段差（見た目の起伏）
-      for (let k = 0; k < 2; k++) { const P = wallPt(r); if (!P) continue; const hh = 0.5 + rng() * 1.6, w2 = 1.8 + rng() * 2.5; g.mat = wetM(0.5);
-        g.box(w2, hh, w2 * (0.6 + rng() * 0.5), [wc[0] * 0.78, wc[1] * 0.75, wc[2] * 0.72], { x: P.x, y: c.y + hh / 2 - 0.1, z: P.z, ry: rng() * 3, rx: (rng() - 0.5) * 0.12, rz: (rng() - 0.5) * 0.12 });
-        g.box(w2 * 0.7, hh * 0.6, w2 * 0.5, [wc[0] * 0.7, wc[1] * 0.68, wc[2] * 0.66], { x: P.x + (rng() - 0.5), y: c.y + hh + hh * 0.25, z: P.z + (rng() - 0.5), ry: rng() * 3 }); g.mat = 0; }
-      // 奥の霧：床をはう薄い霧の層（奥の部屋ほど濃い）
-      if (deep > 0.25) for (let k = 0; k < 2; k++) { const x0 = c.ox + (r.x + rng() * r.w) * C, z0 = c.oz + (r.z + rng() * r.h) * C, rr = 5 + rng() * 6, s0 = mist.vcount, nn = 16, br = 0.35 + deep * 0.6;
-        mist._push(x0, c.y + 0.5 + rng() * 0.6, z0, 0, 1, 0, [br * 0.7, br * 0.8, br * 0.95, 0], 0, null); for (let i = 0; i <= nn; i++) { const t = i / nn * Math.PI * 2; mist._push(x0 + Math.cos(t) * rr, c.y + 0.3, z0 + Math.sin(t) * rr * 0.8, 0, 1, 0, [0, 0, 0, 0], 0, null); } for (let i = 0; i < nn; i++) mist.i.push(s0, s0 + 1 + i, s0 + 2 + i); }
-    });
-    // --- 巨大なクモの巣（壁と天井の隅に張られた放射状の糸と らせん）
-    for (let k = 0; k < 3 + c.ent.diff; k++) {
-      const r = c.rooms[1 + Math.floor(rng() * (c.rooms.length - 1))] || c.rooms[0], P = wallPt(r); if (!P) continue;
-      const top = ceilH(P.x, P.z), cy = Math.min(top - 1.2, c.y + 3 + rng() * 2.5), R0 = 1.6 + rng() * 2.2, ry = rng() * Math.PI, web = 0xd8dcd8, fw = Math.cos(ry), fz = Math.sin(ry);
-      const pt = (a, rr) => [P.x + Math.cos(a) * rr * fw, cy + Math.sin(a) * rr, P.z + Math.cos(a) * rr * fz];
-      const thread = (A, Bp, th = 0.012) => { const dx = Bp[0] - A[0], dy = Bp[1] - A[1], dz = Bp[2] - A[2], L = Math.hypot(dx, dy, dz); g.box(th, L, th, web, { x: (A[0] + Bp[0]) / 2, y: (A[1] + Bp[1]) / 2, z: (A[2] + Bp[2]) / 2, ry: Math.atan2(dx, dz), rx: Math.acos(Math.max(-1, Math.min(1, dy / (L || 1)))) }, 0, 0.18); };
-      const NS = 10; for (let i = 0; i < NS; i++) thread(pt(0, 0), pt(i / NS * Math.PI * 2, R0 * (0.85 + rng() * 0.3)));
-      for (let ring = 1; ring <= 6; ring++) for (let i = 0; i < NS; i++) { const rr = R0 * ring / 6.5; if (rng() < 0.12) continue; thread(pt(i / NS * Math.PI * 2, rr * (0.95 + rng() * 0.1)), pt((i + 1) / NS * Math.PI * 2, rr * (0.95 + rng() * 0.1)), 0.008); }
-      for (let i = 0; i < 4; i++) thread(pt(i * 1.6, R0), [P.x + (rng() - 0.5) * 3, top - 0.2, P.z + (rng() - 0.5) * 3], 0.01); // 天井へ伸びる支え糸
-      if (rng() < 0.5) g.ellipsoid(0.22, 0.32, 0.22, 0xe6e8e2, { x: P.x + (rng() - 0.5), y: cy - R0 * 0.7, z: P.z }, 0, 8, 6, 0.12); // 糸に包まれた獲物
-    }
-    // --- 古代遺跡の残骸：折れた柱・転がった柱の胴・彫刻の入った石材・崩れたアーチ・苔むした石の顔
-    { const r = c.rooms[Math.max(1, Math.floor(c.rooms.length * 0.6))] || c.rooms[0], st = 0x8c866e, st2 = 0x6f6a58, moss = 0x4c5a36;
-      const cx0 = c.ox + (r.x + r.w / 2) * C, cz0 = c.oz + (r.z + r.h / 2) * C, span = Math.min(r.w, r.h) * C * 0.38; g.mat = M(MAT.STONE, 0.8);
-      for (let k = 0; k < 4; k++) { const a = k / 4 * Math.PI * 2 + rng() * 0.4, x = cx0 + Math.cos(a) * span, z = cz0 + Math.sin(a) * span, h = 1.2 + rng() * 3.5; // 折れた柱
-        g.box(1.3, 0.35, 1.3, st2, { x, y: c.y + 0.17, z, ry: a }); g.cyl(0.42, 0.4, h, st, { x, y: c.y + 0.34, z, rz: (rng() - 0.5) * 0.08 }, 0, 10);
-        for (let b = 1; b < 4; b++) if (b * 0.9 < h) g.cyl(0.445, 0.445, 0.07, st2, { x, y: c.y + 0.34 + b * 0.9, z }, 0, 10); // 彫りの帯
-        if (rng() < 0.6) g.cyl(0.4, 0.4, 1.4, st, { x: x + Math.cos(a + 1.4) * 1.6, y: c.y + 0.4, z: z + Math.sin(a + 1.4) * 1.6, rz: Math.PI / 2, ry: rng() * 3 }, 0, 10); // 転がった柱の胴
-        if (rng() < 0.5) g.ellipsoid(0.6, 0.12, 0.6, moss, { x, y: c.y + 0.34 + h, z }, 0, 8, 4); }
-      for (let k = 0; k < 6; k++) { const x = cx0 + (rng() - 0.5) * span * 1.8, z = cz0 + (rng() - 0.5) * span * 1.8, sz = 0.5 + rng() * 0.6; g.box(sz * 1.6, sz, sz, rng() < 0.5 ? st : st2, { x, y: c.y + sz * 0.45, z, ry: rng() * 3, rz: (rng() - 0.5) * 0.3 });
-        g.box(sz * 1.62, 0.05, sz * 1.02, st2, { x, y: c.y + sz * 0.45 + sz * 0.2, z, ry: 0 }); } // 彫刻の溝のある石材
-      // 崩れたアーチ
-      const ax = cx0 + span * 0.2, az = cz0 - span * 0.6; for (const sd of [-1, 1]) g.box(0.8, 3.6, 0.9, st, { x: ax + sd * 1.8, y: c.y + 1.8, z: az }); g.box(2.4, 0.7, 0.9, st, { x: ax - 0.6, y: c.y + 3.9, z: az, rz: 0.12 }); g.box(1.2, 0.6, 0.8, st2, { x: ax + 1.6, y: c.y + 0.3, z: az + 1, ry: 0.7, rz: 0.4 });
-      // 苔むした石の顔（半分床に埋まる）
-      const hx = cx0 - span * 0.5, hz = cz0 + span * 0.4; g.ellipsoid(1.1, 1.3, 1.0, st, { x: hx, y: c.y + 0.6, z: hz, rz: 0.35 }, 0, 12, 9, 0, moss, 0.06); for (const sd of [-1, 1]) g.box(0.35, 0.12, 0.25, 0x302c24, { x: hx + sd * 0.38 + 0.15, y: c.y + 1.15, z: hz + 0.92, rz: 0.35 });
-      g.box(0.25, 0.5, 0.3, st2, { x: hx + 0.1, y: c.y + 0.8, z: hz + 1.0, rz: 0.35 }); g.box(0.7, 0.1, 0.2, 0x302c24, { x: hx - 0.05, y: c.y + 0.45, z: hz + 0.95, rz: 0.35 }); g.mat = 0;
-    }
-    c.mistMesh = mist;
-    // --- 入口：外の光（まぶしい開口部・光の筋・強い光源）。奥へ行くほど暗い
-    const r0 = c.rooms[0], wx = c.ox + r0.x * C, ez = c.exitPos.z;
-    c.entrance = { x: wx + 0.4, y: c.y + 3.2, z: ez };
-    const op = new Geo(); for (const [oy, oz, sy, sz] of [[3.2, 0, 3.0, 2.3], [2.2, 0.8, 2.2, 1.8], [4.3, -0.6, 1.6, 1.6], [1.4, -0.5, 1.5, 1.6]]) op.ellipsoid(0.25, sy, sz, [1.0, 0.98, 0.92], { x: wx - 0.05, y: c.y + oy, z: ez + oz }, 0, 12, 8, 1.0);
-    // 外の景色が白飛びしたように見える色の段階（上は空の青白、下は草地と土の緑がかった明るさ）。真っ白な板に見えないように
-    for (let v = 0; v < op.vcount; v++) { const y = op.p[v * 3 + 1] - c.y, zz = op.p[v * 3 + 2] - ez, t = Math.max(0, Math.min(1, (y - 0.6) / 5.2)), nz = noise3 ? noise3(zz * 0.9, y * 0.9, c.id) * 0.5 + 0.5 : 0.5;
-      const sky = [0.66, 0.82, 1.0], hor = [0.98, 0.95, 0.85], gnd = [0.42 + nz * 0.14, 0.56 + nz * 0.1, 0.32], k = t < 0.35 ? t / 0.35 : (t - 0.35) / 0.65, A = t < 0.35 ? gnd : hor, B = t < 0.35 ? hor : sky;
-      for (let q = 0; q < 3; q++) op.c[v * 4 + q] = A[q] + (B[q] - A[q]) * k; op.c[v * 4 + 3] = 0.5 + t * 0.12; }
-    // 光の筋：入口側が明るく奥へ消えていく円すい（加算合成なので黒＝透明）
-    const sh = new Geo(); for (let k = 0; k < 7; k++) { const a = (k - 3) * 0.16, L = 7 + (k % 3) * 2.5, r0 = 0.35 + (k % 2) * 0.25, r1 = 1.0 + (k % 3) * 0.5, y0 = c.y + 2.6 + (k % 3) * 0.7, dy = -0.32 - (k % 2) * 0.08, dz = a * 0.6, nn = 10, s0 = sh.vcount;
-      for (let e = 0; e < 2; e++) for (let i = 0; i <= nn; i++) { const t = i / nn * Math.PI * 2, r = e ? r1 : r0, br = e ? 0 : 1; sh._push(wx + 0.3 + e * L, y0 + e * L * dy + Math.sin(t) * r, ez + a * 2.2 + e * L * dz + Math.cos(t) * r, 0, 1, 0, [br, br * 0.95, br * 0.82, 0], 0, null); }
-      for (let i = 0; i < nn; i++) sh.i.push(s0 + i, s0 + i + 1, s0 + nn + 1 + i, s0 + i + 1, s0 + nn + 2 + i, s0 + nn + 1 + i); }
-    { const s0 = sh.vcount, nn = 24; sh._push(wx + 0.25, c.y + 3.2, ez, 1, 0, 0, [2.2, 2.1, 1.9, 0], 0, null); for (let i = 0; i <= nn; i++) { const t = i / nn * Math.PI * 2; sh._push(wx + 0.25, c.y + 3.2 + Math.sin(t) * 5.5, ez + Math.cos(t) * 5, 1, 0, 0, [0, 0, 0, 0], 0, null); } for (let i = 0; i < nn; i++) sh.i.push(s0, s0 + 1 + i, s0 + 2 + i); } // 入口のにじむ光
-    c.lights.unshift({ x: wx + 3, y: c.y + 4, z: ez, r: 26, c: [1.25, 1.2, 1.05] }, { x: wx + 9, y: c.y + 1.5, z: ez, r: 14, c: [0.32, 0.34, 0.38] });
+    if (c.mesh) return c;
+    if (c._gen) { let r; do { r = c._gen.next(); } while (!r.done); c._gen = null; return this.finishCave(c, r.value); }
+    const det = Math.min(1.4, Math.max(0.8, G.detail ? G.detail.lm || 1 : 1));
+    return this.finishCave(c, buildCaveGeo(c, { det, dripstone, glowMush }));
+  }
+  finishCave(c, o) {
+    const R = this.caveR || G.R; const g = o.g, fl = o.flr, bk = o.bk, op = o.op, sh = o.sh; c.mistMesh = o.mist;
     // 作った洞窟は最大2つまで保持（スマホのメモリ対策）
-    this.caveBuilt = (this.caveBuilt || []).filter(o => o !== c); if (this.caveBuilt.length >= 2) { const o = this.caveBuilt.shift(); for (const k of ['mesh', 'floor', 'back', 'opening', 'shafts', 'mist']) { if (o[k] && R.disposeMesh) R.disposeMesh(o[k]); o[k] = null; } }
-    c.mesh = R.mesh(g); c.floor = R.mesh(fl); c.back = R.mesh(bk); c.opening = R.mesh(op); c.shafts = R.mesh(sh); c.mist = R.mesh(c.mistMesh); c.mistMesh = null; this.caveBuilt.push(c);
+    this.caveBuilt = (this.caveBuilt || []).filter(q => q !== c); if (this.caveBuilt.length >= 2) { const q = this.caveBuilt.shift(); for (const k of ['mesh', 'floor', 'back', 'opening', 'shafts', 'mist', 'water', 'lava', 'gas']) { if (q[k] && R.disposeMesh) R.disposeMesh(q[k]); q[k] = null; } }
+    c.mesh = R.mesh(g); c.floor = R.mesh(fl); c.back = R.mesh(bk); c.opening = R.mesh(op); c.shafts = R.mesh(sh); c.mist = R.mesh(c.mistMesh); c.mistMesh = null;
+    c.water = o.wat ? R.mesh(o.wat) : null; c.lava = o.lav ? R.mesh(o.lav) : null; c.gas = o.gas ? R.mesh(o.gas) : null; this.caveBuilt.push(c);
     return c;
   }
   buildArenaMeshes(R) {

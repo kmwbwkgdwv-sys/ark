@@ -7,6 +7,7 @@ import { SPECIES, calcStats, speeds, weightMul } from './data/species.js';
 import { clamp, lerp, rnd, rndi, angDiff, pick } from './engine/math.js';
 import { SEA, NODE, B, biomeKey, inAbyssW, BOUND } from './world.js';
 import * as Inv from './inventory.js';
+import { CF } from './caveGen.js';
 export const INV_SLOTS = 80; // v10：所持品の枠の数
 
 export const xpNeed = (L) => Math.round(8 * Math.pow(L, 1.7) + 20);
@@ -282,9 +283,9 @@ export class Player {
     const wcap = this.weight / this.maxWt; let mult = this.speedMul * (wcap > 1 ? lerp(0.55, 0.2, clamp(wcap - 1, 0, 1)) : wcap > 0.8 ? lerp(1, 0.55, (wcap - 0.8) / 0.2) : 1); /* v11：重量オーバー（上限の2倍まで）はとても遅く歩ける */
     if (this.ko || this.bolaT > 0 || this.pinT > G.t) mult = 0;
     const ground0 = this.groundAt(p.x, p.z, p.y);
-    const wdepth = this.zone ? 0 : SEA - W.terrainH(p.x, p.z);
-    this.swim = !this.zone && wdepth > 1.4 && p.y < SEA - 1.0;
-    this.under = !this.zone && p.y + 1.55 < SEA;
+    const wy = W.waterY(p.x, p.z, this.zone), wdepth = this.zone ? wy - W.groundH(p.x, p.z) : SEA - W.terrainH(p.x, p.z); // v12.5：洞窟の地底湖でも泳げる
+    this.swim = wdepth > 1.4 && p.y < wy - 1.0;
+    this.under = p.y + 1.55 < wy;
     this.crouch = I.crouch && !this.swim;
     // ARK式スタミナ：使い切ると息切れ（25%回復するまで走れない・少し遅くなる）
     if (this.st <= 0.5 && !this.exh) { this.exh = true; G.ui.notify('😮‍💨 スタミナ切れ！ 少し休むまで走れない'); }
@@ -301,8 +302,16 @@ export class Player {
     v.x += (dx * spd - v.x) * Math.min(1, acc * dt); v.z += (dz * spd - v.z) * Math.min(1, acc * dt);
     this.moving = Math.hypot(v.x, v.z);
     if (this.sprint && this.moving > 1) { this.st = Math.max(0, this.st - 9 * dt); this.stamDelay = 1; }
-    if (this.swim) {
-      const target = SEA - 1.45; let vy = (target - p.y) * 2;
+    // v12.5：クライミングピック（持ち物にあれば）・つるで、洞窟の岩棚をよじ登る（進みながらジャンプ長押し）
+    const cl = !this.downed && !this.ko && dl > 0.3 && I.mz > 0.2 && this.zone ? W.caveCliffAhead(p, dx / (dl || 1), dz / (dl || 1), this.zone) : null; // 水の中からでも（裂け目の地底湖から）
+    const canCl = cl && (cl.vine || Inv.count(this.inv, 'climbpick') > 0) && this.st > 1 && !this.exh;
+    if (cl && !canCl && I.jump && G.t - (this.clN || -9) > 6) { this.clN = G.t; G.ui.notify(Inv.count(this.inv, 'climbpick') ? '😮‍💨 スタミナが足りなくて登れない' : '🧗 この崖はクライミングピックがあれば登れる（つるのある所は素手でも登れる）'); }
+    this.climbing = !!(canCl && (I.jump || this.climbing)); if (this.climbing) { this.chuteU = 0; }
+    if (this.climbing) {
+      v.y = 3.0 * Math.max(0.5, mult); this.st = Math.max(0, this.st - 5 * dt); this.stamDelay = 1; this.clSnd = (this.clSnd || 0) - dt; if (this.clSnd <= 0) { this.clSnd = 0.42; G.audio && G.audio.play('pick', 0.35, 1.4); }
+      if (p.y > cl.top - 0.2) { v.y = 2.6; this.climbing = false; v.x += dx * 1.5; v.z += dz * 1.5; }
+    } else if (this.swim) {
+      const target = wy - 1.45; let vy = (target - p.y) * 2;
       if (I.jump) vy = 3; if (I.crouch) vy = -3.2; if (this.under && !I.crouch && !I.jump) vy = Math.max(vy, 0.8);
       v.y += (vy - v.y) * Math.min(1, 5 * dt);
     } else {
@@ -324,6 +333,7 @@ export class Player {
     this.zone = W.zoneAt(p.x, p.z);
   }
   groundAt(x, z, y) { return Math.max(G.world.groundH(x, z), G.build.groundAt(x, z, y), this.zone ? -1e9 : G.world.deckAt(x, z, y)); }
+  gasProt() { const e = this.eq.head; if (!e || !(e.d > 0)) return false; const it = item(e.id); return !!(it.gas || it.haz); } // v12.5：ガスマスク・スキューバマスク・ハザードスーツのマスク
   updateStats(dt) {
     const W = G.world, p = this.pos;
     // 気温
@@ -335,6 +345,11 @@ export class Player {
     if (G.weather && !this.zone) { T += G.weather.tempDelta(); if (!shel) { const P = G.weather.localPrecip(); if (P.kind === 'rain') T -= 2 * P.i; } }
     if (shel) T = T * 0.55 + 23 * 0.45;
     // 溶岩
+    if (this.zone && this.zone.kind === 'cave' && !this.dead && this.zone.fl) { // v12.5：洞窟の溶岩の川・毒ガス
+      const z0 = this.zone, f = W.caveFlags(p.x, p.z, z0), feet = this.mount ? p.y - 1.2 : p.y;
+      if (f & CF.LAVA && feet < W.caveLavaY(p.x, p.z, z0) + 0.5) { this.hurt((this.mount ? 18 : 45) * dt, 0, '溶岩', true); this.burnT = Math.max(this.burnT || 0, 2); if (Math.random() < dt * 14) G.fx.p(p.x + rnd(-0.4, 0.4), p.y + 0.3, p.z + rnd(-0.4, 0.4), 0, rnd(1, 2.5), 0, 0.8, [1, 0.5, 0.1], 0.9, 0.18, true); if (!this.lvN || G.t - this.lvN > 4) { this.lvN = G.t; G.ui.notify('🔥 溶岩！ すぐに離れて！'); } }
+      if (f & CF.GAS && p.y < W.groundH(p.x, p.z) + 2.6 && !this.gasProt()) { this.hurt(4.5 * dt, 0, '毒ガス', true); this.gasT = (this.gasT || 0) - dt; if (this.gasT <= 0) { this.gasT = 1.6; G.audio && G.audio.play('cough', 0.8); } }
+    }
     if (!this.zone && !this.mount && !this.dead && W.lava && W.biomeAt(p.x, p.z) === B.VOLCANO && p.y < W.terrainH(p.x, p.z) + 0.7 && W.lavaAt(p.x, p.z, -0.3)) { this.hurt(28 * dt, 0, '溶岩', true); if (Math.random() < dt * 20) G.fx.fire(p.x + rnd(-0.4, 0.4), p.y + 0.2, p.z + rnd(-0.4, 0.4), 1); if (!this.lavaWarn) { this.lavaWarn = true; G.ui.notify('🔥 溶岩に触れている！'); setTimeout(() => this.lavaWarn = false, 4000); } }
     this.ambient = T;
     const ins = this.insul, coldB = 8 - ins.hypo * 0.15 - this.fort * 0.5, hotB = 32 + ins.hyper * 0.15 + this.fort * 0.5;
@@ -353,7 +368,7 @@ export class Player {
     // スタミナ
     this.stamDelay -= dt; if (this.stamDelay <= 0 && this.st < this.maxSt) { this.st = Math.min(this.maxSt, this.st + 9 * dt); this.wa -= 0.01 * dt; }
     // 酸素
-    if (this.under) { this.o2 -= 5 * dt; if (this.o2 <= 0) { this.o2 = 0; this.hurt(10 * dt, 0, '溺れ', true); } } else this.o2 = Math.min(this.maxO2, this.o2 + 25 * dt);
+    if (this.under) { this.o2 -= 5 * dt * (this.eq.head && this.eq.head.d > 0 && item(this.eq.head.id).scuba ? 0.25 : 1); if (this.o2 <= 0) { this.o2 = 0; this.hurt(10 * dt, 0, '溺れ', true); } } else this.o2 = Math.min(this.maxO2, this.o2 + 25 * dt);
     // 空腹・脱水
     if (this.fd <= 0) this.hurt(1.2 * dt, 0, '飢え', true);
     if (this.wa <= 0) this.hurt(1.6 * dt, 0, '脱水', true);
@@ -474,7 +489,7 @@ export class Player {
     const t = G.game.target; if (!t) { const c = G.game.cmdTgt; if (c && SPECIES[c.sp].ride && !c.baby) { G.game.callRide(c); return; } if (this.nearWater()) this.drinkWater(); return; } // v11.6：遠くの自分の恐竜をねらって ✋／E＝呼んで乗る
     G.game.doInteract(t);
   }
-  nearWater() { if (this.zone) return false; const p = this.pos; return this.swim || G.world.terrainH(p.x + Math.sin(this.yaw) * 1.5, p.z + Math.cos(this.yaw) * 1.5) < SEA - 0.3 && p.y < SEA + 1.5; }
+  nearWater() { const p = this.pos; if (this.zone) { if (this.swim) return true; const W = G.world, ax = p.x + Math.sin(this.yaw) * 1.6, az = p.z + Math.cos(this.yaw) * 1.6; return W.waterY(ax, az, this.zone) > W.groundH(ax, az) + 0.2 && p.y < W.waterY(ax, az, this.zone) + 1.6; } return this.swim || G.world.terrainH(p.x + Math.sin(this.yaw) * 1.5, p.z + Math.cos(this.yaw) * 1.5) < SEA - 0.3 && p.y < SEA + 1.5; }
   drinkWater() {
     const ws = this.inv.find(s => s.id === 'waterskin' && s.d < 1);
     if (ws) { ws.d = 1; G.ui.notify('💧 水袋を満たした'); } else { this.wa = Math.min(this.maxWa, this.wa + 18); G.ui.notify('💧 水を飲んだ'); }
@@ -543,14 +558,14 @@ export class Player {
       c.y += ((I.crouch ? -6 : I.jump ? 0 : -1.5) + SEA - 1.5 - c.y) * Math.min(1, dt * 2); c.y = clamp(c.y, W.terrainH(c.x, c.z) + 1, SEA - 1.2);
     } else {
       c.vy = (c.vy || 0) - 22 * dt; if (I.jumpPressed && c.y <= gnd + 0.1 && ['raptor', 'saber', 'direwolf', 'parasaur', 'carno', 'equus', 'thyla', 'iguano', 'megalo'].includes(c.sp) && this.mst > 10 && !this.mexh) { c.vy = 8; this.mst -= 10; }
-      c.y += c.vy * dt; const depth = SEA - W.terrainH(c.x, c.z);
-      if (!W.zoneAt(c.x, c.z) && depth > (sp.h || 2) * scale * 0.7) { c.y = Math.max(c.y, SEA - (sp.h || 2) * scale * 0.6); c.vy = Math.max(c.vy, 0); c.swimming = true; } else c.swimming = false;
+      c.y += c.vy * dt; const wyC = W.waterY(c.x, c.z), depth = wyC - (this.zone ? W.groundH(c.x, c.z) : W.terrainH(c.x, c.z));
+      if (depth > (sp.h || 2) * scale * 0.7) { c.y = Math.max(c.y, wyC - (sp.h || 2) * scale * 0.6); c.vy = Math.max(c.vy, 0); c.swimming = true; } else c.swimming = false;
       if (c.y <= gnd) { c.y = gnd; c.vy = 0; }
     }
     const pos = { x: c.x, y: c.y, z: c.z }; W.collide(pos, (sp.r || 1) * scale * 0.7, (sp.r || 1) * scale); G.build.collide(pos, (sp.r || 1) * scale * 0.7, c.y + 0.4, c.y + (sp.h || 2) * scale, true); c.x = pos.x; c.z = pos.z;
     const seat = G.cr.seatPos(c); this.pos.x = seat.x; this.pos.y = seat.y; this.pos.z = seat.z; this.vel.x = c.vx; this.vel.z = c.vz; this.moving = 0;
-    this.zone = W.zoneAt(c.x, c.z); this.swim = false; this.under = !this.zone && this.pos.y + 1.2 < SEA;
-    if (this.zone && this.zone.kind === 'cave' && (sp.r || 1) * scale > (ABIL[c.sp] && ABIL[c.sp].cave ? 1.6 : 1.0)) { G.ui.notify('この恐竜は洞窟に入れない'); this.dismount(true); }
+    this.zone = W.zoneAt(c.x, c.z); this.swim = false; this.under = this.pos.y + 1.2 < W.waterY(c.x, c.z, this.zone);
+    if (this.zone && this.zone.kind === 'cave' && !G.cr.caveFit(c)) { G.ui.notify('この恐竜は洞窟に入れない'); this.dismount(true); }
   }
   mountAttack() {
     const c = G.cr.get(this.mount); if (!c) return; return G.cr.rideAction(c, this, 'a'); // v12.1：種族ごとの攻撃へ const sp = SPECIES[c.sp]; this.cd = sp.atk.cd * 0.9; this.atkT = 0.3;
@@ -565,7 +580,7 @@ export class Player {
     const eq = {}; for (const s of SLOTS) if (this.eq[s]) eq[s] = Inv.serialize([this.eq[s]])[0];
     const hot = this.hot.map(u => { const i = this.inv.findIndex(s => s.u === u); return i; });
     return { name: this.name, look: this.look || null, lvl: this.lvl, xp: Math.round(this.xp), pts: this.pts, ep: this.ep, sl: this.sl, hp: Math.round(this.hp), st: Math.round(this.st), fd: Math.round(this.fd), wa: Math.round(this.wa), tor: Math.round(this.tor),
-      inv: Inv.serialize(this.inv), hot, eq, eng: [...this.eng], notes: [...this.notes], boss: this.boss, pos: { x: +this.pos.x.toFixed(1), y: +this.pos.y.toFixed(1), z: +this.pos.z.toFixed(1) }, dead: this.dead, wid: this.lastWid || null, wpos: this.wpos || null, playT: Math.round(this.playT), kills: this.kills, tames: this.tames };
+      inv: Inv.serialize(this.inv), hot, eq, eng: [...this.eng], notes: [...this.notes], boss: this.boss, cv: 125, pos: { x: +this.pos.x.toFixed(1), y: +this.pos.y.toFixed(1), z: +this.pos.z.toFixed(1) }, dead: this.dead, wid: this.lastWid || null, wpos: this.wpos || null, playT: Math.round(this.playT), kills: this.kills, tames: this.tames };
   }
   load(d) {
     if (!d) return; this.name = d.name || this.name; this.look = d.look || this.look || null; this.lvl = d.lvl || 1; this.xp = d.xp || 0; this.pts = d.pts || 0; this.ep = d.ep ?? 6; this.sl = { ...this.sl, ...(d.sl || {}) };
@@ -575,5 +590,7 @@ export class Player {
     this.hp = d.hp ?? this.maxHp; this.st = d.st ?? this.maxSt; this.fd = d.fd ?? this.maxFd; this.wa = d.wa ?? this.maxWa; this.tor = d.tor || 0;
     if (d.pos) this.pos = { ...d.pos }; this.dead = !!d.dead || !d.pos; this.lastWid = d.wid; this.wpos = d.wpos || {}; this.playT = d.playT || 0; this.kills = d.kills || 0; this.tames = d.tames || 0;
     if (this.hp <= 0) this.dead = true;
+    // v12.5：洞窟の中で保存していたら：洞窟の形が新しくなったので、岩の中・崖の上などにいないよう入口の広間へ戻す
+    if (this.pos && G.world) { const z = G.world.zoneAt(this.pos.x, this.pos.z); if (z && z.kind === 'cave' && (d.cv !== 125 || G.world.caveSolid(z, this.pos.x, this.pos.z))) { this.pos = { x: z.start.x, y: z.y + 0.5, z: z.start.z }; } }
   }
 }

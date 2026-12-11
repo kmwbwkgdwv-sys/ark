@@ -242,6 +242,35 @@ export function buildMisc(type, color = 0xffffff, variant = 0) {
       g.mat = 0;
       for (const sx of [-1, 1]) for (let k = 0; k < 3; k++) g.ellipsoid(0.12 + k * 0.04, 0.42 + k * 0.12, 0.12 + k * 0.04, color, { x: sx * (3.5 + k * 0.35), y: 0.5 + k * 0.1, z: 1.0 + k * 0.3, rz: sx * (0.25 + k * 0.2) }, 0, 6, 4, 0.9);
       break; }
+    case 'caveDeco': { // v12.5：入口の外の地形に合わせた飾り（+Z が外側。アーチの穴は幅約±4.9m・高さ約7m）
+      const r = mulberry32(431 + (typeof variant === 'string' ? variant.length * 17 : variant)), R = (a, b) => a + r() * (b - a), sty = variant;
+      if (sty === 'roots') { // 崖の上の大樹と、入口をつかむように垂れる太い根
+        g.mat = M(MAT.BARK, 0.8); g.tube([[0, 13, -7], [0.3, 18, -7.3], [-0.2, 24, -7.6], [0.2, 29, -7.8]], [2.2, 1.7, 1.4, 1.0], 0x5a4632, null, 0, 12);
+        for (let k = 0; k < 9; k++) { const sd = k % 2 ? 1 : -1, x1 = sd * R(3.8, 9), pts = [[sd * R(0.5, 1.5), 13.5, -6], [sd * R(2, 4), R(11, 12.5), R(-2.5, -1)], [x1 * 0.8, R(6.5, 8.5), R(0.4, 1.4)], [x1, R(2.5, 4), R(0.8, 1.8)], [x1 * 1.08, -0.3, R(0.8, 2.2)]];
+          if (Math.abs(x1) < 5.4) { pts[3][0] = sd * R(5.4, 6.2); pts[4][0] = sd * R(5.6, 6.6); } g.tube(pts, [0.75, 0.62, 0.48, 0.36, 0.28], r() < 0.5 ? 0x5e4a34 : 0x4e3e2c, null, 0, 9); }
+        for (let k = 0; k < 12; k++) { const x = R(-4.2, 4.2), y0 = 6.8 - x * x * 0.1, L = R(1.2, 3.4), pts = []; for (let q = 0; q <= 4; q++) pts.push([x + Math.sin(q + k) * 0.15, y0 - L * q / 4, R(0.4, 1.2)]); g.tube(pts, [0.12, 0.09, 0.07, 0.05, 0.03], 0x4a3a28, null, 0, 5); }
+        g.mat = M(MAT.STONE, 0.2); g.fol = 1; for (let k = 0; k < 14; k++) { const a = r() * Math.PI * 2, rr = R(2, 9); g.ellipsoid(R(3, 5.5), R(2, 3.4), R(3, 5.5), r() < 0.5 ? 0x3c6a2c : 0x4a7a34, { x: Math.cos(a) * rr, y: R(27, 33), z: -7.8 + Math.sin(a) * rr * 0.7 }, 0, 9, 6, 0, 0x2e5222, 0.3, 0.3); } g.fol = 0; g.mat = 0; }
+      else if (sty === 'ice') { // 氷の穴：雪がかぶり、アーチから青白いつららが下がる
+        g.mat = M(MAT.STONE, 0.15); for (let k = 0; k < 9; k++) { const yy = R(7.5, 16), back = Math.max(0, (yy - 7) / 10) * 7.5; g.ellipsoid(R(2, 3.8), R(0.35, 0.7), R(1.4, 2.4), 0xf2f6fa, { x: R(-12, 12), y: yy, z: -1.4 - back + R(0.6, 1.6), ry: r() * 3 }, 0, 10, 5, 0, 0xdde8f0, 0.2, 0.15); } // 岩の段に積もった雪
+        for (const sd of [-1, 1]) for (let k = 0; k < 3; k++) g.ellipsoid(R(2, 3.5), R(0.5, 0.9), R(1.6, 2.6), 0xf0f4f8, { x: sd * R(6, 12), y: 0, z: R(0.5, 4) }, 0, 10, 5, 0, 0xdde8f0, 0.2, 0.15); // ふもとの雪だまり
+        for (let k = 0; k <= 10; k++) { const a = Math.PI * k / 10, x = Math.cos(a) * 5.1, y = 2.6 + Math.sin(a) * 4.6; g.ellipsoid(R(0.7, 1.2), R(0.4, 0.7), R(0.8, 1.2), 0xeef4fa, { x, y: y + 0.4, z: R(0.6, 1.2), rz: a - Math.PI / 2 }, 0, 8, 5); }
+        g.mat = M(MAT.CRYSTAL, 0.85); for (let k = 0; k < 22; k++) { const x = R(-4.4, 4.4), y0 = 6.9 - x * x * 0.105, L = R(0.5, 2.2); g.cyl(0.01, R(0.08, 0.22), L, [0.78, 0.9, 1.0], { x, y: y0 - L, z: R(0.7, 1.3) }, 0, 5, 0, false); }
+        for (const sd of [-1, 1]) for (let k = 0; k < 5; k++) g.cyl(R(0.25, 0.5), 0.02, R(1.2, 3.2), [0.7, 0.88, 1.0], { x: sd * R(5.5, 9), y: -0.2, z: R(0.5, 3), rx: R(-0.3, 0.3), rz: R(-0.3, 0.3) }, 0, 6, 0.25); g.mat = 0; }
+      else if (sty === 'waterfall') { // 滝の裏の入口：上の岩棚と、滝つぼの水たまり・岩（水のカーテンは別に描く）
+        g.mat = M(MAT.WET, 0.8); g.box(10, 1.2, 3.2, 0x6c665c, { y: 15.4, z: 1.2 }); g.ellipsoid(6.5, 0.5, 3.6, [0.2, 0.42, 0.5], { y: 0.28, z: 4.2 }, 0, 18, 6, 0.12);
+        for (let k = 0; k < 12; k++) { const a = Math.PI * (k / 11), s2 = R(0.5, 1.2); g.ellipsoid(s2 * 1.3, s2 * 0.7, s2, 0x5a5650, { x: Math.cos(a) * 6.6, y: s2 * 0.2, z: 4.2 + Math.sin(a) * 3.8 }, 0, 8, 6, 0, 0x4a4640, 0.25, 0.2); }
+        g.mat = 0; g.fol = 1; for (let k = 0; k < 10; k++) { const x = R(-6, 6); g.blade(R(0.4, 0.7), R(1, 2.2), 0x3e6a2a, { x, y: R(14, 15.8), z: R(1.5, 2.8), rx: R(2.4, 2.9), ry: R(-0.4, 0.4) }, 0, 0.3); } g.fol = 0; }
+      else { // 崖の割れ目：入口の上に縦の深い亀裂、斜めにもたれかかる岩の板
+        g.mat = M(MAT.STONE, 0.5); g.box(1.4, 9, 2.4, 0x141210, { y: 11.5, z: -0.2, rz: 0.06, ry: 0.22, rx: -0.07 }); g.box(0.8, 5, 2.4, 0x181614, { x: 0.4, y: 17.5, z: -0.6, rz: -0.12, ry: -0.18, rx: -0.05 }); // v12.5.1：岩の段の面と平行にならないよう少し傾ける（重なってチラつくのを防ぐ）
+        for (const sd of [-1, 1]) { g.box(2.2, 8.5, 1.6, sd < 0 ? 0x7a7266 : 0x6e675c, { x: sd * 5.4, y: 4, z: 1.2, rz: sd * 0.32, ry: sd * 0.1 }); g.box(1.6, 5.5, 1.4, 0x857d70, { x: sd * 7.2, y: 2.4, z: 2.1, rz: sd * 0.45 }); }
+        for (let k = 0; k < 10; k++) { const s2 = R(0.3, 1.0); g.box(s2 * 1.5, s2, s2 * 1.2, r() < 0.5 ? 0x6c655a : 0x7b7366, { x: R(-8, 8), y: s2 * 0.3, z: R(2, 7), ry: r() * 6, rx: R(-0.4, 0.4) }); } g.mat = 0; }
+      break; }
+    case 'caveFall': { // 滝の水のカーテン（縦の筋。半透明で描く）
+      const n = 40, s0 = g.vcount, r = mulberry32(77), st = Array.from({ length: n + 1 }, () => 0.7 + r() * 0.45); for (let j = 0; j <= 14; j++) for (let i = 0; i <= n; i++) { const t = i / n, f = j / 14, y = 15.6 - f * 15.6, x = (t - 0.5) * 8 * (1 + f * 0.08), z = 2.0 + Math.sqrt(Math.max(0, 1 - f * 3)) * 0.6 + f * 0.5, k = st[i] * (0.85 + 0.15 * Math.sin(i * 1.7 + j * 0.9)) + (f > 0.85 ? 0.25 : 0); // 岩棚から弧を描いて落ちる。縦の筋ごとに明るさを変え、下は白く泡立つ
+        g._push(x, y, z, 0, 0, 1, [Math.min(1, 0.8 * k), Math.min(1, 0.9 * k), Math.min(1, 0.98 * k), 0.3 + (f > 0.85 ? 0.3 : 0)], 0, null); }
+      for (let j = 0; j < 14; j++) for (let i = 0; i < n; i++) { const A = s0 + j * (n + 1) + i, B = A + 1, C = A + n + 1, D = C + 1; g.i.push(A, C, B, B, C, D, A, B, C, B, D, C); }
+      for (let k = 0; k < 18; k++) g.ellipsoid(0.5 + r() * 0.7, 0.25 + r() * 0.35, 0.5 + r() * 0.6, [0.92, 0.96, 1.0], { x: (r() - 0.5) * 8.5, y: 0.1, z: 2.6 + r() * 1.6 }, 0, 8, 5, 0.35); // 滝つぼの白い泡
+      break; }
     case 'nest': { // 野生の巣：小枝と草を編んだ輪に卵
       const r = mulberry32(55); for (let i = 0; i < 26; i++) { const a = i / 26 * Math.PI * 2 + r() * 0.2, rr = 0.55 + r() * 0.12; g.cyl(0.025, 0.02, 0.5 + r() * 0.3, r() < 0.5 ? 0x6a5236 : 0x8a7048, { x: Math.cos(a) * rr, y: 0.08 + r() * 0.1, z: Math.sin(a) * rr, rz: Math.PI / 2, ry: -a + 0.3 + r() * 0.4, rx: (r() - 0.5) * 0.3 }, 0, 4); }
       g.ellipsoid(0.6, 0.08, 0.6, 0x5a4a30, { y: 0.03 }, 0, 10, 4); for (let k = 0; k < 3; k++) g.ellipsoid(0.11, 0.15, 0.11, 0xe8e0c8, { x: Math.cos(k * 2.1) * 0.16, y: 0.16, z: Math.sin(k * 2.1) * 0.16, rx: 0.6, ry: k }, 0, 8, 6); break; }

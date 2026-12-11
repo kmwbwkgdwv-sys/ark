@@ -266,6 +266,9 @@ SPECIES.otter = { n: 'カワウソ', shape: 'mammal', temper: 'skittish', diet: 
 SPECIES.arthro = { n: 'アースロプレウラ', shape: 'spider', temper: 'aggressive', diet: 'carn', sc: 1.0, r: 1.2, h: 0.9, hp: 450, st: 250, fd: 1500, wt: 220, me: 24, spd: [2.4, 7.5], tor: 350,
   atk: { r: 2.2, cd: 1.1, acid: true }, tame: { u: 14, ei: 3, td: 0.004, kib: 2 }, ride: true, egg: null, xp: 22, drop: { meat: [3, 6], chitin: [8, 14] },
   biome: { cave: 2.2, swamp: 0.25 }, pack: [1, 2], col: [0x3a2418, 0x6a3a20, 0xd8a040], cave: true };
+// v12.5：洞窟の地底湖にすむ肉食魚（群れで襲う）
+SPECIES.piranha = { n: 'メガピラニア', shape: 'fish', temper: 'aggressive', diet: 'carn', sc: 1.0, r: 0.5, h: 0.5, hp: 110, st: 200, fd: 800, wt: 40, me: 11, spd: [4, 11.5], tor: 150,
+  atk: { r: 1.5, cd: 0.8 }, tame: { u: 6, ei: 2, td: 0.005, kib: 1 }, tameable: false, swim: true, egg: null, xp: 9, drop: { meat: [1, 2], hide: [1, 2] }, biome: {}, pack: [3, 5], col: [0x4a5a62, 0xc84a2a, 0xd8d0b0] };
 for (const [k, s] of Object.entries(SPECIES)) { s.id = k; if (s.tameable == null) s.tameable = !s.boss; }
 // v8：生息エリアの調整（仕様の分布に合わせる）と、採取の得意分野
 { const B = (sp, o) => { if (SPECIES[sp]) Object.assign(SPECIES[sp].biome || (SPECIES[sp].biome = {}), o); };
