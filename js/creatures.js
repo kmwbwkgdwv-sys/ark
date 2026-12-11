@@ -6,7 +6,8 @@ import { buildCreature, Rig, shade, buildMisc } from './models.js';
 import { MP } from './creatureModels.js';
 import { MOVES, KDUR, rideSet } from './rideAtk.js';
 import { withDetail, Geo } from './engine/geom.js';
-import { m4, m4Compose, clamp, lerp, rnd, rndi, pick, angDiff, uid, TAU, hexToRgb } from './engine/math.js';
+import { m4, m4Compose, m4Mul, m4Invert, clamp, lerp, rnd, rndi, pick, angDiff, uid, TAU, hexToRgb } from './engine/math.js';
+import { Mixer, twoBoneIK, qAxis, qRot } from './glb.js';
 import { SEA, WS, B, NODE, biomeKey, ABYSS, inAbyssW, BOUND } from './world.js';
 import { CF, NARROW_R } from './caveGen.js';
 const CAVE_OK = new Set(['bary', 'thyla', 'direwolf', 'megalania', 'saber', 'raptor', 'otter']); // v12.5：洞窟に入れる中型（狭い抜け道も通れる）
@@ -586,7 +587,11 @@ export class Creatures {
     if (c.target) { if (!c.hadTarget && !c.tamed && !(c.roarT > 0)) this.startWarn(c); c.hadTarget = true; c.state = 'chase'; return; } // v12：見つけたら必ず威嚇してから襲う
     c.hadTarget = false;
     if (c.state === 'return' && Math.hypot(c.x - c.home.x, c.z - c.home.z) > 6) return;
-    if (c.herd) { const L = this.get(c.herd); if (L && !L.dead && !L.tamed && L.area === c.area) { c.home = { x: L.x, z: L.z }; if (L.fleeT > 0 && !(c.fleeT > 0)) { c.fleeT = L.fleeT; c.fleeFrom = L.fleeFrom; } if (L.sleeping && !c.sleeping && Math.random() < 0.3) { c.sleeping = true; c.sleepT = 2; return; } } else c.herd = null; }
+    if (c.herd) { const L = this.get(c.herd); if (L && !L.dead && !L.tamed && L.area === c.area) { c.home = { x: L.x, z: L.z }; if (L.fleeT > 0 && !(c.fleeT > 0)) { c.fleeT = L.fleeT; c.fleeFrom = L.fleeFrom; } if (L.sleeping && !c.sleeping && Math.random() < 0.3) { c.sleeping = true; c.sleepT = 2; return; }
+        // v12.7：群れで移動：リーダーが歩き出すと、それぞれ決まった位置（後ろ・斜め後ろ）について一緒に歩く（整列・結束）
+        if ((L.spdNow || 0) > 0.7 && !(c.graze > 0) && !c.eating) { const k = hid(c.id), off = ((k % 7) - 3) * 0.42, dist = 3 + sx(L).r * this.scaleOf(L) * 1.6 + (k % 3) * 1.6 + s.r * this.scaleOf(c);
+          const gx = L.x - Math.sin(L.ry + off) * dist + Math.sin(L.ry) * 2, gz = L.z - Math.cos(L.ry + off) * dist + Math.cos(L.ry) * 2, dd = Math.hypot(gx - c.x, gz - c.z);
+          if (dd > 1.5 && this.okPos(c, gx, gz)) { c.goal = { x: gx, z: gz }; c.state = dd > 10 || (L.spdNow || 0) > s.spd[0] * 1.3 ? 'run' : 'walk'; return; } } } else c.herd = null; }
     if (c.state === 'idle' && s.diet === 'herb' && !s.fly && !s.swim && Math.random() < 0.25) c.graze = rnd(3, 8);
     if (((G.game.night > 0.75 && !noct && s.temper !== 'aggressive') || (noct && night < 0.3)) && c.state === 'idle' && !s.fly && !s.swim && c.area === 's' && Math.random() < 0.08) { let near = false; for (const p of players) if (Math.hypot(p.x - c.x, p.z - c.z) < 25) near = true; if (!near) { c.sleeping = true; c.sleepT = 2; return; } }
     if (c.graze > 0) { c.state = 'idle'; c.goal = null; return; }
@@ -643,6 +648,7 @@ export class Creatures {
       if (c.exh) { spd = Math.min(spd, s.spd[0] * st.sp); if (s.fly) { c.flying = false; wantY = null; } }
     }
     if (!c.tamed && tx != null && this.protSpots && this.protSpots.length && c.area === 's') { const av = this.avoidSpots(c, tx, tz, scale); if (av) { tx = av[0]; tz = av[1]; } } // v12.2：留守番の恐竜・ベッドを迂回
+    if (tx != null && !c.rider && !c.flying && !s.swim && !(c.leapT > G.t)) { const st2 = this.steer(c, s, scale, tx, tz, spd, dt); tx = st2[0]; tz = st2[1]; spd = st2[2]; } // v12.7：先読み追跡・到着で減速・障害物よけ
     spd *= spdMul(c); if (c.leapT > G.t) { spd = c.leapSpd; tx = null; } // 水辺のスピノ・飛びかかり・突進
     if (c.bolaT > 0 || c.roarT > 0.3 || c.sleeping || c.stunU > G.t) spd = 0;
     if (c.tamed && c.invW) spd *= weightMul(c.invW, st.wt); // v9：重いほど遅く、上限を超えると動けない
@@ -658,6 +664,8 @@ export class Creatures {
     if (!this.okPos(c, nx, nz) && !c.tamed) { nx = c.x; nz = c.z; c.vx *= -0.5; c.vz *= -0.5; c.goal = null; c.state = 'idle'; }
     c.x = nx; c.z = nz;
     const pos = { x: c.x, y: c.y, z: c.z }; W.collide(pos, s.r * scale * 0.6, s.r * scale); G.build.collide(pos, s.r * scale * 0.6, c.y + 0.3, c.y + s.h * scale, c.tamed);
+    if (s.r * scale > 1.1 && (c.spdNow || 0) > 1 && c.area === 's' && !c.flying && W.shakeNode) for (const n of W.nodesNear(c.x, c.z, s.r * scale * 0.9 + 1.5)) { // v12.7：大きな恐竜が木を押し分ける・ぶつかると木が揺れる
+      if (NODE[n.t].kind !== 'tree' || n.shkT > G.t) continue; const nr = NODE[n.t].r * n.s; if (Math.hypot(n.x - c.x, n.z - c.z) > s.r * scale * 0.75 + nr + 0.4) continue; n.shkT = G.t + 1.5; W.shakeNode(n, n.x - c.x + c.vx * 0.3, n.z - c.z + c.vz * 0.3, Math.min(0.14, 0.03 + s.r * scale * 0.025 + (c.spdNow || 0) * 0.006)); }
     this.separate(c, pos, s.r * scale * 0.7); c.x = pos.x; c.z = pos.z;
     const moved = Math.hypot(c.x - ox, c.z - oz); c.spdNow = moved / Math.max(dt, 1e-3);
     c.stuckT = spd > 1 && moved < spd * dt * 0.25 ? (c.stuckT || 0) + dt : 0;
@@ -676,6 +684,25 @@ export class Creatures {
       if (depth > s.h * scale * 0.7) { c.y = Math.max(c.y, wyL - s.h * scale * 0.6); c.vy = Math.max(0, c.vy); c.swimming = true; } else c.swimming = false;
       if (c.y <= gnd) { c.y = gnd; c.vy = 0; }
     }
+  }
+  // ===== v12.7：自然な動き（Yuka の操舵行動の考え方） =====
+  // 先読み追跡：逃げる相手の速さと向きから、少し先の位置へ回り込む／到着：目的地の手前で減速する／障害物よけ：前方の「触角」に入った木・岩・建物を、近いほど強く左右へよける
+  steer(c, s, scale, tx, tz, spd, dt) {
+    const W = G.world, out = this._st || (this._st = [0, 0, 0]);
+    if (c.state === 'chase' && c.target) { const tp = this.targetPos(c.target); if (tp) { const pv = c.tpv || (c.tpv = { x: tp.x, z: tp.z, vx: 0, vz: 0 });
+      const ivx = (tp.x - pv.x) / Math.max(dt, 1e-3), ivz = (tp.z - pv.z) / Math.max(dt, 1e-3); if (Math.abs(ivx) < 40 && Math.abs(ivz) < 40) { pv.vx += (ivx - pv.vx) * Math.min(1, dt * 3); pv.vz += (ivz - pv.vz) * Math.min(1, dt * 3); } pv.x = tp.x; pv.z = tp.z;
+      const d = Math.hypot(tp.x - c.x, tp.z - c.z), reach = s.atk.r * scale + (tp.r || 0.5); if (d > reach * 2.2 && Math.abs(tx - tp.x) < 0.01 && Math.abs(tz - tp.z) < 0.01) { const T = clamp(d / Math.max(spd, 1.5), 0, 1.5); tx = tp.x + pv.vx * T; tz = tp.z + pv.vz * T; } } }
+    else if (c.goal && c.state !== 'flee') { const dg = Math.hypot(tx - c.x, tz - c.z); spd *= clamp(dg / (1.2 + s.r * scale * 1.4), 0.35, 1); }
+    const R0 = s.r * scale; if (spd > 0.3 && c.area === 's') {
+      const dx = tx - c.x, dz = tz - c.z, dl = Math.hypot(dx, dz) || 1, hx = dx / dl, hz = dz / dl, look = Math.min(dl, 2 + spd * 0.75 + R0), myR = R0 * 0.6; let steer = 0;
+      if (R0 <= 2.2) for (const n of W.nodesNear(c.x + hx * look * 0.5, c.z + hz * look * 0.5, look * 0.5 + 3)) { const nr = NODE[n.t].r * n.s; if (nr <= 0) continue;
+        const ox = n.x - c.x, oz = n.z - c.z, al = ox * hx + oz * hz; if (al < -0.2 || al > look) continue; const lat = ox * hz - oz * hx, clr = nr + myR + 0.35; if (Math.abs(lat) >= clr) continue;
+        steer += (lat > 0 ? -1 : 1) * (1 - Math.max(0, al) / look) * (1.2 - Math.abs(lat) / clr); }
+      if ((!c.tamed || c.state !== 'chase') && G.build.st && G.build.st.size) for (const [, st] of G.build.near(c.x + hx * look * 0.5, c.z + hz * look * 0.5, look * 0.5 + 2)) { if (st.y > c.y + s.h * scale || st.y + 3 < c.y) continue; // 建物（土台・壁など）も避ける
+        const ox = st.x - c.x, oz = st.z - c.z, al = ox * hx + oz * hz; if (al < 0 || al > look) continue; const lat = ox * hz - oz * hx, clr = 1.6 + myR; if (Math.abs(lat) >= clr) continue; steer += (lat > 0 ? -1 : 1) * (1 - al / look) * 0.8; }
+      if (steer) { const a = Math.atan2(dx, dz) + clamp(steer, -1.3, 1.3) * 1.05; const L = Math.max(dl, look); tx = c.x + Math.sin(a) * L; tz = c.z + Math.cos(a) * L; }
+    }
+    out[0] = tx; out[1] = tz; out[2] = spd; return out;
   }
   separate(c, pos, r) {
     for (const o of this.list.values()) { if (o === c || o.dead || o.area !== c.area) continue; const dx = pos.x - o.x, dz = pos.z - o.z; if (Math.abs(dx) > 12 || Math.abs(dz) > 12) continue; const orr = sx(o).r * this.scaleOf(o) * 0.7, d = Math.hypot(dx, dz), m = r + orr; if (d < m && d > 1e-3) { const push = (m - d) * (orr / (r + orr)); pos.x += dx / d * push; pos.z += dz / d * push; } }
@@ -1236,6 +1263,8 @@ export class Creatures {
       const nj = c.netU > G.t && !c.dead && !c.ko ? 1 : 0; // v11.9：網の中でもがく
       A.hangK = (A.hangK || 0) + (((c.amb === 'ceil' || c.amb === 'roost') && !c.dead ? 1 : 0) - (A.hangK || 0)) * Math.min(1, dt * (c.amb ? 20 : 7)); // v12.5：天井に逆さにぶら下がる（落ちる時に体をひねって起き上がる）
       m4Compose(c.mat, c.x, c.y + (A.y || 0) + A.dy - (rl ? sx(c).h * sc * 0.22 : 0) + nj * Math.abs(Math.sin(T2 * 9)) * 0.06 * sc, c.z, -A.pitch + nj * Math.sin(T2 * 7.3) * 0.08, c.ry + sp2 + (A.swy || 0) + nj * Math.sin(T2 * 11) * 0.16, (A.hangK || 0) * Math.PI + (A.roll || 0) + (A.sroll || 0) + (A.droll || 0) + br + (rl ? Math.sin(T2 * 16) * 0.14 : 0) + nj * Math.sin(T2 * 13.7) * 0.12, sc); c.rig.compute(); c.dist2 = dd;
+      const gm = G.glb && G.glb.get(c.sp); c.glbOn = false; if (gm) this.glbPrepare(c, gm, dt, dd); // v12.7：読み込んだモデル（.glb）
+      else if (dd < 2500 && !c.dead) this.tailCollide(c, m, dt); // v12.7：尾の当たり判定
       if (rl && Math.random() < 0.5) G.fx.p(c.x + rnd(-1, 1), c.y + 0.2, c.z + rnd(-1, 1), rnd(-1, 1), rnd(0.5, 1.5), rnd(-1, 1), 0.8, [0.55, 0.5, 0.42], 0.6, 0.25);
       list.push(c);
     }
@@ -1257,10 +1286,10 @@ export class Creatures {
       if (!shadow && c.alpha && !c.dead && c.dist2 < 110 * 110 && Math.random() < 0.6) { const r0 = s.r * sc; G.fx.p(c.x + rnd(-r0, r0), c.y + rnd(0.2, s.h * sc), c.z + rnd(-r0, r0), rnd(-0.3, 0.3), rnd(0.6, 1.6), rnd(-0.3, 0.3), rnd(0.8, 1.5), [1, 0.18, 0.06], 0.85, rnd(0.25, 0.5) * Math.max(1, sc * 0.6), true, -0.2); }
       if (!shadow && c.elite && !c.dead && !c.tamed && c.dist2 < 120 * 120 && Math.random() < 0.7) { const r0 = s.r * sc; G.fx.p(c.x + rnd(-r0, r0), c.y + rnd(0.1, s.h * sc * 1.1), c.z + rnd(-r0, r0), rnd(-0.2, 0.2), rnd(0.8, 1.9), rnd(-0.2, 0.2), rnd(0.9, 1.6), Math.random() < 0.5 ? [1, 0.82, 0.3] : [0.75, 0.5, 1], 0.9, rnd(0.18, 0.4) * Math.max(1, sc * 0.6), true, -0.25); }
       const tpe = G.game && G.game.tpE && G.game.tpE.size ? G.game.tpE.get('c:' + c.id) : null; if (tpe && tpe.mode === 'hide') continue; const tpc = tpe ? (tpe.mode === 'out' ? c.y - 0.3 + (tpe.h + 0.6) * clamp((performance.now() - tpe.t0) / 900, 0, 1) : c.y + tpe.h + 0.3 - (tpe.h + 0.6) * clamp((performance.now() - tpe.t0) / 900, 0, 1)) : null; // v11.3：転送の分解・再構成
-      R.drawSkinned(m.mesh, c.mat, c.rig.mats, { clipY: tpc, tint, emit: c.elite && !c.tamed ? [0.2 + Math.sin(G.t * 2.4 + c.x) * 0.07, 0.15 + Math.sin(G.t * 2.4 + c.x) * 0.05, 0.05] : c.alpha ? [0.3 + Math.sin(G.t * 3 + c.x) * 0.08, 0.02, 0.0] : c.packLead ? [0.16 + Math.sin(G.t * 2.5 + c.x) * 0.06, 0.01, 0.0] : c.boss ? [0.12, 0.04, 0.04] : null, pat: m.pat, spec: m.spec, skin: m.skin, flut: m.fur ? SPECIES[c.sp].h * this.scaleOf(c) * (0.0025 + Math.min(1, Math.hypot(c.vx || 0, c.vz || 0) / 10) * 0.004) : 0 });
-      if (!shadow && c.elite && !c.dead && !c.tamed && c.dist2 < 90 * 90) { const k = 0.16 + Math.sin(G.t * 3 + c.z) * 0.06, rm = this.eliM || (this.eliM = new Float32Array(16)); rm.set(c.mat); for (let q = 0; q < 12; q++) if (q % 4 !== 3) rm[q] *= 1.06; R.drawSkinned(m.mesh, rm, c.rig.mats, { alpha: k, add: true, tint: [0, 0, 0], emit: [1.2, 0.95, 0.35] }); } // v11：エリートの金色のオーラ
-      if (!shadow && G.game && (G.game.cmdTgt === c || G.game.tpMark.has('c:' + c.id))) { const k = 0.22 + Math.sin(G.t * 6) * 0.08, rm = this.tgM || (this.tgM = new Float32Array(16)); rm.set(c.mat); for (let q = 0; q < 12; q++) if (q % 4 !== 3) rm[q] *= 1.05; R.drawSkinned(m.mesh, rm, c.rig.mats, { alpha: k, add: true, tint: [0, 0, 0], emit: [0.3, 0.95, 1.2] }); } // v11：照準を合わせた自分の恐竜を水色に光らせる
-      if (radar && isThreat(c) && c.dist2 < 70 * 70) { const k = 0.45 + Math.sin(G.t * 5) * 0.15, rm = this.radM || (this.radM = new Float32Array(16)); rm.set(c.mat); const e2 = 1.05; for (let q = 0; q < 12; q++) if (q % 4 !== 3) rm[q] *= e2; R.drawSkinned(m.mesh, rm, c.rig.mats, { alpha: k, add: true, tint: [0, 0, 0], emit: [1.3, 0.08, 0.04] }); }
+      this.drawCr(R, c, m, { clipY: tpc, tint, emit: c.elite && !c.tamed ? [0.2 + Math.sin(G.t * 2.4 + c.x) * 0.07, 0.15 + Math.sin(G.t * 2.4 + c.x) * 0.05, 0.05] : c.alpha ? [0.3 + Math.sin(G.t * 3 + c.x) * 0.08, 0.02, 0.0] : c.packLead ? [0.16 + Math.sin(G.t * 2.5 + c.x) * 0.06, 0.01, 0.0] : c.boss ? [0.12, 0.04, 0.04] : null, pat: m.pat, spec: m.spec, skin: m.skin, jig: c.jigV, flut: m.fur ? SPECIES[c.sp].h * this.scaleOf(c) * (0.0025 + Math.min(1, Math.hypot(c.vx || 0, c.vz || 0) / 10) * 0.004) : 0 });
+      if (!shadow && !c.glbOn && c.elite && !c.dead && !c.tamed && c.dist2 < 90 * 90) { const k = 0.16 + Math.sin(G.t * 3 + c.z) * 0.06, rm = this.eliM || (this.eliM = new Float32Array(16)); rm.set(c.mat); for (let q = 0; q < 12; q++) if (q % 4 !== 3) rm[q] *= 1.06; R.drawSkinned(m.mesh, rm, c.rig.mats, { alpha: k, add: true, tint: [0, 0, 0], emit: [1.2, 0.95, 0.35] }); } // v11：エリートの金色のオーラ
+      if (!shadow && !c.glbOn && G.game && (G.game.cmdTgt === c || G.game.tpMark.has('c:' + c.id))) { const k = 0.22 + Math.sin(G.t * 6) * 0.08, rm = this.tgM || (this.tgM = new Float32Array(16)); rm.set(c.mat); for (let q = 0; q < 12; q++) if (q % 4 !== 3) rm[q] *= 1.05; R.drawSkinned(m.mesh, rm, c.rig.mats, { alpha: k, add: true, tint: [0, 0, 0], emit: [0.3, 0.95, 1.2] }); } // v11：照準を合わせた自分の恐竜を水色に光らせる
+      if (radar && !c.glbOn && isThreat(c) && c.dist2 < 70 * 70) { const k = 0.45 + Math.sin(G.t * 5) * 0.15, rm = this.radM || (this.radM = new Float32Array(16)); rm.set(c.mat); const e2 = 1.05; for (let q = 0; q < 12; q++) if (q % 4 !== 3) rm[q] *= e2; R.drawSkinned(m.mesh, rm, c.rig.mats, { alpha: k, add: true, tint: [0, 0, 0], emit: [1.3, 0.08, 0.04] }); }
     }
   }
   roarSnd(c) { const s = sx(c); const sz = s.r * this.scaleOf(c); G.audio && G.audio.play3d && G.audio.play3d('roar', c.x, c.y, c.z, 1, clamp(1.7 / Math.sqrt(sz + 0.3), 0.45, 2.4)); }
@@ -1302,15 +1331,19 @@ export class Creatures {
     A.y = 0; A.bob = 0;
     const root0 = m.bones[0].o[1];
     const down = c.dead || c.ko; A.dn = (A.dn ?? (down ? 1 : 0)) + ((down ? 1 : 0) - (A.dn ?? 0)) * Math.min(1, dt * 3.2);
+    if (!down && A.dn < 0.05) A.rag = null;
     if (A.dn > 0.02 || A.sleep > 0.02) {
-      const isDown = A.dn >= A.sleep, k = isDown ? A.dn * A.dn * (3 - 2 * A.dn) : A.sleep;
+      const isDown = A.dn >= A.sleep; let k = isDown ? A.dn * A.dn * (3 - 2 * A.dn) : A.sleep, rw = 0, rs = 1;
+      // v12.7：倒れる物理：重心が支点を越えると重力で加速して横倒しになり、地面に当たって小さく跳ね返り、首・尾・脚が遅れて揺れて落ち着く（大きいほどゆっくり重々しい）
+      if (isDown && down && M.legs && !M.human) { const Rg = A.rag || (A.rag = this.ragStart(c, A, s, sc)); this.ragStep(c, Rg, s, sc, dt); k = Rg.th / (Math.PI / 2); rw = Rg.wob; rs = Rg.side; } else if (isDown && A.rag) rs = A.rag.side;
       if (shape === 'fish' || shape === 'marine' || shape === 'flyer' || shape === 'spider' || shape === 'scorpion') { if (isDown) { set(0, 0, 0, Math.PI * k); O[1] = -root0 * 0.2 * k; } else { O[1] = -root0 * 0.5 * k; if (M.fwings) for (const [a, b, sd] of M.fwings) { set(a, 0, sd * 0.9 * k, -sd * 0.9 * k); set(b, 0, sd * 1.2 * k, 0); } } }
       else if (M.human) { if (isDown) { R[0] -= 1.5 * k; O[1] = -0.75 * k; } else { set(8, -1.4 * k); set(9, 2.2 * k); set(10, -1.4 * k); set(11, 2.2 * k); O[1] = -0.5 * k; set(1, 0.4 * k); } }
       else if (isDown) {
-        set(0, 0, 0, Math.PI / 2 * k); O[1] = (-root0 + (p.bw || 0.5) * 0.95) * k;
-        for (const L of M.legs || []) { set(L.u, (0.25 + (L.ph ? 0.15 : 0)) * k); set(L.l, 0.3 * k); }
-        if (M.neck) M.neck.forEach(b => set(b, (0.25 / M.neck.length + (c.ko ? Math.sin(T * 0.8) * 0.03 : 0)) * k));
-        if (M.tail) M.tail.forEach((b, i) => set(b, 0, 0.08 * k));
+        set(0, 0, 0, rs * Math.PI / 2 * k); O[1] = (-root0 + (p.bw || 0.5) * 0.95) * Math.min(1, k);
+        (M.legs || []).forEach((L, li) => { const ph = li * 1.7; set(L.u, (0.25 + (L.ph ? 0.15 : 0)) * k + rw * 0.55 * Math.sin(ph + 1), rw * 0.2 * Math.cos(ph)); set(L.l, 0.3 * k + rw * 0.4 * Math.sin(ph + 2.2)); });
+        if (M.neck) M.neck.forEach((b, i) => set(b, (0.25 / M.neck.length + (c.ko ? Math.sin(T * 0.8) * 0.03 : 0)) * k + rw * 0.18, rs * 0.12 * k * (i + 1) / M.neck.length - rw * rs * 0.25));
+        if (M.head != null && c.dead) set(M.head, rw * 0.3, rs * 0.25 * k);
+        if (M.tail) M.tail.forEach((b, i) => set(b, rw * 0.1 * (i + 1) / M.tail.length, (0.08 + rs * 0.07 * i / M.tail.length) * k - rw * rs * 0.35 * (i + 1) / M.tail.length));
         if (M.wings) for (const [a, b, sd] of M.wings) { set(a, 0, 0, sd * 0.4 * k); set(b, 0, 0, sd * 0.3 * k); }
       } else {
         O[1] = (-root0 + (p.bh || 0.5) * 0.9) * k + breath * 0.5;
@@ -1370,9 +1403,23 @@ export class Creatures {
         M.legs.forEach((L, li) => { const o = m.bones[L.u].o, lx = o[0] * sc, lz = o[2] * sc, gh = G.world.groundH(c.x + lx * cy + lz * sy, c.z - lx * sy + lz * cy); dh[li] = gh - (base + lz * Math.sin(pit) + lx * Math.sin(rol)); if (dh[li] < minD) minD = dh[li]; });
         const drop = Math.max(minD, -0.3 * Lg); A.ikDrop = (A.ikDrop || 0) + (drop - (A.ikDrop || 0)) * Math.min(1, dt * 8); O[1] += A.ikDrop / sc * ikW;
         M.legs.forEach((L, li) => { const want = clamp(dh[li] - drop, 0, 0.45 * Lg); ik[li] = (ik[li] || 0) + (want - (ik[li] || 0)) * Math.min(1, dt * 8); const a = Math.acos(clamp(1 - ik[li] / Lg, 0.2, 1)) * ikW; if (a > 0.004) { set(L.u, -a); set(L.l, 2 * a); if (L.f != null) set(L.f, -a); } });
+        // v12.7：足の裏を地面の傾きに合わせる（坂の上り下りで、つま先・かかとが浮いたり沈んだりしない）
+        if (M.biped || M.quad) { const fa = A.fa || (A.fa = []); M.legs.forEach((L, li) => { const o = m.bones[L.u].o, lx = o[0] * sc, lz = o[2] * sc, x = c.x + lx * cy + lz * sy, z = c.z - lx * sy + lz * cy, e = Math.max(0.25, 0.35 * sc);
+          const sl = Math.atan2(G.world.groundH(x + sy * e, z + cy * e) - G.world.groundH(x - sy * e, z - cy * e), 2 * e) - pit; fa[li] = (fa[li] || 0) + (clamp(sl, -0.6, 0.6) - (fa[li] || 0)) * Math.min(1, dt * 6);
+          const st2 = Math.max(0, -Math.sin(A.ph + (M.quad ? L.ph : L.ph))) * (amp > 0.1 ? 1 : 0); const w2 = ikW * (1 - st2 * 0.6); if (L.f != null) set(L.f, -fa[li] * w2); else set(L.l, -fa[li] * 0.35 * w2); }); }
       } else if (A.ikDrop) A.ikDrop = 0;
     }
     A.bob = O[1] * sc;
+    // v12.7：筋肉・脂肪の揺れ：体の上下動・加速・旋回・被弾の勢いで、お腹と脇腹がばねのように遅れて揺れる（大きいほどゆっくり大きく）
+    if ((M.biped || M.quad) && !M.human && (c.dist2 ?? 1e9) < 6400) {
+      const J = A.jg || (A.jg = { y: 0, vy: 0, x: 0, vx: 0, z: 0, vz: 0, yb: O[1], vyb: 0 }), bh = Math.max(0.1, p.bh || 0.5), big = s.h * sc;
+      const vyb = (O[1] - J.yb) / Math.max(dt, 1e-3); const ayb = clamp((vyb - J.vyb) / Math.max(dt, 1e-3), -60, 60); J.yb = O[1]; J.vyb = vyb;
+      const alat = clamp((A.turn || 0) * spd / sc, -30, 30), alon = clamp((A.acc || 0) / sc, -30, 30); if (c.hitT > 0 && !(J.hit > 0)) { J.vy -= 0.6 * bh; J.vx += (Math.random() - 0.5) * 0.8 * bh; } J.hit = c.hitT;
+      const f = 3.4 / Math.sqrt(Math.max(0.6, big * 0.55)), K = (TAU * f) ** 2, D = 2 * 0.2 * TAU * f, n = Math.min(8, Math.ceil(dt / 0.008)), h = dt / n;
+      for (let i = 0; i < n; i++) { J.vy += (-K * J.y - D * J.vy - ayb) * h; J.y += J.vy * h; J.vx += (-K * J.x - D * J.vx - alat * 0.5) * h; J.x += J.vx * h; J.vz += (-K * J.z - D * J.vz - alon * 0.5) * h; J.z += J.vz * h; }
+      J.y = clamp(J.y, -0.09 * bh, 0.09 * bh); J.x = clamp(J.x, -0.07 * bh, 0.07 * bh); J.z = clamp(J.z, -0.07 * bh, 0.07 * bh);
+      c.jigV = c.jigV || new Float32Array(4); c.jigV[0] = J.y * 1.6; c.jigV[1] = J.x * 1.4; c.jigV[2] = J.z; c.jigV[3] = bh;
+    } else if (c.jigV) c.jigV[3] = 0;
     // 尾（旋回時は外へ振れ、遅れてついてくる）
     const aquatic = !!(M.fish || M.marine);
     // v12：尾は旋回に遅れてしなる。低く構えると先だけ小刻みに震え、なぎ払いでは鞭のように振れる。泳ぐときは大きくうねる
@@ -1388,21 +1435,26 @@ export class Creatures {
     const iT = A.idle ? A.idleT : 0, yawn = A.idle === 'yawn' ? Math.sin(clamp(1 - iT / 2.2, 0, 1) * Math.PI) : 0, sniff = A.idle === 'sniff' ? Math.sin(clamp(1 - iT / 1.6, 0, 1) * Math.PI) : 0, shake = A.idle === 'shake' ? Math.sin(iT * 26) * Math.sin(clamp(iT / 0.9, 0, 1) * Math.PI) * 0.35 : 0;
     const scan = A.idle === 'scan' ? Math.sin(clamp(1 - iT / 3.2, 0, 1) * Math.PI) : 0, scanL = A.idle === 'scan' ? Math.sin(clamp(1 - iT / 3.2, 0, 1) * TAU) * 0.9 : 0, sAir = A.idle === 'sniffair' ? Math.sin(clamp(1 - iT / 1.8, 0, 1) * Math.PI) : 0; // v12：あたりを見回す・空気の匂いを嗅ぐ
     // 首・頭（見回し・採食・咆哮・攻撃・注視）
-    let look = Math.sin(T * 0.33 + c.x * 0.1) * 0.35 * (spd < 0.3 ? 1 : 0.15) + Math.sin(T * 1.7 + c.z) * 0.05 * (spd < 0.3 ? 1 : 0);
+    let look = Math.sin(T * 0.33 + c.x * 0.1) * 0.35 * (spd < 0.3 ? 1 : 0.15) + Math.sin(T * 1.7 + c.z) * 0.05 * (spd < 0.3 ? 1 : 0), lookAt = null;
     if (c.target && c.state === 'chase') { const tp = this.targetPos(c.target); if (tp) look = clamp(angDiff(c.ry, Math.atan2(tp.x - c.x, tp.z - c.z)), -0.7, 0.7); }
     else if (c.eating && c.eatAt) look = clamp(angDiff(c.ry, Math.atan2(c.eatAt.x - c.x, c.eatAt.z - c.z)), -0.5, 0.5) * 0.5;
     else if (c.warnOn && G.player && !G.player.dead && Math.hypot(G.player.pos.x - c.x, G.player.pos.z - c.z) < 60) { const pp = G.player.pos, a = angDiff(c.ry, Math.atan2(pp.x - c.x, pp.z - c.z)); if (Math.abs(a) < 1.5) look = clamp(a, -0.7, 0.7); } // 威嚇中は相手をにらむ
     else if (c.rider || c.riddenBy) { let yaw = null; if (c.rider === G.code) yaw = G.input && G.input.I.camYaw; else for (const r of G.remote.values()) if (r.mt === c.id) { yaw = r.vy; break; } if (yaw != null) look = clamp(angDiff(c.ry, yaw), -0.75, 0.75) * 0.85; } // v12：乗っている人の見ている方へ首を向ける
     else if (scanL) look = scanL;
-    else if (G.player && !G.player.dead && spd < 2) { const pp = G.player.pos, d = Math.hypot(pp.x - c.x, pp.z - c.z); if (d < 14 && d > 1.5) { const a = angDiff(c.ry, Math.atan2(pp.x - c.x, pp.z - c.z)); if (Math.abs(a) < 1.6) look = clamp(a, -0.8, 0.8); } }
-    A.look = (A.look ?? look) + (look - (A.look ?? look)) * Math.min(1, dt * 3); look = A.look + shake;
+    else if (G.player && !G.player.dead && spd < 2) { const pp = G.player.pos, d = Math.hypot(pp.x - c.x, pp.z - c.z); if (d < 14 && d > 1.5) { const a = angDiff(c.ry, Math.atan2(pp.x - c.x, pp.z - c.z)); if (Math.abs(a) < 1.6) { look = clamp(a, -0.8, 0.8); lookAt = pp; } } }
+    // v12.7：見ている相手の高さにも首と頭を向ける（崖の上・乗り物の上・足元の小さな相手）。頭が先に向き、首は少し遅れてついてくる
+    let lp = 0; if (!lookAt && c.target && c.state === 'chase') lookAt = this.targetPos(c.target); else if (!lookAt && c.warnOn && G.player && !G.player.dead) lookAt = G.player.pos;
+    if (lookAt && M.head != null) { const hy = c.y + (s.h * sc) * 0.85, ty = (lookAt.y ?? c.y) + (lookAt.c ? sx(lookAt.c).h * this.scaleOf(lookAt.c) * 0.6 : 1.5), dd2 = Math.max(1, Math.hypot(lookAt.x - c.x, lookAt.z - c.z)); lp = clamp(Math.atan2(ty - hy, dd2), -0.55, 0.6); }
+    A.lookP = (A.lookP || 0) + (lp - (A.lookP || 0)) * Math.min(1, dt * 2.5);
+    A.lookF = (A.lookF ?? look) + (look - (A.lookF ?? look)) * Math.min(1, dt * 8);
+    A.look = (A.look ?? look) + (look - (A.look ?? look)) * Math.min(1, dt * 3); const lead = (A.lookF - A.look) * 0.85; look = A.look + shake;
     const gz = A.graze * (p.sauropod ? 1.5 : 1.0) + sniff * 0.6;
     // v12：首→頭の順に動く（旋回では首が先に向き、胴・尾が遅れてついてくる）
     const fr = frill && WP > 0.15 ? frill : 0;
     const neckP = gz * 0.95 - roar * (sky ? 0.85 : 0.2) - yawn * 0.35 + bt * (aK === 2 ? -0.6 : 0.45) + breath - kUp * 0.25 + kSlam * 0.5 + kHorn * 0.45 - kPo * 0.1 - kBr * 0.15 - kClaw * 0.1 + crch * 0.3 - frill * 0.35 + stmp * 0.38 + A.chg * 0.42 + A.eat * 0.95 - tug * 0.5 - scan * 0.18 - sAir * 0.35 - SW * 0.15;
     const neckY = look + A.turn * 0.45 + fr * Math.sin(T * 26) * 0.12 + (A.eat > 0.02 ? Math.sin(T * 13) * 0.18 * tug : 0) - (SW ? Math.sin(T * 2.6 + c.x) * 0.1 * SW : 0);
-    if (M.neck && M.neck.length) { const nn = M.neck.length; for (const b of M.neck) set(b, neckP / nn, neckY / nn); }
-    if (M.head != null && !M.fish) set(M.head, -gz * 0.2 + Math.sin(T * 7) * 0.05 * (A.graze + sniff) - roar * (sky ? 0.45 : 0.05) - yawn * 0.3 + bt * 0.12 - crch * 0.22 + stmp * 0.12 - sAir * 0.3 + Math.sin(T * 12) * 0.03 * sAir + A.chg * 0.1 + kSlam * 0.15 + kHorn * 0.2, look * 0.35 + A.turn * 0.12 + fr * Math.sin(T * 31) * 0.2, shake * 0.5 + roar * Math.sin(T * 17) * 0.05 + kBr * Math.sin(T * 20) * 0.04);
+    if (M.neck && M.neck.length) { const nn = M.neck.length; for (const b of M.neck) set(b, (neckP - A.lookP * 0.65) / nn, neckY / nn); }
+    if (M.head != null && !M.fish) set(M.head, -A.lookP * 0.4 - gz * 0.2 + Math.sin(T * 7) * 0.05 * (A.graze + sniff) - roar * (sky ? 0.45 : 0.05) - yawn * 0.3 + bt * 0.12 - crch * 0.22 + stmp * 0.12 - sAir * 0.3 + Math.sin(T * 12) * 0.03 * sAir + A.chg * 0.1 + kSlam * 0.15 + kHorn * 0.2, look * 0.35 + lead + A.turn * 0.12 + fr * Math.sin(T * 31) * 0.2, shake * 0.5 + roar * Math.sin(T * 17) * 0.05 + kBr * Math.sin(T * 20) * 0.04);
     if (M.jaw != null) set(M.jaw, bt * 0.6 + kBr * 0.95 + kClaw * 0.3 + (aK === 12 ? 0.25 : 0) + roar * 0.85 + yawn * 0.85 + A.graze * Math.max(0, Math.sin(T * 6)) * 0.15 + Math.max(0, breath) * 0.5 + crch * (0.26 + Math.sin(T * 33) * 0.03) + frill * 0.6 + snap * Math.abs(Math.sin(T * 6.5)) * 0.6 + A.eat * Math.max(0, Math.sin(T * 9)) * 0.35 + stmp * 0.1);
     if (M.arms) M.arms.forEach((b, i) => set(b, 0.2 + Math.sin(A.ph + i * Math.PI) * 0.2 * amp + bt * 0.6 + roar * 0.3 + frill * 0.5 + crch * 0.35 + kClaw * 0.5 + (i ? Math.max(0, kSw) : Math.max(0, -kSw)) * 1.1 * kClaw + kSl * 0.9 + kPo * 0.8, (i ? -1 : 1) * kSl * 0.9, (i ? -1 : 1) * (roar * 0.3 + frill * 0.25 + kSl * 0.4)));
     if (M.wings || M.fwings) this.flightAnim(c, m, A, M, s, sc, dt, T, set, O, p, spd); // v9：飛行のアニメーション
@@ -1499,6 +1551,92 @@ export class Creatures {
     for (let k = 0; k < 7; k++) G.fx.p(x + rnd(-0.3, 0.3) * sz, gy + 0.15, z + rnd(-0.3, 0.3) * sz, rnd(-1.6, 1.6), rnd(0.4, 1.3), rnd(-1.6, 1.6), rnd(0.8, 1.4), [0.55, 0.49, 0.41], 0.32, rnd(0.45, 0.8) * (0.5 + sz * 0.3), false, 0.5);
     const pp = G.player.pos, d = Math.hypot(x - pp.x, z - pp.z); if (d < 25) G.game.shake = Math.max(G.game.shake || 0, 0.08 * (1 - d / 25) * Math.min(2, sz));
     if (d < 110 && G.audio && G.audio.play3d) G.audio.play3d('stomp', x, gy, z, Math.min(1.1, 0.5 + sz * 0.2), clamp(1.3 / Math.sqrt(sz), 0.5, 1.3));
+  }
+  drawCr(R, c, m, o) { if (c.glbOn) this.glbRender(R, c, o); else R.drawSkinned(m.mesh, c.mat, c.rig.mats, o); }
+  // ===== v12.7：読み込んだモデル（.glb）：状態に合ったクリップをなめらかに切り替えて再生し、その上から足のIK・首と頭の注視を足す =====
+  glbPrepare(c, gm, dt, dd) {
+    const s = sx(c), sc = this.scaleOf(c), A = c.anim, cfg = gm.cfg; const mx = c.mixer && c.mixer.m === gm ? c.mixer : (c.mixer = new Mixer(gm));
+    const spd = c.spdNow || 0; let want = 'idle', speed = 1, loop = true, fade = 0.3;
+    if (c.dead) { want = 'die'; loop = false; fade = 0.2; } else if (c.ko || c.sleeping) want = 'sleep';
+    else if (c.atkT > 0) { want = 'attack'; loop = false; fade = 0.12; } else if (c.roarT > 0 || (c.warnOn && (c.warnS === 0 || c.warnS === 4))) { want = 'roar'; loop = false; fade = 0.2; }
+    else if (c.eating) want = 'eat'; else if (c.swimming) want = 'swim';
+    else if (spd > s.spd[0] * 1.35) { want = 'run'; speed = spd / (cfg.runSpeed || s.spd[1]); } else if (spd > 0.3) { want = 'walk'; speed = spd / (cfg.walkSpeed || s.spd[0]); }
+    const FB = { run: ['run', 'walk', 'idle'], walk: ['walk', 'idle'], attack: ['attack', 'bite', 'roar', 'idle'], roar: ['roar', 'attack', 'idle'], eat: ['eat', 'idle'], sleep: ['sleep', 'rest', 'idle'], swim: ['swim', 'walk', 'idle'], die: ['die', 'death', 'dead'], idle: ['idle', 'walk'] };
+    let name = null; for (const k of FB[want]) { name = gm.clipName(k); if (name) break; } if (!name && want !== 'die') name = gm.clips.keys().next().value || null;
+    const atkNew = c.atkT > (A.gAtk || 0) + 0.01; A.gAtk = c.atkT; const sp2 = clamp(speed, 0.35, 2.5);
+    if (name) mx.play(name, fade, { loop, speed: sp2, restart: want === 'attack' && atkNew }); if (want === 'walk' || want === 'run') mx.setSpeed(sp2);
+    mx.update(Math.min(dt, 0.1));
+    // 体の行列：地面の傾きに合わせ、モデルの一番下を地面に。死んだ時の倒れるクリップが無ければ、倒れる物理で横倒しにする
+    const H = (gm.bmax[1] - gm.bmin[1]) || 1, fit = (cfg.scale || s.h / H) * sc, noDie = !gm.clipName('die') && !gm.clipName('death'), roll = (c.dead || c.ko) && noDie && A.rag ? A.rag.side * A.rag.th : 0;
+    const M = c.glbMat || (c.glbMat = new Float32Array(16)); m4Compose(M, c.x, c.y + (A.dy || 0), c.z, -(A.pitch || 0), c.ry, (A.sroll || 0) + roll, fit);
+    const ry = (cfg.rotY || 0) * Math.PI / 180; if (ry) { const cs = Math.cos(ry), sn = Math.sin(ry); for (let k = 0; k < 3; k++) { const a = M[k], b = M[8 + k]; M[k] = a * cs - b * sn; M[8 + k] = a * sn + b * cs; } }
+    const oy = -gm.bmin[1] + (cfg.y || 0) / fit; M[12] += M[4] * oy; M[13] += M[5] * oy; M[14] += M[6] * oy;
+    // 足のIK（近くで、地上を歩いている時）
+    if (!gm._legs) gm._legs = (cfg.legs || []).map(L => L.map(nm => gm.node(nm))).filter(L => L.length === 3 && L.every(i => i >= 0));
+    if (gm._legs.length && dd < 3600 && !c.dead && !c.ko && !c.swimming && !c.flying && c.area === 's') {
+      const wp = (p) => [M[0] * p[0] + M[4] * p[1] + M[8] * p[2] + M[12], M[1] * p[0] + M[5] * p[1] + M[9] * p[2] + M[13], M[2] * p[0] + M[6] * p[1] + M[10] * p[2] + M[14]];
+      const ik = A.gik || (A.gik = []); let minD = 0; const feet = gm._legs.map((L, li) => { const f = wp(mx.pos(L[2])), gh = G.world.groundH(f[0], f[2]); ik[li] = (ik[li] ?? 0) + (gh - c.y - (ik[li] ?? 0)) * Math.min(1, dt * 10); if (ik[li] < minD) minD = ik[li]; return f; });
+      const a0 = mx.pos(gm._legs[0][0]), b0 = mx.pos(gm._legs[0][1]), c0 = mx.pos(gm._legs[0][2]), Lg = (Math.hypot(a0[0] - b0[0], a0[1] - b0[1], a0[2] - b0[2]) + Math.hypot(b0[0] - c0[0], b0[1] - c0[1], b0[2] - c0[2])) * fit;
+      const drop = Math.max(minD, -0.35 * Lg); M[13] += drop; const inv = this._gInv || (this._gInv = new Float32Array(16)); m4Invert(inv, M);
+      gm._legs.forEach((L, li) => { const f = feet[li], ty = f[1] + Math.min(0.45 * Lg, ik[li] - drop) + drop; const t = [f[0], ty, f[2]];
+        const tm = [inv[0] * t[0] + inv[4] * t[1] + inv[8] * t[2] + inv[12], inv[1] * t[0] + inv[5] * t[1] + inv[9] * t[2] + inv[13], inv[2] * t[0] + inv[6] * t[1] + inv[10] * t[2] + inv[14]]; twoBoneIK(mx, L[0], L[1], L[2], tm); });
+    }
+    // 首と頭を見ている相手へ（左右と上下。首に少しずつ、頭に残りを）
+    if (gm._head == null) { gm._head = gm.node(cfg.head || ['Head', 'head']); if (gm._head < 0) for (const [k, v] of gm.byName) if (/head/i.test(k) && !/end|top|nub/i.test(k)) { gm._head = v; break; }
+      gm._neck = (cfg.neck || []).map(n => gm.node(n)).filter(i => i >= 0); if (!gm._neck.length) for (const [k, v] of gm.byName) if (/neck/i.test(k) && !/end|nub/i.test(k) && gm._neck.length < 3) gm._neck.push(v); gm._neck.sort((a, b) => gm.order.indexOf(a) - gm.order.indexOf(b)); }
+    const yaw = clamp(A.look || 0, -1, 1), pit = A.lookP || 0; if (!c.dead && !c.ko && gm._head >= 0 && (Math.abs(yaw) > 0.01 || Math.abs(pit) > 0.01)) {
+      const rx = Math.cos(-ry), rz = -Math.sin(-ry), nn = gm._neck.length; const turn = (i, k) => { const q1 = qAxis(0, 1, 0, yaw * k), q2 = qAxis(rx, 0, rz, -pit * k); const q = new Float32Array(4); const a = q1, b = q2; q[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1]; q[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0]; q[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3]; q[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]; mx.addGlobalRot(i, q); mx.globals(); };
+      for (const i of gm._neck) turn(i, 0.6 / nn); turn(gm._head, nn ? 0.4 : 1); }
+    mx.jointMatrices(); c.glbOn = true;
+  }
+  glbRender(R, c, o) {
+    const mx = c.mixer, gm = mx && mx.m; if (!gm || !c.glbMat) return; const tmp = this._gm || (this._gm = new Float32Array(16));
+    for (const P of gm.prims) { let model = c.glbMat; if (!P.skinned) { m4Mul(tmp, c.glbMat, mx.glob.subarray(P.node * 16, P.node * 16 + 16)); model = tmp; } R.drawGLB(P, model, mx.J, gm.joints.length, gm, o); }
+  }
+  // ===== v12.7：倒れる物理（ラグドールの代わりの軽い剛体計算） =====
+  ragStart(c, A, s, sc) {
+    // 倒れる向き：近くの攻撃者（自分・仲間）から遠ざかる側へ。いなければ斜面の下側、それもなければ個体ごとに決まった側
+    let side = hid(c.id) & 1 ? 1 : -1; const P = G.player && !G.player.dead ? G.player.pos : null;
+    if (P && Math.hypot(P.x - c.x, P.z - c.z) < 40) { const rx = Math.cos(c.ry), rz = -Math.sin(c.ry); side = (P.x - c.x) * rx + (P.z - c.z) * rz > 0 ? 1 : -1; }
+    else if (Math.abs(A.sroll || 0) > 0.04) side = A.sroll > 0 ? -1 : 1;
+    return { th: (A.dn || 0) > 0.5 ? Math.PI / 2 : 0.03, w: 0.25 + Math.random() * 0.2, side, wob: 0, wobT: 9, hit: (A.dn || 0) > 0.5, imp: (A.dn || 0) > 0.5, bounce: 0 };
+  }
+  ragStep(c, Rg, s, sc, dt) {
+    const H = Math.max(0.5, s.h * sc), g = 9.8 / (H * 0.75); dt = Math.min(dt, 0.05);
+    if (!Rg.hit) { // 倒れはじめはゆっくり、傾くほど速く（倒立振子）
+      for (let i = 0; i < 4; i++) { const h = dt / 4; Rg.w += g * Math.sin(Rg.th + 0.12) * h; Rg.th += Rg.w * h;
+        if (Rg.th >= Math.PI / 2) { Rg.th = Math.PI / 2; Rg.w = -Rg.w * (Rg.bounce ? 0.12 : 0.26); Rg.bounce++; Rg.wobT = 0;
+          if (!Rg.imp) { Rg.imp = true; this.fallImpact(c, s, sc); }
+          if (Math.abs(Rg.w) < 0.35 || Rg.bounce > 2) { Rg.hit = true; Rg.w = 0; break; } } }
+    } else Rg.th += (Math.PI / 2 - Rg.th) * Math.min(1, dt * 6);
+    Rg.wobT += dt; const f = 9 / Math.sqrt(H); Rg.wob = Rg.wobT < 2.5 ? Math.exp(-Rg.wobT * 3.2) * Math.sin(Rg.wobT * f) : 0;
+  }
+  fallImpact(c, s, sc) { // 地面に当たった瞬間：体の長さに沿って土ぼこり・地響き・音
+    const sz = s.r * sc; if (!G.player || (c.dist2 ?? 1e9) > 140 * 140) return; const fx = Math.sin(c.ry), fz = Math.cos(c.ry), gy = G.world.groundH(c.x, c.z);
+    const n = Math.min(26, 6 + sz * 6); for (let k = 0; k < n; k++) { const t = rnd(-1, 1) * sz; G.fx.p(c.x + fx * t + rnd(-0.5, 0.5) * sz * 0.5, gy + 0.2, c.z + fz * t + rnd(-0.5, 0.5) * sz * 0.5, rnd(-1.8, 1.8), rnd(0.5, 1.8), rnd(-1.8, 1.8), rnd(1.0, 2.0), [0.53, 0.48, 0.41], 0.35, rnd(0.5, 1.1) * (0.5 + sz * 0.35), false, 0.45); }
+    const d = Math.sqrt(c.dist2 || 0); if (sz > 0.9 && d < 60) G.game.shake = Math.max(G.game.shake || 0, Math.min(0.6, sz * 0.14) * (1 - d / 60));
+    if (G.audio && G.audio.play3d) G.audio.play3d('stomp', c.x, gy, c.z, Math.min(1.3, 0.55 + sz * 0.2), clamp(1.1 / Math.sqrt(sz + 0.2), 0.35, 1.2));
+  }
+  // ===== v12.7：尾の当たり判定：木・岩に当たると曲がって避け、地面にめり込まないよう持ち上がる。勢いよく当たった木は揺れる =====
+  tailCollide(c, m, dt) {
+    const M = m.meta.map || {}, T = M.tail; if (!T || !T.length || c.flying || c.swimming || c.area !== 's') return;
+    const A = c.anim, rig = c.rig, W = G.world, sc = this.scaleOf(c), s = sx(c), n = T.length, mt = c.mat, mats = rig.mats;
+    const tp = A.tailP || (A.tailP = new Float32Array(n * 2)), wy = A.tailW || (A.tailW = new Float32Array(n * 2)); wy.fill(0);
+    const wp = (b, out) => { const o = b * 16, x = mats[o + 12], y = mats[o + 13], z = mats[o + 14]; out[0] = mt[0] * x + mt[4] * y + mt[8] * z + mt[12]; out[1] = mt[1] * x + mt[5] * y + mt[9] * z + mt[13]; out[2] = mt[2] * x + mt[6] * y + mt[10] * z + mt[14]; return out; };
+    const P0 = this._tp0 || (this._tp0 = [0, 0, 0]), P1 = this._tp1 || (this._tp1 = [0, 0, 0]);
+    wp(T[0], P0); const reach = Math.hypot(P0[0] - c.x, P0[2] - c.z) + (m.p.tl || 0.3) * sc * 1.4 + 1;
+    const obs = W.nodesNear(c.x, c.z, reach + 2.5); const busy = obs.length || tp.some(v => Math.abs(v) > 0.005); if (!busy && !(A.pitch < -0.12)) return;
+    const negX = [-Math.cos(c.ry), 0, Math.sin(c.ry)], whip = Math.abs(A.turn || 0) > 1.2 || (c.atkK === 1 && c.atkT > 0);
+    for (let i = 0; i < n; i++) {
+      const b = T[i]; wp(b, P0); if (i + 1 < n) wp(T[i + 1], P1); else { const o = b * 16, L = Math.hypot(...m.bones[b].o) * sc || 0.3; P1[0] = P0[0] - (mt[0] * mats[o + 8] + mt[4] * mats[o + 9] + mt[8] * mats[o + 10]) * L / sc; P1[1] = P0[1] - (mt[1] * mats[o + 8] + mt[5] * mats[o + 9] + mt[9] * mats[o + 10]) * L / sc; P1[2] = P0[2] - (mt[2] * mats[o + 8] + mt[6] * mats[o + 9] + mt[10] * mats[o + 10]) * L / sc; }
+      const seg = Math.max(0.15, Math.hypot(P1[0] - P0[0], P1[2] - P0[2])), tr = Math.max(0.06, (m.p.bw || s.r * 0.4) * sc * 0.35 * (1 - i / n * 0.65));
+      for (const o of obs) { const nr = NODE[o.t].r * o.s; if (nr <= 0 || P1[1] > o.y + NODE[o.t].h * o.s * 2) continue; const dx = P1[0] - o.x, dz = P1[2] - o.z, d = Math.hypot(dx, dz), mn = nr + tr; if (d >= mn) continue;
+        const sgn = (dx * negX[0] + dz * negX[2]) >= 0 ? 1 : -1; wy[i * 2] += sgn * Math.min(0.9, (mn - d) / seg * 1.1);
+        if (whip && !(o.shkT > G.t) && NODE[o.t].kind === 'tree') { o.shkT = G.t + 1.2; W.shakeNode && W.shakeNode(o, -dx, -dz, 0.04 + Math.min(0.08, s.r * sc * 0.03)); } }
+      const gh = W.groundH(P1[0], P1[2]); if (P1[1] < gh + tr * 0.8) wy[i * 2 + 1] = Math.min(0.8, (gh + tr * 0.8 - P1[1]) / seg);
+    }
+    let any = false; for (let i = 0; i < n * 2; i++) { const w = clamp(wy[i], -0.9, 0.9); tp[i] += (w - tp[i]) * Math.min(1, dt * (Math.abs(w) > Math.abs(tp[i]) ? 14 : 3.5)); if (Math.abs(tp[i]) > 0.002) any = true; }
+    if (!any) return; const R = rig.rot; for (let i = 0; i < n; i++) { R[T[i] * 3 + 1] += tp[i * 2]; R[T[i] * 3] += tp[i * 2 + 1]; } rig.compute();
   }
   stomp(c) {
     if (!G.player || c.flying || c.swimming) return;

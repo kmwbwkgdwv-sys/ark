@@ -9,7 +9,7 @@ import { G } from './state.js';
 const S = 96; let R = null, cv = null, c2 = null, ok = true;
 const cache = new Map(), queue = [], queued = new Set();
 // 作ったアイコンは端末に保存（IndexedDB）。次回からは一瞬で表示。モデルを変えたら ICON_VER を上げる
-const ICON_VER = 'v7a'; let db = null;
+const ICON_VER = 'v12.6'; let db = null; // v12.6：PBR の光で撮り直す
 try {
   const rq = indexedDB.open('primal-icons', 1);
   rq.onupgradeneeded = () => rq.result.createObjectStore('i');
@@ -32,7 +32,7 @@ function init() {
 function render(id) {
   const it = ITEMS[id]; const g = withDetail(1.4, () => buildItemModel(id)); if (!g || !g.vcount) return null;
   // 細長い道具・武器は画面の対角線に沿うように傾けて大きく見せる
-  if (it.mdl) { const rz = { pick: -Math.PI / 2, pickm: -Math.PI / 2 }[it.mdl]; if (rz) { const c = Math.cos(rz), sn = Math.sin(rz); for (const arr of [g.p, g.n]) for (let i = 0; i < g.vcount; i++) { const x = arr[i * 3], y = arr[i * 3 + 1]; arr[i * 3] = x * c - y * sn; arr[i * 3 + 1] = x * sn + y * c; } } }
+  if (it.mdl) { const rz = { pick: -Math.PI / 2, pickm: -Math.PI / 2, climbp: -Math.PI / 2 }[it.mdl]; if (rz) { const c = Math.cos(rz), sn = Math.sin(rz); for (const arr of [g.p, g.n]) for (let i = 0; i < g.vcount; i++) { const x = arr[i * 3], y = arr[i * 3 + 1]; arr[i * 3] = x * c - y * sn; arr[i * 3 + 1] = x * sn + y * c; } } }
   if (it.mdl) { const a = -0.78, c0 = Math.cos(a), s0 = Math.sin(a); for (const arr of [g.p, g.n]) for (let i = 0; i < g.vcount; i++) { const y = arr[i * 3 + 1], z = arr[i * 3 + 2]; arr[i * 3 + 1] = y * c0 - z * s0; arr[i * 3 + 2] = y * s0 + z * c0; } }
   const b = geoBounds(g), mesh = R.mesh(g), fov = 0.5;
   let d = it.mdl ? [1, 0.12, -0.3] : it.cat === 'struct' ? [0.8, 0.62, 1.0] : it.cat === 'armor' ? [0.35, 0.3, 1] : [0.62, 0.78, 0.9]; const l = Math.hypot(...d); d = d.map(v => v / l);

@@ -80,7 +80,7 @@ export class TitleScene {
     const clear = (x, z) => Math.hypot(x, z) < 16 || (z > 4 && z < 48 && Math.abs(x) < 11 + Math.max(0, z - 16) * 0.25) || (z < -18 && z > -150 && Math.abs(x - 10 - (-z - 18) * 0.06) < 9 + (-z) * 0.06); // 神殿・カメラの通り道・オベリスクへの見通し
     const pts = (n, rMin, rMax, ok = () => true) => { const out = []; for (let k = 0; k < n * 6 && out.length < n; k++) { const a = rng() * Math.PI * 2, d = rMin + Math.sqrt(rng()) * (rMax - rMin), x = Math.sin(a) * d, z = Math.cos(a) * d; if (clear(x, z) || !ok(x, z)) continue; out.push({ x, z, y: H(x, z) - 0.1, ry: rng() * 6.28, s: 0.85 + rng() * 0.5 }); } return out; };
     this.trees = [];
-    withDetail(this.touch ? 0.8 : 1, () => {
+    Geo.folCards = !!R.folOn; withDetail(this.touch ? 0.8 : 1, () => {
       const k = this.touch ? 0.65 : 1, N = (n) => Math.round(n * k);
       this.trees.push(inst(buildNode('redwood'), pts(N(34), 26, 160), 1));
       this.trees.push(inst(buildNode('oak'), pts(N(46), 15, 130), 1));

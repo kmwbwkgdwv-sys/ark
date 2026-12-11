@@ -2,6 +2,7 @@
 import { Geo, noise3, MAT, M } from './engine/geom.js';
 import { mulberry32 } from './engine/math.js';
 import { shade } from './creatureModels.js';
+import { buildTree, TREE_P } from './treeGen.js';
 
 const PI = Math.PI, H = PI / 2;
 const arc = (n, f) => Array.from({ length: n }, (_, i) => f(i / (n - 1), i));
@@ -57,7 +58,8 @@ function tintTop(g, v0, col, thr = 0.55, amt = 0.75, sc = 1.3) {
   }
 }
 
-export function buildNode(type) {
+export function buildNode(type, variant = 0) {
+  if (Geo.folCards && (TREE_P[type] || type === 'palm')) return buildTree(type, variant); // v12.7：枝分かれから自動生成した木（葉の画像が使えない時は以前の形）
   const g = new Geo();
   switch (type) {
     case 'oak': { trunk(g, 4.2, 0.4, 0.22, 0x6a4a2e, 0.35, 3); for (let k = 0; k < 4; k++) { const a = k * 1.7; g.tube([[0, 3.0, 0], [Math.cos(a) * 1.2, 4.0, Math.sin(a) * 1.2], [Math.cos(a) * 1.9, 4.6, Math.sin(a) * 1.9]], [0.16, 0.1, 0.05], 0x5a3e26, null, 0, 5); } canopyBlob(g, 0, 5.0, 0, 2.6, LEAF, 11, 9); break; }

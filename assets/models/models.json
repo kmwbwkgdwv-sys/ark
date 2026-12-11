@@ -1,0 +1,13 @@
+{
+  "_説明": "このフォルダに .glb（glTF 2.0 のバイナリ）を置いて、下のように「恐竜の種類の名前」: { 設定 } を書くと、手作りのモデルの代わりにそのモデルで表示されます。種類の名前は js/data/species.js の英語の名前（rex・raptor・trike など）です。",
+  "_設定の意味": "file＝ファイル名／off＝true で使わない／scale＝大きさ（0 なら恐竜の背の高さに自動で合わせる）／rotY＝向きの補正（度。モデルが +Z を向いていれば 0）／y＝高さの補正（m）／walkSpeed・runSpeed＝そのクリップが1倍速の時の歩く・走る速さ（m/秒。速さに合わせて再生速度が変わる）",
+  "_クリップ": "clips：ゲームの動き（idle 待機・walk 歩く・run 走る・roar 吠える・attack 噛みつく・eat 食べる・sleep 眠る・swim 泳ぐ・die 倒れる）と、.glb の中のアニメーション名の対応。書かなければ名前の一部（walk・run など）で自動で探します。無い動きは近いもので代わりに再生します。",
+  "_骨": "head・neck：相手の方へ向ける頭と首の骨の名前／legs：足のIK（地面に足の裏を合わせる）に使う [太もも, すね, 足首] の骨の名前（足の数だけ）",
+  "_注意": "Draco 圧縮・KTX2 画像の .glb には対応していません（Blender で書き出す時に圧縮を切ってください）。売っているモデルを使う時は、公開した場所からファイルをダウンロードできてしまうので、ライセンスで許されているか確かめてください。",
+  "_例": {
+    "file": "rex.glb", "off": true, "scale": 0, "rotY": 0, "y": 0, "walkSpeed": 3.0, "runSpeed": 9.0,
+    "clips": { "idle": "Idle", "walk": "Walk", "run": "Run", "roar": "Roar", "attack": "Bite", "eat": "Eat", "sleep": "Sleep", "swim": "Swim", "die": "Death" },
+    "head": "Head", "neck": ["Neck1", "Neck2"],
+    "legs": [["Thigh_L", "Calf_L", "Foot_L"], ["Thigh_R", "Calf_R", "Foot_R"]]
+  }
+}

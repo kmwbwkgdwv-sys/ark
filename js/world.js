@@ -3,6 +3,7 @@ import { makeNoise } from './engine/noise.js';
 import { Geo, noise3, MAT, M } from './engine/geom.js';
 import { clamp, smooth, mulberry32, m4Compose, hexToRgb, lerp } from './engine/math.js';
 import { buildNode, buildMisc, buildLandmark } from './models.js';
+import { TREE_VAR } from './treeGen.js';
 import { NOTES } from './data/notes.js';
 import { genCaveLayout, buildCaveGeo, buildCaveGeoGen, caveFloor, caveWater, caveCeil, caveCell, CF, STEP, NARROW_R, THEME_N, CAVE_THEME } from './caveGen.js';
 import { G } from './state.js';
@@ -424,8 +425,17 @@ export class World {
     for (const n of nodes) { const key = Math.floor(n.x / G) + ',' + Math.floor(n.z / G); if (!this.ngrid.has(key)) this.ngrid.set(key, []); this.ngrid.get(key).push(n); }
     this.NG = G;
   }
+  // v12.7：木の揺れ（叩かれる・大きな恐竜が押し分ける・尾が当たる）：押された向きにしなって、減衰しながら何度か揺れ戻す
+  shakeNode(n, dx, dz, k) { if (!n || n.dead || NODE[n.t].kind !== 'tree') return; const l = Math.hypot(dx, dz) || 1; n.shk = { t0: G.t, dx: dx / l, dz: dz / l, k: Math.min(0.16, k) }; (this.shaking || (this.shaking = new Set())).add(n); }
+  shakeTick() {
+    if (!this.shaking || !this.shaking.size) return;
+    for (const n of this.shaking) { const age = G.t - n.shk.t0; if (age > 4 || n.dead) { n.tilt = null; n.shk = null; this.shaking.delete(n); this.setNodeMatrix(n); continue; }
+      const H = Math.max(2, NODE[n.t].h * n.s), a = n.shk.k * Math.exp(-age * 1.6) * Math.cos(age * 7 / Math.sqrt(H / 5)), phi = Math.atan2(n.shk.dx, n.shk.dz) - n.ry;
+      n.tilt = [a * Math.cos(phi), -a * Math.sin(phi)]; this.setNodeMatrix(n); }
+  }
   damageNode(n, amt = 1) {
     if (n.dead) return; n.left = (n.left ?? NODE[n.t].hits) - amt;
+    if (NODE[n.t].kind === 'tree' && G.player) { const p = G.player.pos, d = Math.hypot(n.x - p.x, n.z - p.z); this.shakeNode(n, d < 12 ? n.x - p.x : Math.random() - 0.5, d < 12 ? n.z - p.z : Math.random() - 0.5, 0.035); }
     if (n.left <= 0) { this.killNode(n, G.game ? G.game.now() + 600000 : Date.now() + 600000); G.game && G.game.netNodeDead(n); }
   }
   killNode(n, until) { n.dead = 1; n.resp = until; n.left = NODE[n.t].hits; this.setNodeMatrix(n); }
@@ -664,13 +674,15 @@ export class World {
     // スカート（島の外側の海底）
     const sk = new Geo(); const s = 5000; sk.box(s * 2, 1, s * 2, 0x203848, { y: -42 }); this.skirt = R.mesh(sk);
     // ノードのインスタンス
-    Geo.detail = 1; this.nodeGeo = {}; for (const t of Object.keys(NODE)) this.nodeGeo[t] = buildNode(t);
+    // v12.7：木は枝ぶりの違うものを数種類ずつ作り、場所で選ぶ（同じ形の木が並ばない）
+    Geo.folCards = !!R.folOn; const nv = (t) => Geo.folCards ? (TREE_VAR[t] || 1) : 1; for (const n of this.nodes) { const k = nv(n.t); n.vk = n.t + '~' + (k > 1 ? (Math.abs(Math.floor(n.x * 7.31 + n.z * 13.7)) % k) : 0); }
+    Geo.detail = 1; this.nodeGeo = {}; for (const t of Object.keys(NODE)) for (let v = 0; v < nv(t); v++) this.nodeGeo[t + '~' + v] = buildNode(t, v);
     const D = G.detail || {}; this.nearInst = {}; this.nearR = D.near || 0; this.nearSet = new Set(); this.nearPos = { x: 1e9, z: 1e9 };
-    if (this.nearR) { Geo.detail = D.hi; for (const t of Object.keys(NODE)) { const I = R.inst(buildNode(t), 64); I.t = t; I.wind = NODE[t].kind === 'tree' ? 1 : 0; this.nearInst[t] = I; } Geo.detail = 1; }
+    if (this.nearR) { Geo.detail = D.hi; for (const t of Object.keys(NODE)) for (let v = 0; v < nv(t); v++) { const I = R.inst(buildNode(t, v), 64); I.t = t; I.wind = NODE[t].kind === 'tree' ? 1 : 0; this.nearInst[t + '~' + v] = I; } Geo.detail = 1; }
     const NC = 12, ncs = HALF * 2 / NC; this.ninst = []; const byKey = new Map();
-    for (const n of this.nodes) { const k = n.t + '|' + Math.floor((n.x + HALF) / ncs) + '|' + Math.floor((n.z + HALF) / ncs); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(n); }
+    for (const n of this.nodes) { const k = n.vk + '|' + Math.floor((n.x + HALF) / ncs) + '|' + Math.floor((n.z + HALF) / ncs); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(n); }
     for (const [k, list] of byKey) {
-      const [t, gx, gz] = k.split('|'); const I = R.inst(this.nodeGeo[t], list.length); I.count = list.length;
+      const [vk, gx, gz] = k.split('|'), t = vk.split('~')[0]; const I = R.inst(this.nodeGeo[vk], list.length); I.count = list.length;
       I.cx = -HALF + (+gx + 0.5) * ncs; I.cz = -HALF + (+gz + 0.5) * ncs; I.cy = 40; I.r = ncs * 0.75 + 30; I.t = t; I.wind = NODE[t].kind === 'tree' ? 1 : 0;
       if (list[0].cave != null) { I.cave = list[0].cave; I.cy = list[0].y; I.r = ncs * 0.75 + 60; } // v12.5：洞窟の中の資源
       list.forEach((n, i) => { n.inst = I; n.ii = i; this.setNodeMatrix(n, false); });
@@ -699,7 +711,7 @@ export class World {
   setNodeMatrix(n, upload = true) {
     const I = n.inst; if (!I) return; const m = I.data.subarray(n.ii * 16, n.ii * 16 + 16);
     const hide = n.dead || n.near; if (n.near || this.nearSet && this.nearSet.has(n)) this.nearDirty = true;
-    const s = hide ? 0.0001 : n.s; m4Compose(m, n.x, n.y - (hide ? 50 : 0.1), n.z, 0, n.ry, 0, s);
+    const s = hide ? 0.0001 : n.s, tl = n.tilt; m4Compose(m, n.x, n.y - (hide ? 50 : 0.1), n.z, tl ? tl[0] : 0, n.ry, tl ? tl[1] : 0, s);
     if (upload && this.R) this.R.instUpdateOne(I, n.ii);
   }
   // 近くの資源だけ高精細モデルで描く
@@ -712,7 +724,7 @@ export class World {
     for (const n of nw) if (!old.has(n)) { n.near = true; this.setNodeMatrix(n); }
     this.nearDirty = false;
     const cnt = {}; for (const t in this.nearInst) cnt[t] = 0;
-    for (const n of nw) { const I = this.nearInst[n.t]; if (!I) continue; if (cnt[n.t] >= I.max) this.R.instResize(I, I.max * 2); m4Compose(I.data.subarray(cnt[n.t] * 16, cnt[n.t] * 16 + 16), n.x, n.y - 0.1, n.z, 0, n.ry, 0, n.s); cnt[n.t]++; }
+    for (const n of nw) { const vk = n.vk || n.t + '~0', I = this.nearInst[vk]; if (!I) continue; if (cnt[vk] >= I.max) this.R.instResize(I, I.max * 2); const tl = n.tilt; m4Compose(I.data.subarray(cnt[vk] * 16, cnt[vk] * 16 + 16), n.x, n.y - 0.1, n.z, tl ? tl[0] : 0, n.ry, tl ? tl[1] : 0, n.s); cnt[vk]++; }
     for (const t in this.nearInst) { const I = this.nearInst[t]; I.count = cnt[t]; I.dirty = true; }
   }
   // ---- 断崖：急斜面に地層の重なった角ばった岩棚・岩塊を張り付け、崖の足元にはガレ場（崩れた岩と土砂）を置く ----

@@ -85,7 +85,7 @@ tool('rifle', { n: 'ロングネックライフル', ic: '🔭', cat: 'ranged', 
 tool('ar', { n: '突撃銃', ic: '🔫', cat: 'ranged', ammo: ['bullet_a'], dmg: 1, rng: 260, cd: 0.11, dur: 600, mdl: 'ar', mag: 30, gun: true, auto: true, w: 6 });
 tool('bola', { n: 'ボーラ', ic: '🪀', cat: 'throw', st: 10, dmg: 2, rng: 30, cd: 1.2, dur: 1, mdl: 'bola', bola: true, w: 1 });
 // v11：新しい道具・武器（スコープ・GPS・ショットガン・ロケットランチャー・C4・TEKライフル・クライオポッド）
-tool('climbpick', { n: 'クライミングピック', ic: '⛏️', cat: 'gadget', climb: true, dur: 9999, mdl: 'pickm', w: 2, desc: '持ち物にあると、洞窟の崖（岩棚）に向かって進みながらジャンプ長押しでよじ登れる（スタミナを使う）' }); // v12.5
+tool('climbpick', { n: 'クライミングピック', ic: '⛏️', cat: 'gadget', climb: true, dur: 9999, mdl: 'climbp', w: 2, desc: '持ち物にあると、洞窟の崖（岩棚）に向かって進みながらジャンプ長押しでよじ登れる（スタミナを使う）' }); // v12.5
 tool('spyglass', { n: '望遠鏡', ic: '🔭', cat: 'optic', zoom: 4, orng: 300, dur: 400, mdl: 'spyglass', w: 0.5, desc: '持って攻撃ボタンでのぞく（もう一度で戻る）。300m先の生き物の種類・性別・レベル・体力・気絶値がわかる' });
 tool('binoc', { n: '双眼鏡', ic: '', cat: 'optic', zoom: 7, orng: 500, dur: 600, mdl: 'binoc', w: 0.8, desc: '望遠鏡より遠くまで（500m）・大きく見える。生き物の種類・性別・レベル・体力・気絶値がわかる' });
 tool('gps', { n: 'GPS', ic: '🛰️', cat: 'gadget', gps: true, dur: 9999, mdl: 'gps', w: 0.3, desc: '持ち物にあると、画面に現在地の座標と方角が出る。地図にも正確な位置と座標が出る' });

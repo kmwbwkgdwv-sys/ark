@@ -66,6 +66,7 @@ export class Geo {
     }
     this.p.push(px, py, pz); this.n.push(nx, ny, nz); this.c.push(col[0], col[1], col[2], this.fol && col[3] <= 0 ? -0.5 : col[3]); this.b.push(raw ? bone : (bone || 0) * 2 + this.pat);
     if (this.fq) this.fq.push(this._fu || 0, this._fv || 0); // v10：羽の座標（羽軸に沿った位置＋1、左右の位置）
+    if (this.uv) this.uv.push(this._u || 0, this._v || 0, this._l || 0); // v12.7：葉の板の画像の座標（u, v, 画像の番号＋1）
     return this.vcount - 1;
   }
   box(w, h, d, color, t, bone = 0, emit = 0) {
@@ -166,9 +167,10 @@ export class Geo {
     for (let k = 0; k < g.vcount; k++) {
       const col = [g.c[k * 4], g.c[k * 4 + 1], g.c[k * 4 + 2], g.c[k * 4 + 3]], raw = g.b[k];
       if (g.fq && !this.fq) this.fq = new Array(this.vcount * 2).fill(0); if (this.fq) { this._fu = g.fq ? g.fq[k * 2] : 0; this._fv = g.fq ? g.fq[k * 2 + 1] : 0; }
+      if (g.uv && !this.uv) this.uv = new Array(this.vcount * 3).fill(0); if (this.uv) { this._u = g.uv ? g.uv[k * 3] : 0; this._v = g.uv ? g.uv[k * 3 + 1] : 0; this._l = g.uv ? g.uv[k * 3 + 2] : 0; }
       this._push(g.p[k * 3], g.p[k * 3 + 1], g.p[k * 3 + 2], g.n[k * 3], g.n[k * 3 + 1], g.n[k * 3 + 2], col, boneOverride != null ? boneOverride * 2 + (raw % 2) : raw, m, true);
     }
-    this._fu = 0; this._fv = 0; for (const ix of g.i) this.i.push(ix + s);
+    this._fu = 0; this._fv = 0; this._u = this._v = this._l = 0; for (const ix of g.i) this.i.push(ix + s);
     return this;
   }
   bounds() {

@@ -10,6 +10,7 @@ import { Build, partOf, structName, CONTAINER, boxesOf } from './building.js';
 import { FX } from './fx.js';
 import { Rig, humanBones, buildPlayer, buildHeld, buildMisc } from './models.js';
 import { SPECIES, calcStats } from './data/species.js';
+import { loadModels } from './glb.js';
 import { ITEMS, item, ENGRAMS } from './data/items.js';
 import { NOTES } from './data/notes.js';
 import { Decor } from './decor.js';
@@ -48,10 +49,11 @@ export class Game {
     if (lite) { this.shCfg = [0, 0]; this.grassR = 0; }
     // v7.1：スマホは恐竜の分割数と毛・羽の本数を控えめに（モデル作りの待ちで固まる・メモリ不足で落ちるのを防ぐ）
     if (G.input && G.input.touch) { G.detail.cr = Math.min(G.detail.cr, 1.3); furCoat.k = 0.6; }
-    this.R = G.R = new Renderer(canvas, { pixelRatio: Math.min(devicePixelRatio || 1, lite ? 0.62 : q >= 2 ? 1.6 : q === 0 ? 0.8 : 1.15), shadow: this.shCfg[0], aa: !lite });
+    this.R = G.R = new Renderer(canvas, { pixelRatio: Math.min(devicePixelRatio || 1, lite ? 0.62 : q >= 2 ? 1.6 : q === 0 ? 0.8 : 1.15), shadow: this.shCfg[0], aa: !lite, terrTex: lite ? 0 : q === 0 ? 256 : 512, folTex: lite || q === 0 ? 256 : 512, refr: !lite && q >= 1 }); // v12.6：地面のテクスチャの大きさ
     this.world = G.world = new World(); this.world.buildMeshes(this.R);
     G.decor = new Decor(this.R); G.weather = new Weather(); G.life = new Life(this.R); this.shake = 0; this.R.skinDetail = q >= 1; this.maxPR = this.R.pixelRatio; this.adaptive = !/debug/.test(location.search);
     G.cr = new Creatures(); G.build = new Build(); G.fx = new FX(); G.pins = new Pins(); // v9：スポットピン
+    G.glb = new Map(); loadModels(this.R).then(m => { G.glb = m; }).catch(() => { }); // v12.7：assets/models の .glb（あれば）
     this.mat = m4(); this.mat2 = m4(); this.camDist = 4.2; this.fp = G.settings.fpv !== false; this.target = null; this.night = 0; this.saveT = 4; this.netSaveT = 8; this.netT = 0; this.snapT = 0; this.metaT = 0; this.supplyT = 240; this.lastTime = 0; this.arts = {}; this.boss = null; this.tmT = 0; this.crateT = 30;
     this.pRig = new Rig(humanBones()); this.pModel = null; this.heldMesh = {}; this.remoteModels = new Map(); this.viewDist = G.settings.lite ? 210 : [260, 380, 520][G.settings.quality] || 380;
     this.farDist = G.settings.lite ? 430 : [620, 860, 1150][G.settings.quality] || 860; // 地形・遠景の描画距離（広い島を見渡せるように）
@@ -717,7 +719,16 @@ export class Game {
     if (G.isHost) G.weather.hostTick(dt);
     G.weather.update(dt); G.life.update(dt);
     G.decor.update(p.pos.x, p.pos.z, p.zone ? 0 : this.grassR);
-    this.world.updateNear(p.pos.x, p.pos.z); // v12.5.1：洞窟の中の資源も近くは高精細で
+    this.rippleTick(dt);
+    { // v12.7：草を押し倒すもの（自分・仲間・近くの恐竜）を近い順に8つまで
+      const L = this.pushL || (this.pushL = []); L.length = 0; const R = this.R, lim = (this.grassR || 0) + 6;
+      if (lim > 6) { const add = (x, z, y, r, k) => { const d = Math.hypot(x - p.pos.x, z - p.pos.z); if (d < lim && y - G.world.groundH(x, z) < Math.max(0.8, r)) L.push([d, x, z, r, k]); };
+        if (!p.dead) add(p.pos.x, p.pos.z, p.pos.y, 0.55, 1); for (const r of G.remote.values()) if (!r.dead) add(r.x, r.z, r.y, 0.55, 1);
+        for (const c of G.cr.list.values()) { if (c.flying || c.swimming) continue; const s = SPECIES[c.sp]; if (!s) continue; const sc = G.cr.scaleOf(c); add(c.x, c.z, c.y, Math.max(0.4, s.r * sc * 0.85), c.dead ? 0.8 : 1); }
+        L.sort((a, b) => a[0] - b[0]); }
+      const n = Math.min(8, L.length), A = R.push || (R.push = new Float32Array(32)); for (let i = 0; i < n; i++) A.set([L[i][1], L[i][2], L[i][3], L[i][4]], i * 4); R.nPush = n;
+    }
+    this.world.shakeTick(); this.world.updateNear(p.pos.x, p.pos.z); // v12.5.1：洞窟の中の資源も近くは高精細で（v12.7：揺れている木も）
     // アルファ接近の警告
     this.alphaChk = (this.alphaChk || 0) - dt; if (this.alphaChk <= 0 && !p.dead) { this.alphaChk = 1; this.alphaWarn = this.alphaWarn || {};
       for (const c of G.cr.list.values()) if (c.elite && !c.dead && !c.tamed && Math.hypot(c.x - p.pos.x, c.z - p.pos.z) < 90 && G.t - (this.alphaWarn[c.id] || -999) > 180) { this.alphaWarn[c.id] = G.t; G.ui.notify(`✨ エリート・${SPECIES[c.sp].n}（Lv${c.lv}）がいる！ 金色のオーラ＝とても強い`, 'lv'); } /* v11 */
@@ -867,7 +878,7 @@ export class Game {
     else {
       fogNear *= lerp(1, wc.fog, 0.9); fogFar *= wc.fog; fogCol = grey(fogCol, (1 - wc.fog) * 0.8);
       if (W.type === 'fog') { fogNear = 4; }
-      const P = W.localPrecip(); if (P.kind === 'rain') wet = P.i; else if (wc.pr > 0.3 && P.kind !== 'snow' && P.kind !== 'ash') wet = wc.pr * 0.4;
+      const P = W.localPrecip(); this.rainK = P.kind === 'rain' ? P.i : 0; if (P.kind === 'rain') wet = P.i; else if (wc.pr > 0.3 && P.kind !== 'snow' && P.kind !== 'ash') wet = wc.pr * 0.4;
       const b = p ? this.world.biomeAt(p.pos.x, p.pos.z) : 0;
       if (b === B.VOLCANO) { fogCol = mix3(fogCol, [0.42, 0.3, 0.25], 0.5); fogNear *= 0.6; fogFar *= 0.75; skyHor = mix3(skyHor, [0.5, 0.33, 0.25], 0.4); }
       if (b === B.SWAMP) { fogCol = mix3(fogCol, [0.42, 0.48, 0.38], 0.35); fogNear *= 0.5; fogFar *= 0.8; }
@@ -896,7 +907,7 @@ export class Game {
     // 低くたまる霧：夜明け前後・雨・湿地で濃くなる
     const dawn = Math.max(0, 1 - Math.abs(G.tod - 0.255) / 0.07), wt = G.weather.type, inSwamp = this.world.biomeAt(G.player.pos.x, G.player.pos.z) === B.SWAMP;
     const mist = G.player.zone ? 0 : Math.min(1.4, dawn * 1.0 + (wt === 'rain' || wt === 'storm' ? 0.45 : wt === 'fog' ? 1.0 : wt === 'cloudy' ? 0.12 : 0) + (inSwamp ? 0.4 : 0) + 0.06);
-    return { mist: G.settings.lite ? mist * 0.5 : mist, mat: G.settings.lite ? 0 : 1, sunDir: lightDir, sunVis: sun, sunCol, sunDiscCol: sy > -0.05 ? [1, 0.85, 0.6].map(v => v * (1 - overcast * 0.9)) : [0, 0, 0], sky: skyA, gnd, fogCol, fogNear, fogFar, skyTop, skyHor, night: this.night, moonDir: moon, time: G.t, lights, indoor, cloud: zone ? 0 : cloud, cloudCol, expo, wet, wind, grassR: this.grassR, wave, sunUp: sy > 0 ? sunUp : clamp(-sy * 3, 0, 1) * 0.5 };
+    return { mist: G.settings.lite ? mist * 0.5 : mist, mat: G.settings.lite ? 0 : 1, sunDir: lightDir, sunVis: sun, sunCol, sunDiscCol: sy > -0.05 ? [1, 0.85, 0.6].map(v => v * (1 - overcast * 0.9)) : [0, 0, 0], sky: skyA, gnd, fogCol, fogNear, fogFar, skyTop, skyHor, night: this.night, moonDir: moon, time: G.t, lights, indoor, cloud: zone ? 0 : cloud, cloudCol, expo, wet, wind, grassR: this.grassR, wave, sunUp: sy > 0 ? sunUp : clamp(-sy * 3, 0, 1) * 0.5, rain: this.rainK || 0 };
   }
   updateEffects(dt) {
     const p = G.player; G.build.fxTick(dt);
@@ -1159,7 +1170,7 @@ export class Game {
     this.drawWorld(R, false);
     G.life.render(R);
     G.fx.render(R, dt);
-    if (!zone && this.cam[1] > -300) R.drawWater(SEA, [0.03, 0.2, 0.3]);
+    if (!zone && this.cam[1] > -300) { R.refrWant = this.waterInView(); R.drawWater(SEA, [0.03, 0.2, 0.3]); }
     if (!zone) this.drawSunShafts(R, env);
     // ビーム類（加算）
     if (!zone) for (const o of this.world.obelisks) { m4Compose(this.mat, o.x, o.y + 105, o.z, 0, 0, 0, 2.2, 1, 2.2); R.draw(this.world.mesh.beam[o.id], this.mat, { alpha: 0.22, add: true }); }
@@ -1168,6 +1179,25 @@ export class Game {
     if (this.fp && !p.mount && !p.dead && !p.scope) this.drawViewModel(R);
     if (!zone || zone.kind !== 'cave') G.weather.render(R);
     G.fx.renderPoints(R); G.life.renderPoints(R);
+  }
+  // v12.7：画面に水が映っていそうか（見ている向きの扇形に地形の高さを調べる）。映っていない時は屈折用の画面の写し取りを省く
+  waterInView() {
+    const c = this.cam, f = this.camF; if (!f) return true; if (c[1] < SEA + 0.5) return true; const W = this.world, a0 = Math.atan2(f[0], f[2]);
+    for (const d of [6, 18, 45, 100, 200, 380]) for (let k = -3; k <= 3; k++) { const a = a0 + k * 0.28, x = c[0] + Math.sin(a) * d, z = c[2] + Math.cos(a) * d; if (W.terrainH(x, z) < SEA + 0.3) return true; }
+    return false;
+  }
+  // v12.7：水面の波紋：泳ぐ・水の中を歩く人や恐竜のまわりに輪が広がる（新しい順に12個まで水のシェーダーへ）
+  rippleTick(dt) {
+    const W = this.world, R = this.R, T = G.t, L = this.rips || (this.rips = []), p = G.player;
+    const add = (o, x, y, z, spd, size, key) => { if (Math.abs(y - SEA) > size * 1.2 + 0.6 || W.zoneAt(x, z) || W.groundH(x, z) > SEA - 0.15) { o[key] = 0; return; }
+      const wasIn = o[key + 'In']; o[key + 'In'] = 1; const gap = spd > 0.4 ? clamp(0.5 - spd * 0.03, 0.22, 0.5) * Math.sqrt(Math.max(0.5, size)) : 1.6;
+      if (!wasIn && spd > 1.5) L.push({ x, z, t: T, s: Math.min(2.2, 0.8 + size * 0.6) }); // 飛び込んだ・駆け込んだ水しぶきの大きな輪
+      if ((o[key] = (o[key] || 0) - dt) <= 0) { o[key] = gap; L.push({ x, z, t: T, s: clamp(size * (spd > 0.4 ? 0.55 : 0.25), 0.2, 1.8) }); } };
+    if (!p.dead && !p.zone) add(p, p.pos.x, p.pos.y + (p.swim ? 0 : 0.5), p.pos.z, Math.hypot(p.vel.x, p.vel.z), 0.6, '_rip');
+    for (const r of G.remote.values()) if (!r.dead) add(r, r.x, r.y + 0.5, r.z, r.spd || 0, 0.6, '_rip');
+    for (const c of G.cr.list.values()) { if (c.flying || (c.dist2 ?? 1e9) > 90 * 90) continue; const s = SPECIES[c.sp]; if (!s) continue; const sc = G.cr.scaleOf(c), sz = s.r * sc, top = c.y + s.h * sc * 0.8; if (top < SEA - 1.0) { c._rip = 0; continue; } add(c, c.x, c.swimming ? SEA : c.y + Math.min(s.h * sc * 0.4, 1.2), c.z, c.spdNow || 0, sz, '_rip'); }
+    while (L.length && T - L[0].t > 4.5) L.shift(); while (L.length > 12) L.shift();
+    const A = R.rip || (R.rip = new Float32Array(48)); L.forEach((q, i) => A.set([q.x, q.z, q.t, q.s], i * 4)); R.nRip = L.length;
   }
   // 木漏れ日の光の筋（森の中・晴れた昼）：太陽の方向に伸びる淡い光の柱
   drawSunShafts(R, env) {
