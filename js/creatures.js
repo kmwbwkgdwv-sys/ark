@@ -103,7 +103,7 @@ export class Creatures {
     const rf = area === 's' ? (bk.startsWith('abyss') ? 5 : this.rankAt(x, z)) : 3;
     if (area === 's') opts = opts.map(([k, w]) => [k, w * this.rankWeight(k, rf)]).filter(o => o[1] > 0.001);
     // v9：拠点のまわり（建物から25m以内）には、敵対する恐竜は新しく湧かない
-    if (safe) opts = opts.filter(([k]) => { const t = SPECIES[k].temper; return t !== 'aggressive' && t !== 'territorial' && SPECIES[k].diet !== 'carn'; }); // v12.2：拠点（建物から30m）には肉食も湧かない
+    if (safe) opts = opts.filter(([k]) => { const t = SPECIES[k].temper; return t !== 'aggressive' && t !== 'territorial' && (safe !== 'base' || SPECIES[k].diet !== 'carn'); }); // 近く・背後は敵対しない種類だけ。v12.2：拠点（建物から30m）は肉食も湧かない（v12.4：近くの湧きまで肉食を外していたのを直した）
     // v9：夜は肉食・夜行性の生き物が少し出やすい（視界の悪さと合わせて夜の緊張感）
     const nt = G.game && G.game.night || 0; if (nt > 0.55 && area === 's') opts = opts.map(([k, w]) => { const S = SPECIES[k]; return [k, w * (NOCT.has(k) ? 2 : S.diet === 'carn' && S.temper === 'aggressive' ? 1.45 : 1)]; });
     if (!opts.length) return 0; let tot = 0; for (const o of opts) tot += o[1]; let r = Math.random() * tot, sp = opts[0][0];
@@ -177,7 +177,7 @@ export class Creatures {
   nearestDist(x, z, pls) { let d = 1e9; for (const p of pls) { const q = Math.hypot(p.x - x, p.z - z); if (q < d) d = q; } return d; }
   // v11.4：湧きの設定（ホストの画質に合わせる）。近く（25〜130m）は今までより少し多め＋遠く（130m〜見える距離の手前）にも群れを置いて、遠くにも恐竜が見えるように
   spnCfg() { const st = G.settings || {}, q = st.lite ? 0 : clamp((st.quality ?? 1) + 1, 1, 3); const far = [170, 210, 250, 290][q];
-    return { far, farN: [8, 12, 18, 24][q], nearN: [16, 20, 24, 26][q], world: [100, 130, 170, 200][q], despawn: far + 60 }; }
+    return { far, farN: [10, 15, 20, 26][q], nearN: [20, 26, 30, 34][q], world: [120, 160, 200, 240][q], despawn: far + 60 }; } // v12.4：湧く数を増やした
   // v11.5：プレイヤーが見ている方向の背後（後ろ約130°）か。背後や近く（60m以内）には敵対する恐竜を湧かせない（後ろからの奇襲を減らす）
   behindOf(pl, x, z) { const vy = pl.vy ?? pl.ry; if (vy == null) return false; const dx = x - pl.x, dz = z - pl.z, d = Math.hypot(dx, dz) || 1; return (Math.sin(vy) * dx + Math.cos(vy) * dz) / d < -0.42; }
   behindAny(x, z, pls, R = 260) { for (const p of pls) if (Math.abs(p.x - x) < R && Math.abs(p.z - z) < R && Math.hypot(p.x - x, p.z - z) < R && this.behindOf(p, x, z)) return true; return false; }
@@ -201,18 +201,18 @@ export class Creatures {
       if (tot >= worldCap) return;
       let near = 0, far = 0, sea = 0; for (const c of this.list.values()) { if (c.tamed || c.boss || c.dead || c.area !== 's') continue; const dx = c.x - pl.x, dz = c.z - pl.z; if (Math.abs(dx) > cf.far || Math.abs(dz) > cf.far) continue; const d = Math.hypot(dx, dz); if (d > cf.far) continue; if (sx(c).swim) sea++; else if (d < SPN.near) near++; else far++; }
       // 近く・遠くのそれぞれで、足りなければ群れを出す（少ない時は一度に2〜3つ）
-      let pN = near >= cf.nearN ? 0 : fast || near < cf.nearN * 0.5 ? 3 : 1, pF = far >= cf.farN ? 0 : fast || far < cf.farN * 0.5 ? 2 : 1, pS = sea < SPN.ocean ? 1 : 0;
+      let pN = near >= cf.nearN ? 0 : fast || near < cf.nearN * 0.7 ? 3 : 2, pF = far >= cf.farN ? 0 : fast || far < cf.farN * 0.7 ? 2 : 1, pS = sea < SPN.ocean ? 1 : 0;
       for (let k = 0; k < 30 && (pN > 0 || pF > 0 || pS > 0) && tot < worldCap; k++) {
         const ring = pN > 0 && (pF <= 0 || k % 2 === 0) ? 0 : 1, r0 = ring ? SPN.near : SPN.min, r1 = ring ? cf.far : SPN.near;
         const a = Math.random() * TAU, r = Math.sqrt(rnd(r0 * r0, r1 * r1)), x = pl.x + Math.cos(a) * r, z = pl.z + Math.sin(a) * r;
         if (x < BOUND.x0 + 30 || x > BOUND.x1 - 30 || z < BOUND.z0 + 30 || z > BOUND.z1 - 30 || W.zoneAt(x, z) || !this.inSpawnRange(x, z, pls)) continue;
         const h = W.terrainH(x, z);
-        const behind = this.behindAny(x, z, pls, cf.far + 10); if (behind && Math.random() < (ring ? 0.55 : 0.85)) continue; // 背後にはあまり湧かせない（湧いても敵対しない種類だけ）
+        const behind = this.behindAny(x, z, pls, cf.far + 10); if (behind && Math.random() < (ring ? 0.3 : 0.5)) continue; // 背後には少なめ（湧いても敵対しない種類だけ）
         const calm = behind || this.nearestDist(x, z, pls) < 60;
         if (h < -6) { if (pS <= 0 || h < -39) continue; const n = this.spawnPack(x, z, 'ocean', 's', null, calm); if (n) { tot += n; sea += n; pS--; } continue; }
         if ((ring ? pF : pN) <= 0) continue;
         if (h < 0.8 || W.noBuild(x, z) || W.slope(x, z) > 0.4) continue;
-        const n = this.spawnPack(x, z, this.spawnKey({ x, z, b: W.biomeAt(x, z) }), 's', null, calm || this.nearBase(x, z)); if (n) { tot += n; if (ring) { far += n; pF--; } else { near += n; pN--; } }
+        const n = this.spawnPack(x, z, this.spawnKey({ x, z, b: W.biomeAt(x, z) }), 's', null, this.nearBase(x, z) ? 'base' : calm); if (n) { tot += n; if (ring) { far += n; pF--; } else { near += n; pN--; } }
       }
     }
   }
@@ -286,7 +286,7 @@ export class Creatures {
       this.tickCreature(c, dt, players, now);
     }
     for (const e of this.eggs.values()) this.tickEgg(e, dt);
-    this.spawnT -= dt; if (this.spawnT <= 0) { this.spawnT = 3; this.respawnTick(); }
+    this.spawnT -= dt; if (this.spawnT <= 0) { this.spawnT = 2; this.respawnTick(); } // v12.4：3秒→2秒ごと
     abilTick(dt); // v8：固有能力（水辺の強化・出血・野生の特技）
   }
   tickCreature(c, dt, players, now) {
