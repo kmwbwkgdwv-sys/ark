@@ -37,7 +37,7 @@ const norm = (v) => { const l = Math.hypot(...v); return v.map(a => a / l); };
 export class TitleScene {
   constructor(canvas) {
     this.cv = canvas; this.touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
-    this.R = new Renderer(canvas, { pixelRatio: Math.min(window.devicePixelRatio || 1, this.touch ? 1.15 : 1.5), aa: !this.touch, shadow: 0 });
+    this.R = new Renderer(canvas, { pixelRatio: Math.min(window.devicePixelRatio || 1, this.touch ? 1.15 : 1.5), aa: !this.touch, shadow: this.touch ? 1024 : 2048, refr: !this.touch, folTex: this.touch ? 256 : 512 }); // v12.8：影・水の屈折も本編と同じに
     this.t = 0; this.last = performance.now(); this.focus = 0; this.focusTo = 0; this.char = null; this.mat = new Float32Array(16); this.meshes = [];
     this.prevWorld = G.world; if (!G.world) G.world = { groundH: H, terrainH: H, biomeAt: () => 3 }; // 恐竜のアニメが足元の高さを見るため（本編が始まると置き換わる）
     this.build(); this.running = true; requestAnimationFrame((t) => this.loop(t));
@@ -78,17 +78,21 @@ export class TitleScene {
     // 木（風で揺れる）と下草
     const inst = (geo, list, wind, grass) => { const I = R.inst(geo, list.length); I.count = list.length; list.forEach((o, k) => m4Compose(I.data.subarray(k * 16, k * 16 + 16), o.x, o.y, o.z, 0, o.ry, 0, o.s)); I.dirty = true; I.wind = wind; I.grass = grass; return I; };
     const clear = (x, z) => Math.hypot(x, z) < 16 || (z > 4 && z < 48 && Math.abs(x) < 11 + Math.max(0, z - 16) * 0.25) || (z < -18 && z > -150 && Math.abs(x - 10 - (-z - 18) * 0.06) < 9 + (-z) * 0.06); // 神殿・カメラの通り道・オベリスクへの見通し
-    const pts = (n, rMin, rMax, ok = () => true) => { const out = []; for (let k = 0; k < n * 6 && out.length < n; k++) { const a = rng() * Math.PI * 2, d = rMin + Math.sqrt(rng()) * (rMax - rMin), x = Math.sin(a) * d, z = Math.cos(a) * d; if (clear(x, z) || !ok(x, z)) continue; out.push({ x, z, y: H(x, z) - 0.1, ry: rng() * 6.28, s: 0.85 + rng() * 0.5 }); } return out; };
+    this.waterL = -2.6; const dry = (x, z) => H(x, z) > this.waterL + 0.35; // v12.8：神殿の前と奥の低い所に池（水の中には木を置かない）
+    const pts = (n, rMin, rMax, ok = () => true) => { const out = []; for (let k = 0; k < n * 6 && out.length < n; k++) { const a = rng() * Math.PI * 2, d = rMin + Math.sqrt(rng()) * (rMax - rMin), x = Math.sin(a) * d, z = Math.cos(a) * d; if (clear(x, z) || !ok(x, z) || !dry(x, z)) continue; out.push({ x, z, y: H(x, z) - 0.1, ry: rng() * 6.28, s: 0.85 + rng() * 0.5 }); } return out; };
     this.trees = [];
-    Geo.folCards = !!R.folOn; withDetail(this.touch ? 0.8 : 1, () => {
+    Geo.folCards = !!R.folOn;
+    { // v12.8：近くの木は枝・葉の細かい形、遠くは軽い形
+      const k = this.touch ? 0.65 : 1, N = (n) => Math.round(n * k), nearD = this.touch ? 1.4 : 1.8, two = (type, list, v = 0) => { const near = list.filter(o => Math.hypot(o.x, o.z) < 70), far = list.filter(o => Math.hypot(o.x, o.z) >= 70);
+        if (near.length) this.trees.push(inst(withDetail(nearD, () => buildNode(type, v)), near, 1)); if (far.length) this.trees.push(inst(withDetail(1, () => buildNode(type, v)), far, 1)); };
+      const rw = pts(N(34), 26, 160), oak = pts(N(46), 15, 130), sw = pts(N(28), 16, 120), pa = pts(N(36), 14, 100, (x, z) => z > -50);
+      two('redwood', rw.filter((_, i) => i % 2), 0); two('redwood', rw.filter((_, i) => !(i % 2)), 1); two('oak', oak.filter((_, i) => i % 3 === 0), 0); two('oak', oak.filter((_, i) => i % 3 === 1), 1); two('oak', oak.filter((_, i) => i % 3 === 2), 2);
+      two('swamptree', sw, 0); two('palm', pa.filter((_, i) => i % 2), 0); two('palm', pa.filter((_, i) => !(i % 2)), 1); }
+    withDetail(this.touch ? 0.8 : 1, () => {
       const k = this.touch ? 0.65 : 1, N = (n) => Math.round(n * k);
-      this.trees.push(inst(buildNode('redwood'), pts(N(34), 26, 160), 1));
-      this.trees.push(inst(buildNode('oak'), pts(N(46), 15, 130), 1));
-      this.trees.push(inst(buildNode('swamptree'), pts(N(28), 16, 120), 1));
-      this.trees.push(inst(buildNode('palm'), pts(N(36), 14, 100, (x, z) => z > -50), 1));
       this.trees.push(inst(buildNode('bush'), pts(N(90), 12, 100), 0.6));
       // 手前の大きな葉で画面のふちを縁取る（映画のような奥行き）
-      const front = []; for (const [x, z, s0] of [[-17, 30, 3.4], [-21, 22, 2.8], [-13, 38, 3.0], [17, 31, 3.2], [22, 23, 2.6], [12, 40, 2.8], [-26, 14, 3.0], [27, 12, 2.6], [-9, 46, 2.4], [8, 48, 2.6]]) front.push({ x, z, y: H(x, z) - 0.1, ry: rng() * 6.28, s: s0 });
+      const front = []; for (const [x, z, s0] of [[-17, 30, 3.4], [-21, 22, 2.8], [-13, 38, 3.0], [17, 31, 3.2], [22, 23, 2.6], [12, 40, 2.8], [-26, 14, 3.0], [27, 12, 2.6], [-9, 46, 2.4], [8, 48, 2.6]]) if (dry(x, z)) front.push({ x, z, y: H(x, z) - 0.1, ry: rng() * 6.28, s: s0 });
       this.trees.push(inst(buildDecor('fern'), front, 1, false)); this.trees.push(inst(buildNode('palm'), front.filter((_, i) => i % 3 === 0).map(o => ({ ...o, x: o.x * 1.25, s: 1.1 })), 1));
       const dn = (t, n, a, b, s = 1) => { const L = pts(n, a, b); L.forEach(o => o.s *= s); this.trees.push(inst(buildDecor(t), L, 1, true)); };
       dn('fern', N(360), 9, 70, 2.0); dn('grassTall', N(300), 9, 70, 1.4); dn('mossrock', 40, 12, 80, 2.4); dn('log', 12, 16, 70, 1.4); dn('deadleaves', 80, 9, 50, 1.5); dn('mushroom', 40, 10, 50, 1.5); dn('flowerY', 50, 10, 60, 1.3); dn('shrub', N(70), 12, 80, 1.6); dn('sapling', N(40), 12, 70, 1.6);
@@ -146,10 +150,14 @@ export class TitleScene {
       const lift = lerp(6 + 2 * Math.sin(T * 0.04), 0, f); // 待機中は見上げる（オベリスクの光の柱が入るように）
       R.setCamera(ex, ey, ez, sx0 - rx2 * k, sy0 + lift, sz0 - rz2 * k, fov, 0.2, 1400); }
     // 光と霧（朝もやのジャングル、神殿の奥から差す逆光）
-    const sd = norm([0.42, 0.36, -0.83]); const lights = [{ x: P.x, y: ty + 1, z: P.z, r: 9, c: [0.25 * (0.6 + f), 0.85 * (0.6 + f), 1.0 * (0.6 + f)], d: 0 }];
+    const sd = norm([0.7, 0.44, -0.56]); /* v12.8：斜め後ろからの朝の光（神殿の右側に日が当たり、影が手前へ長く伸びる） */ const lights = [{ x: P.x, y: ty + 1, z: P.z, r: 9, c: [0.25 * (0.6 + f), 0.85 * (0.6 + f), 1.0 * (0.6 + f)], d: 0 }];
     for (const o of this.obel) lights.push({ x: o.x, y: o.y + 6, z: o.z, r: 40, c: hexToRgb(o.col).map(v => v * 0.6), d: 1e5 });
-    const env = { sunDir: sd, sunVis: sd, sunCol: [1.55, 1.3, 0.95], sunDiscCol: [1.9, 1.6, 1.2], sky: [0.4, 0.5, 0.52], gnd: [0.13, 0.16, 0.11], fogCol: [0.47, 0.56, 0.54], fogNear: 8, fogFar: 240,
-      skyTop: [0.16, 0.26, 0.33], skyHor: [0.55, 0.62, 0.58], night: 0, moonDir: [0, 1, 0], time: T, lights, indoor: 0, cloud: 0.72, cloudCol: [0.74, 0.77, 0.76], expo: 1.0, wet: 0.25, wind: 0.75 + Math.sin(T * 0.3) * 0.25, grassR: 80, wave: 0.4, mist: 0.95 };
+    const env = { sunDir: sd, sunVis: sd, sunCol: [1.75, 1.45, 1.05], sunDiscCol: [2.0, 1.7, 1.25], sky: [0.5, 0.6, 0.66], gnd: [0.16, 0.17, 0.12], fogCol: [0.52, 0.6, 0.6], fogNear: 16, fogFar: 300,
+      skyTop: [0.2, 0.33, 0.45], skyHor: [0.62, 0.68, 0.66], night: 0, moonDir: [0, 1, 0], time: T, lights, indoor: 0, cloud: 0.55, cloudCol: [0.8, 0.82, 0.8], expo: 1.06, wet: 0.2, wind: 0.75 + Math.sin(T * 0.3) * 0.25, grassR: 80, wave: 0.25, mist: 0.62 };
+    // v12.8：影（神殿のまわり）：木・遺跡・恐竜・キャラクターの影が地面に落ちる
+    if (R.shSize && R.beginShadow(P.x * 0.5, H0, P.z - 6, sd, this.touch ? 55 : 70)) { R.drawTerrain(this.ground); for (const I of this.trees) if (!I.grass) R.drawInst(I, { wind: I.wind });
+      for (const l of this.ruins) { m4Compose(this.mat, l.x, l.y, l.z, 0, l.ry, 0); R.draw(l.m, this.mat); } m4Compose(this.mat, this.P.x, this.P.y, this.P.z, 0, 0, 0); R.draw(this.ped, this.mat);
+      if (this.rex) R.drawSkinned(this.rex.m.mesh, this.rex.mat, this.rex.rig.mats, {}); if (this.char && f > 0.02 && this.charBones) R.drawSkinned(this.char.mesh, this.charMat, this.charBones, {}); R.endShadow(); }
     R.begin(env);
     R.drawTerrain(this.ground);
     for (const I of this.trees) R.drawInst(I, { wind: I.wind, grass: I.grass });
@@ -165,9 +173,10 @@ export class TitleScene {
     // 祭壇の上のキャラクター（ワールドを選んだ時だけ）
     if (this.char && f > 0.02) {
       const A = this.char.rig; A.reset(); humanAnim(A, 0, 0, 0, T, false, { hold: false });
-      const ry = Math.atan2(ex - P.x, ez - P.z) * 0.85; m4Compose(this.mat, P.x, ty, P.z, 0, ry, 0, this.char.sc); const bones = A.compute();
+      const ry = Math.atan2(ex - P.x, ez - P.z) * 0.85; m4Compose(this.mat, P.x, ty, P.z, 0, ry, 0, this.char.sc); const bones = A.compute(); this.charMat = this.charMat || new Float32Array(16); this.charMat.set(this.mat); this.charBones = bones;
       R.drawSkinned(this.char.mesh, this.mat, bones, { pat: HUMAN_PAT, spec: 0.12 });
     }
+    R.refrWant = true; R.drawWater(this.waterL, [0.04, 0.15, 0.17]); // v12.8：池（空・雲・光の柱が映り、底が透ける）
     // 加算：光の柱・祭壇の光・木漏れ日
     for (const o of this.obel) { m4Compose(this.mat, o.x, o.y + 105, o.z, 0, 0, 0, 5.5 * o.s, 1, 5.5 * o.s); R.draw(o.beam, this.mat, { alpha: 0.6, add: true, emit: hexToRgb(o.col).map(v => v * 1.2) }); m4Compose(this.mat, o.x, o.y + 105, o.z, 0, 0, 0, 14 * o.s, 1, 14 * o.s); R.draw(o.beam, this.mat, { alpha: 0.14, add: true, emit: hexToRgb(o.col).map(v => v * 0.8) }); }
     { const pulse = 0.55 + Math.sin(T * 2.2) * 0.15; m4Compose(this.mat, P.x, ty + 0.02, P.z, 0, T * 0.3, 0); R.draw(this.ring, this.mat, { alpha: (0.25 + 0.5 * f) * pulse, add: true, emit: [0.2, 0.8, 1.0] }); m4Compose(this.mat, P.x, ty, P.z, 0, 0, 0, 1, 0.4 + 0.6 * f, 1); R.draw(this.ringBeam, this.mat, { alpha: 0.05 + 0.13 * f, add: true, emit: [0.2, 0.7, 1.0] }); }

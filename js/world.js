@@ -89,7 +89,58 @@ export class World {
       }
     }
     for (let z = 0; z <= N; z++) for (let x = 0; x <= N; x++) { const wx = -HALF + x * CELL, wz = -HALF + z * CELL; this.b[z * (N + 1) + x] = this.calcBiome(wx, wz, this.h[z * (N + 1) + x]); }
-    this.genSpecial(); Geo.detail = (G.detail && G.detail.lm) || 1; this.genLandmarks(); Geo.detail = 1; this.genLava(); this.genNodes(); this.genCaves(); this.genArenas(); this.relocateSpawns();
+    this.genSpecial(); Geo.detail = (G.detail && G.detail.lm) || 1; this.genLandmarks(); Geo.detail = 1; this.genLava(); this.genNodes(); this.genCaves(); this.genArenas(); this.applyRelief(); this.relocateSpawns();
+  }
+  // ===== v12.8：起伏を足す（なだらかな丘・台地のふちの崖）。木・岩の位置や洞窟・遺跡・オベリスクは以前のまま =====
+  // 海岸の近く・湿地・火山・深淵の島・遺跡や洞窟の入口のまわりは足さない（境目はなめらかに）。足す前の高さ h0 を残しておき、
+  // 以前から拠点のある場所は protect() で元の高さに戻す（建物が埋まったり浮いたりしないように）
+  applyRelief() {
+    const W1 = N + 1, n = this.nz, h = this.h, h0 = this.h0 = h.slice();
+    // 地帯ごとの強さ（草原・森は強く、山・雪は弱く、海岸・湿地・火山は0）を少しぼかして、境目に段ができないように
+    const BW = { [B.GRASS]: 1, [B.FOREST]: 0.9, [B.MOUNTAIN]: 0.45, [B.SNOW]: 0.3 }; let w = new Float32Array(W1 * W1);
+    for (let k = 0; k < w.length; k++) w[k] = (BW[this.b[k]] || 0) * smooth(2, 14, h0[k]);
+    for (const [mx, mz, mr] of [...(this.landmarks || []).map(l => [l.x, l.z, (l.r || 15) + 25]), ...(this.obelisks || []).map(o => [o.x, o.z, 55]), ...(this.caveEntrances || []).map(c => [c.x, c.z, 115])]) {
+      const R2 = mr + 45, i0 = Math.max(0, Math.floor((mx - R2 + HALF) / CELL)), i1 = Math.min(N, Math.ceil((mx + R2 + HALF) / CELL)), j0 = Math.max(0, Math.floor((mz - R2 + HALF) / CELL)), j1 = Math.min(N, Math.ceil((mz + R2 + HALF) / CELL));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const d = Math.hypot(-HALF + i * CELL - mx, -HALF + j * CELL - mz); if (d < R2) w[j * W1 + i] *= smooth(mr, R2, d); } }
+    for (let pass = 0; pass < 2; pass++) { const t = new Float32Array(w.length), R = 3; // 横・縦にぼかす
+      for (let j = 0; j <= N; j++) { let acc = 0; for (let i = -R; i <= R; i++) acc += w[j * W1 + Math.max(0, Math.min(N, i))]; for (let i = 0; i <= N; i++) { t[j * W1 + i] = acc / (2 * R + 1); acc += w[j * W1 + Math.min(N, i + R + 1)] - w[j * W1 + Math.max(0, i - R)]; } }
+      for (let i = 0; i <= N; i++) { let acc = 0; for (let j = -R; j <= R; j++) acc += t[Math.max(0, Math.min(N, j)) * W1 + i]; for (let j = 0; j <= N; j++) { w[j * W1 + i] = acc / (2 * R + 1); acc += t[Math.min(N, j + R + 1) * W1 + i] - t[Math.max(0, j - R) * W1 + i]; } } }
+    // 形の元になる場（粗い格子で計算して補間：丘の高さ・崖の等高線・崖か坂か）
+    const C2 = 2, CW = N / C2 + 1, FH = new Float32Array(CW * CW), FD = new Float32Array(CW * CW), FM = new Float32Array(CW * CW), FC = new Float32Array(CW * CW);
+    for (let j = 0; j < CW; j++) for (let i = 0; i < CW; i++) { const k = j * W1 * C2 + i * C2; if (w[k] <= 0.001 && w[Math.min(w.length - 1, k + C2)] <= 0.001 && w[Math.min(w.length - 1, k + C2 * W1)] <= 0.001) continue;
+      const x = -HALF + i * C2 * CELL, z = -HALF + j * C2 * CELL, c = j * CW + i;
+      FH[c] = n.fbm(x * 0.003 + 31, z * 0.003 - 17, 3); FD[c] = n.fbm(x * 0.012 - 5, z * 0.012 + 8, 2);
+      const qx = x + n.fbm(x * 0.0028 + 2, z * 0.0028 + 9, 2) * 210, qz = z + n.fbm(x * 0.0028 + 7, z * 0.0028 - 3, 2) * 210;
+      FM[c] = n.fbm(qx * 0.00125 - 13, qz * 0.00125 + 21, 3); FC[c] = smooth(-0.1, 0.3, n.fbm(x * 0.0035 + 50, z * 0.0035 - 40, 2)); }
+    const bil = (F, i, j) => { const fi = i / C2, fj = j / C2, i0 = Math.min(CW - 2, Math.floor(fi)), j0 = Math.min(CW - 2, Math.floor(fj)), ti = fi - i0, tj = fj - j0, a = F[j0 * CW + i0], b = F[j0 * CW + i0 + 1], c = F[(j0 + 1) * CW + i0], d = F[(j0 + 1) * CW + i0 + 1]; return (a + (b - a) * ti) * (1 - tj) + (c + (d - c) * ti) * tj; };
+    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) { const k = j * W1 + i, wk = w[k]; if (wk <= 0.001) continue;
+      const hill = Math.max(0, bil(FH, i, j) + 0.2) * 19 + bil(FD, i, j) * 3, m = bil(FM, i, j), cw = 0.07 - 0.055 * bil(FC, i, j);
+      const cliff = smooth(0, cw, m) * 11 + smooth(0.3, 0.3 + cw, m) * 8; // 台地のふち（2段）。切り立った崖の所と、ゆるい坂で登れる所がある
+      h[k] = h0[k] + Math.max(0, hill + cliff - 4) * HS * wk; }
+    this.hR = h.slice(); this.ringSync();
+    // 高さが変わった所に置いてある物を合わせる（資源・ノート・内陸の目覚める場所）
+    const at = (A, x, z) => { const fx = (x + HALF) / CELL, fz = (z + HALF) / CELL; if (fx < 0 || fz < 0 || fx >= N || fz >= N) return 0; const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz, a = A[iz * W1 + ix], b = A[iz * W1 + ix + 1], c = A[(iz + 1) * W1 + ix], d = A[(iz + 1) * W1 + ix + 1]; return tx + tz < 1 ? a + (b - a) * tx + (c - a) * tz : d + (c - d) * (1 - tx) + (b - d) * (1 - tz); };
+    const dl = (x, z) => this.terrainH(x, z) - at(h0, x, z);
+    for (const nd of this.nodes) if (nd.cave == null) nd.y = this.terrainH(nd.x, nd.z);
+    for (const o of [...(this.notes || []), ...(this.spawns || [])]) if (o && o.y != null) o.y += dl(o.x, o.z);
+  }
+  h0At(x, z) { const A = this.h0 || this.h, W1 = N + 1, fx = (x + HALF) / CELL, fz = (z + HALF) / CELL; if (fx < 0 || fz < 0 || fx >= N || fz >= N) return -40; const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz, a = A[iz * W1 + ix], b = A[iz * W1 + ix + 1], c = A[(iz + 1) * W1 + ix], d = A[(iz + 1) * W1 + ix + 1]; return tx + tz < 1 ? a + (b - a) * tx + (c - a) * tz : d + (c - d) * (1 - tx) + (b - d) * (1 - tz); }
+  ringSync() { if (this.ringIdx) for (let q = 0; q < this.ringIdx.length; q++) this.ringNewH[q] = this.h[this.ringIdx[q]]; } // 広げた陸地の「今の高さ」の控え（崖の岩を並べる時に入れ替えるので）
+  // v12.8：以前から拠点のある場所（[x, z, 半径] の並び）は、起伏を足す前の高さに戻す。地形のメッシュ・水の高さの画像・崖の岩・資源の高さも作り直す
+  protect(list) {
+    if (!this.h0 || !this.hR) return 0; const W1 = N + 1, kw = new Float32Array(W1 * W1);
+    for (const z of list || []) { const zx = +z[0], zz = +z[1], zr = +z[2] || 12, R2 = zr + 20; if (!isFinite(zx) || !isFinite(zz)) continue;
+      const i0 = Math.max(0, Math.floor((zx - R2 + HALF) / CELL)), i1 = Math.min(N, Math.ceil((zx + R2 + HALF) / CELL)), j0 = Math.max(0, Math.floor((zz - R2 + HALF) / CELL)), j1 = Math.min(N, Math.ceil((zz + R2 + HALF) / CELL));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const d = Math.hypot(-HALF + i * CELL - zx, -HALF + j * CELL - zz), t = smooth(R2, zr, d), k = j * W1 + i; if (t > kw[k]) kw[k] = t; } }
+    this.keepN = (list || []).length; const changed = []; for (let k = 0; k < kw.length; k++) { const nh = this.hR[k] + (this.h0[k] - this.hR[k]) * kw[k]; if (Math.abs(nh - this.h[k]) > 1e-3) { this.h[k] = nh; changed.push(k); } }
+    if (!changed.length) return 0; this.ringSync();
+    if (this.R && this.chunks) { const cs = N / 24, dirty = new Set();
+      for (const k of changed) { const i = k % W1, j = (k / W1) | 0; for (const di of [-1, 0, 1]) for (const dj of [-1, 0, 1]) dirty.add(Math.floor(Math.max(0, Math.min(N - 1, i + di)) / cs) + ',' + Math.floor(Math.max(0, Math.min(N - 1, j + dj)) / cs)); }
+      for (const ch of this.chunks) { if (!ch.built || !dirty.has((ch.x0 / cs) + ',' + (ch.z0 / cs))) continue; this.freeChunk(ch); this.buildChunk(ch); }
+      this.R.setHeightmap(this.h, N + 1, N + 1, -HALF, -HALF, HALF * 2);
+      if (this.cliffInst) { for (const I of this.cliffInst) try { this.R.gl.deleteVertexArray(I.vao); this.R.gl.deleteBuffer(I.ibuf); } catch { } this.buildCliffs(this.R); } }
+    for (const nd of this.nodes) if (nd.cave == null) { const y = this.terrainH(nd.x, nd.z); if (Math.abs(y - nd.y) > 0.01) { nd.y = y; if (nd.inst) { this.setNodeMatrix(nd, false); nd.inst.dirty = true; } } }
+    this.nearDirty = true; return changed.length;
   }
   // ---- 地形関数 ----
   // 設計座標（D）で地形を作り、WS倍に引き伸ばして広い島にする
@@ -751,6 +802,7 @@ export class World {
         for (let i = 0; i < 9; i++) { const rr = 0.45 + r() * 0.35, h = 2.5 + r() * 3.2; g.cyl(rr, rr * 0.96, h, i % 2 ? a : b, { x: (i % 3 - 1) * 0.85 + (r() - 0.5) * 0.25, y: -2, z: (Math.floor(i / 3) - 1) * 0.75 - (Math.floor(i / 3)) * 0.2, rx: (r() - 0.5) * 0.08, rz: (r() - 0.5) * 0.08 }, 0, 6, 0, true); }
       }),
     ];
+    const topE = V.map(g => g.bounds().max[1]);
     const scree = mk((g, r) => { // ガレ場：崩れ落ちた角ばった岩と土砂
       const [a, b] = tones[Math.floor(r() * 3)];
       g.mat = M(MAT.STONE, 0.75); g.ellipsoid(4.2, 0.45, 3.6, 0x6e6250, { y: -0.18 }, 0, 12, 5, 0, 0x5a5044, 0.3, 0.2); g.mat = stone; // 土砂の盛り上がり
@@ -766,7 +818,8 @@ export class World {
         if (rng() > Math.min(0.55, (gr - 0.85) * 0.9 + 0.12) * dens) return;
         if (this.landmarks.some(l => Math.hypot(x - l.x, z - l.z) < l.r + 4) || caveNear(x, z) || this.lavaAt(x, z, 4)) return;
         const ry = Math.atan2(-gx, -gz), sc = 0.8 + rng() * 0.9 + Math.min(0.8, (gr - 0.85) * 0.6);
-        items.push({ v: gr > 1.6 && rng() < 0.3 ? 2 : rng() < 0.62 ? 0 : 1, x, z, y: this.terrainH(x, z) - 0.6 * sc, ry: ry + (rng() - 0.5) * 0.5, rx: (rng() - 0.5) * 0.12, rz: (rng() - 0.5) * 0.12, s: sc });
+        const v = gr > 1.6 && rng() < 0.3 ? 2 : rng() < 0.62 ? 0 : 1, ux = gx / gr, uz = gz / gr; let top = h; for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) top = Math.max(top, gH(i + di, j + dj)); for (const k of [3]) top = Math.max(top, gH(Math.round(i + ux * k), Math.round(j + uz * k))); // v12.8：崖の上のふちより上へ岩が突き出さないように
+        items.push({ v, x, z, y: Math.min(this.terrainH(x, z) - 0.6 * sc, top + 0.25 - (topE[v] || 3) * sc), ry: ry + (rng() - 0.5) * 0.5, rx: (rng() - 0.5) * 0.12, rz: (rng() - 0.5) * 0.12, s: sc });
       } else if (gr < 0.38 && rng() < 0.3 * dens) {
         // 崖の足元：上り側 2〜3マス先が急なら、ガレ場を置く
         const ux = -gx / (gr || 1), uz = -gz / (gr || 1); let steep = false;

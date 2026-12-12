@@ -212,5 +212,7 @@ export function buildLandmark(type, seed = 1) {
       col(2, -0.8, 1.6, 2); break;
     }
   }
+  // v12.8：石の遺跡に石の質感（ひび・風化）と、上を向いた面の苔
+  if (type === 'temple' || type === 'arch' || type === 'circle') { for (let k = 0; k < g.vcount; k++) if (g.c[k * 4 + 3] === 0) g.c[k * 4 + 3] = M(MAT.STONE, 0.55 + 0.3 * ((k * 0.618) % 1)); tintTop(g, 0, 0x4a6432, 0.72, 0.55, 2.2); }
   return { g, cols, decks };
 }

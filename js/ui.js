@@ -755,7 +755,7 @@ export class UI {
     return h;
   }
   rBeacon() { const b = G.game.beacons()[0]; return `<div class="phead"><b>🌀 ${b ? esc(b.n) : 'ビーコン'}</b><button data-a="close" class="x">✕</button></div><div class="pbody"><div class="sumline">深淵の島に立つ転送ビーコン。光の円の中の全員を島のオベリスクへ帰します。</div><div class="sumline dim">転送サイズ</div>${this.tpSizeHtml('ob')}${this.obNetHtml('abyss')}</div>`; }
-  rMap() { return `<div class="phead"><b>🗺️ 地図</b><span class="dim">${G.day}日目</span><button data-a="mapZoom" class="mini">${this.mapZ === 2 ? '🌐 全体を見る' : '🔍 自分のまわりを拡大'}</button><button data-a="close" class="x">✕</button></div><div class="mapWrap"><canvas id="mapC" width="720" height="720"></canvas><div class="legend">🟡あなた 🔵仲間 🟢恐竜 🛏️ベッド 🗿オベリスク 🕳️洞窟 📜ノート 📦補給　<b>地図をタップするとピンを置けます</b></div></div>`; }
+  rMap() { return `<div class="phead"><b>🗺️ 地図</b><span class="dim">${G.day}日目</span><button data-a="mapZoom" class="mini">${this.mapZ === 2 ? '🌐 全体を見る' : '🔍 自分のまわりを拡大'}</button><button data-a="close" class="x">✕</button></div><div class="mapWrap"><canvas id="mapC" width="720" height="720"></canvas><div class="legend">🟡あなた 🔵仲間 🟢恐竜 🛏️ベッド 🗿オベリスク 🕳️洞窟 📜ノート 📦補給　<span class="dim">細い線＝等高線（10mごと・太い線は50m）／濃い茶色＝崖</span>　<b id="mapAlt"></b>　<b>地図をタップするとピンを置けます</b></div></div>`; }
   // 島の地図画像（陰影つき）を少しずつ生成
   mapCanvas() {
     if (!this.mapCv) { const S = 1280; /* v11：地図が広くなったので解像度を上げ、1回に描く行を減らす */ this.mapCv = document.createElement('canvas'); this.mapCv.width = this.mapCv.height = S; this.mapCtx = this.mapCv.getContext('2d'); this.mapCtx.fillStyle = '#123848'; this.mapCtx.fillRect(0, 0, S, S); this.mapS = S; this.mapBlocks = Array.from({ length: S / 32 }, (_, i) => i * 32); }
@@ -770,11 +770,15 @@ export class UI {
           const wx = -HALF + (x + 0.5) / sc, h = W.terrainH(wx, wz); let c;
           if (h < 0) { const t = clamp(-h / 32, 0, 1); c = [lerp(70, 18, t), lerp(170, 64, t), lerp(170, 104, t)]; if (h > -1.2) c = [lerp(c[0], 200, 0.35), lerp(c[1], 225, 0.35), lerp(c[2], 215, 0.35)]; }
           else {
+            // v12.8：高低差がわかる地図：高さで色を変え（低い所は濃く、高い所ほど明るい土色）、北西から光を当てた陰影、10mごとの等高線（50mごとは太め）、崖は濃い茶色
             const b = W.biomeAt(wx, wz); c = (BC[b] || [120, 120, 110]).slice();
             if (W.lavaAt && b === 6 && W.lavaAt(wx, wz, 0)) c = [255, 110, 30];
-            const hx = W.terrainH(wx + 3, wz) - W.terrainH(wx - 3, wz), hz = W.terrainH(wx, wz + 3) - W.terrainH(wx, wz - 3);
-            const shd = clamp(1 + (-hx * 0.7 - hz * 0.7) * 0.045, 0.62, 1.3) * clamp(0.92 + h * 0.0016, 0.9, 1.15);
-            c = [c[0] * shd, c[1] * shd, c[2] * shd];
+            const h1 = W.terrainH(wx + 3, wz), h2 = W.terrainH(wx - 3, wz), h3 = W.terrainH(wx, wz + 3), h4 = W.terrainH(wx, wz - 3), hx = h1 - h2, hz = h3 - h4, gr = Math.hypot(hx, hz) / 6;
+            if (b !== 5) { const t = clamp((h - 12) / 150, 0, 0.55); c = [lerp(c[0], 214, t), lerp(c[1], 196, t), lerp(c[2], 152, t)]; const lo = clamp(1 - h / 40, 0, 1) * 0.12; c = [c[0] * (1 - lo), c[1] * (1 - lo * 0.6), c[2] * (1 - lo)]; }
+            if (gr > 0.85) { const t = clamp((gr - 0.85) * 1.6, 0, 0.7); c = [lerp(c[0], 112, t), lerp(c[1], 92, t), lerp(c[2], 74, t)]; }
+            const nx = -hx / 6, nz = -hz / 6, nl = Math.hypot(nx, 1, nz), dl = (nx * -0.6 + 1.1 + nz * -0.6) / (nl * 1.383);
+            const shd = clamp(0.38 + dl * 0.78, 0.45, 1.3); c = [c[0] * shd, c[1] * shd, c[2] * shd];
+            const fl = (v) => Math.floor(Math.max(0, v) / 10), q = fl(h); if (h > 1 && (fl(h1) !== q || fl(h2) !== q || fl(h3) !== q || fl(h4) !== q)) { const idx = [h1, h2, h3, h4].some(v => Math.floor(Math.max(0, v) / 50) !== Math.floor(h / 50)); const k2 = idx ? 0.55 : 0.74; c = [c[0] * k2, c[1] * k2 * 0.96, c[2] * k2 * 0.9]; }
           }
           const i = (yy * S + x) * 4; img.data[i] = c[0]; img.data[i + 1] = c[1]; img.data[i + 2] = c[2]; img.data[i + 3] = 255;
         }
@@ -823,6 +827,7 @@ export class UI {
     const mc = this.mapCanvas(), k = mc.width / (HALF * 2); ctx.fillStyle = '#123848'; ctx.fillRect(0, 0, S, S);
     ctx.imageSmoothingEnabled = true; ctx.drawImage(mc, (V.cx - V.vh + HALF) * k, (V.cz - V.vh + HALF) * k, V.vh * 2 * k, V.vh * 2 * k, 0, 0, S, S);
     this.mapMarkers(ctx, (x, z) => [(x - V.cx + V.vh) * sc, (z - V.cz + V.vh) * sc], this.mapZ === 2 ? 1.2 : 1, S);
+    const ma = $('#mapAlt'); if (ma && G.player && !G.player.zone) ma.textContent = `現在地の標高 ${Math.round(G.world.terrainH(G.player.pos.x, G.player.pos.z))}m`;
   }
   drawMinimap() {
     const cv = $('#mmC'); if (!cv || !G.player) return; const ctx = cv.getContext('2d'), S = cv.width, p = G.player.pos, zone = G.player.zone;
@@ -876,7 +881,7 @@ export class UI {
       h += `<div class="ctitle">動作の記録（固まった時）</div><div class="sumline">${L.length ? L.map(esc).join('<br>') : 'まだ記録はありません（0.12秒以上止まった時に記録）'}<br><small class="dim">${esc(info)}</small></div>${L.length ? `<button data-a="copy" data-v="${esc([info, ...L].join(' / '))}" class="mini">記録をコピー</button>` : ''}`; } // v10.1
     h += `<div class="rb"><button data-a="help">❓ 遊び方・操作</button><button data-a="fullscreen">⛶ 全画面</button><button data-a="saveQuit" class="danger">💾 セーブしてタイトルへ</button></div></div><div class="col right">`;
     h += `<div class="ctitle">設定</div><div class="setrow">視点感度 ${opt('sens', [[0.5, '低'], [1, '中'], [1.6, '高'], [2.4, '最高']])}</div><div class="setrow">カメラ距離 ${opt('view', [[1, '近い'], [3, '普通'], [5, '遠い']])}</div><div class="setrow">視野角 ${opt('fov', [[60, '60'], [70, '70'], [85, '85']])}</div><div class="setrow">視点 ${opt('fpv', [[true, '一人称'], [false, '三人称']])}<small class="dim"> （V キー/📷でも切替）</small></div><div class="setrow">画質 ${opt('quality', [[0, '低'], [1, '中'], [2, '高']])}</div><div class="setrow">🪶 軽量化モード ${opt('lite', [[false, 'OFF'], [true, 'ON']])}</div><div class="sumline dim">軽量化モード：解像度・描画距離を下げ、影・足元の草・鳥や蛍などの演出を省略して動きを軽くします（再読み込みで反映）</div><div class="setrow">他のアプリの音楽と同時再生 ${opt('mix', [[true, 'ON'], [false, 'OFF']])}</div><div class="sumline dim">ON：Spotifyなどを流したままゲームの音も鳴ります（iPhoneはマナーモード中はゲーム音が消えます）</div><div class="setrow">音量 ${opt('sound', [[0, 'OFF'], [0.3, '小'], [0.6, '中'], [1, '大']])}</div><div class="setrow">上下反転 ${opt('invert', [[false, 'OFF'], [true, 'ON']])}</div>`;
-    h += `<div class="sumline dim">${G.day}日目　バージョン v12.7</div></div></div>`; return h;
+    h += `<div class="sumline dim">${G.day}日目　バージョン v12.8</div></div></div>`; return h;
   }
   // ---------- HUD ----------
   buildHotbar() { const hb = $('#hotbar'); hb.innerHTML = Array.from({ length: 10 }, (_, i) => `<div class="hs" data-hot="${i}"><span class="k">${(i + 1) % 10}</span><span class="ic"></span><span class="q"></span><i class="dur"></i></div>`).join(''); }
@@ -972,7 +977,7 @@ export class UI {
     this.hudGauges(p);
     const tt = $('#temp'); tt.textContent = `${p.ambient.toFixed(0)}°`; tt.className = p.cold ? 'cold' : p.heat ? 'hot' : '';
     const hrs = G.tod * 24; $('#clock').textContent = `${G.day}日目 ${String(Math.floor(hrs)).padStart(2, '0')}:${String(Math.floor(hrs % 1 * 60)).padStart(2, '0')} ${G.weather && G.weather.type !== 'clear' ? G.weather.cur && WEATHER_IC[G.weather.type] : hrs > 6 && hrs < 18 ? '☀️' : '🌙'}`;
-    const zone = p.zone; $('#zone').textContent = zone ? (zone.kind === 'cave' ? zone.ent.n : SPECIES[zone.id].n + 'の間') : G.world.regionName(p.pos.x, p.pos.z);
+    const zone = p.zone; $('#zone').textContent = zone ? (zone.kind === 'cave' ? zone.ent.n : SPECIES[zone.id].n + 'の間') : `${G.world.regionName(p.pos.x, p.pos.z)}　▲${Math.max(0, Math.round(G.world.terrainH(p.pos.x, p.pos.z)))}m`; // v12.8：標高
     $('#lvl').textContent = `Lv ${p.lvl}`; $('#xpb i').style.width = pct(p.xp, xpNeed(p.lvl)); $('#pts').style.display = p.pts > 0 ? '' : 'none'; $('#pts').textContent = `+${p.pts}`;
     $('#netst').textContent = G.net.room ? `👥 ${G.net.room}（${G.remote.size + 1}人）` : G.net.online ? '🟢' : '🟠オフライン';
     this.renderHotbar();
@@ -1008,7 +1013,7 @@ export class UI {
       } else if (t.k === 'node') ph = `E：${t.label}を採取`;
       else if (t.k === 'st') { const pt = partOf(t.o.s.t); ph = pt === 'door' || pt === 'gate' ? `E：${t.o.s.open ? '閉める' : '開ける'}` : `E：${t.label}を開く`; }
       else if (t.k === 'drop') { const d = t.o && t.o.d, left = d && d.exp ? Math.max(0, (d.exp - G.game.now()) / 1000) : null; ph = `${G.input.touch ? '✋' : 'E'}：${t.label}を開く${left != null ? `（残り ${fmtT(left)}）` : ''}`; } else if (t.k === 'egg') { const e = t.o, [lo, hi] = incubRange(e.sp), T = e.temp, ok = T != null && T >= lo && T <= hi; ph = `${G.input.touch ? '✋' : 'E'}：拾う｜孵化 ${Math.floor((e.inc || 0) * 100)}%（残り ${fmtT((1 - (e.inc || 0)) * eggTime(e))}）｜${T != null ? T + '℃ ' : ''}${T == null ? '' : ok ? '✅適温' : T < lo ? '❄️寒すぎる' : '🔥暑すぎる'}（適温 ${lo}〜${hi}℃）｜卵の体力 ${Math.round((e.hp ?? 1) * 100)}%`; } // v10
-      else if (t.k === 'note') ph = 'E：ノートを読む'; else if (t.k === 'ob') ph = 'E：オベリスクを調べる'; else if (t.k === 'cave') ph = `E：${t.label}に入る`; else if (t.k === 'exit') ph = 'E：外に出る'; else if (t.k === 'art') ph = 'E：アーティファクトを取る'; else if (t.k === 'arenaExit') ph = 'E：島へ帰還';
+      else if (t.k === 'note') ph = 'E：ノートを読む'; else if (t.k === 'ob') ph = 'E：オベリスクを調べる'; else if (t.k === 'cave') ph = `🕳️ ${t.label}：そのまま奥へ歩くと入れる（E でも）`; else if (t.k === 'exit') ph = 'E：外に出る'; else if (t.k === 'art') ph = 'E：アーティファクトを取る'; else if (t.k === 'arenaExit') ph = 'E：島へ帰還';
       tg.innerHTML = th; tg.style.display = th ? '' : 'none'; pr.textContent = ph; pr.style.display = ph ? '' : 'none';
     } else { tg.style.display = 'none'; const wt = p.nearWater && p.nearWater(); pr.textContent = wt ? 'E：水を飲む／水袋に補給' : ''; pr.style.display = wt ? '' : 'none'; }
     if (!t && G.game.netCutP) { const n = G.game.netCut || 0; pr.textContent = `${G.input.touch ? '✋' : 'E'}長押し：${G.game.nameOf(G.game.netCutP.code)} のネットを切る${n > 0 ? ' ' + '▮'.repeat(Math.ceil(n / 1.5 * 6)) + '▯'.repeat(6 - Math.ceil(n / 1.5 * 6)) : ''}`; pr.style.display = ''; } // v11.10

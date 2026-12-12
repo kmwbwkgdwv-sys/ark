@@ -88,10 +88,21 @@ export class Game {
     G.cr.list.clear(); G.cr.eggs.clear(); for (const id of [...G.build.st.keys()]) G.build.del(id); G.build.drops.clear(); this.arts = {};
     for (const n of this.world.nodes) if (n.dead) this.world.reviveNode(n);
     const meta = await net.db.get(net.wp('meta')); if (meta) { G.tod = meta.tod ?? 0.3; G.day = meta.day || 1; } else { G.tod = 0.3; G.day = 1; }
+    await this.terrainSync();
     if (host) { const wt = meta && meta.w && WEATHER[meta.w] ? meta.w : 'clear'; G.weather.type = wt; Object.assign(G.weather.cur, WEATHER[wt]); G.weather.timer = rnd(200, 500); }
     this.logList = []; this.joinT = this.now();
     this.subWorldData(host);
     if (host) { await this.loadHostWorld(); G.cr.initialSpawn(); }
+  }
+  // v12.8：起伏を足した地形。以前からある拠点（この版で初めて入った時に建っていた建物）のまわりは、建物が埋まったり浮いたりしないよう元の高さのまま。
+  // その場所の一覧は島のデータ（terr）に保存して、仲間全員が同じ地形になるようにする
+  async terrainSync() {
+    const net = G.net, W = this.world; if (!W.protect) return; let tr = null;
+    try { tr = await net.db.get(net.wp('terr')); } catch { }
+    if (!tr || tr.v !== 2) { let st = null; try { st = await net.db.get(net.wp('st')); } catch { }
+      const cells = new Map(); for (const v of Object.values(st || {})) { if (!v || !isFinite(v.x) || !isFinite(v.z) || W.zoneAt(v.x, v.z) || Math.abs(v.x) > HALF || Math.abs(v.z) > HALF) continue; const cx = Math.round(v.x / 12) * 12, cz = Math.round(v.z / 12) * 12, k = cx + ',' + cz; if (!cells.has(k)) cells.set(k, [cx, cz, 15]); }
+      tr = { v: 2, keep: [...cells.values()], at: this.now() }; try { await net.db.set(net.wp('terr'), tr); } catch { } }
+    const n = W.protect(Object.values(tr.keep || {})); if (n) { if (G.ui) { G.ui.mapCv = null; } } if (G.decor) { G.decor.cache.clear(); G.decor.key = ''; }
   }
   // 島のデータ（建物・落とし物・ログ・アーティファクト、ゲストはテイム・卵も）を購読
   subWorldData(host) {
@@ -1002,10 +1013,10 @@ export class Game {
   // v12.5：洞窟へ入る（ボタン、または入口のトンネルへ歩いて入る）。中は入口の広間から始まり、奥へ進むほど暗くなる
   enterCave(id) {
     const cv = this.world.caves[id], p = G.player; if (!cv) return; if (p.mount) { const c = G.cr.get(p.mount); if (c && !G.cr.caveFit(c)) { if (G.t - (this.bigNoteT || -9) > 4) { this.bigNoteT = G.t; G.ui.notify('大きな恐竜は洞窟に入れません（入れるのはサーベルタイガー・ダイアウルフ・ティラコレオ・バリオニクスくらいの大きさまで）'); } return; } }
-    this.caveT = G.t; this.caveArm = false; this.bringFollowers(cv.start.x, cv.y, cv.start.z, 'c' + cv.id, true); this.teleport(cv.start.x, cv.y, cv.start.z, `${cv.ent.n}に入った ─ ${cv.themeN || ''}`); this.fadeT = 0.55; this.faceYaw(Math.PI / 2); // 洞窟の奥（東）を向く
+    this.caveT = G.t; this.caveArm = false; this.bringFollowers(cv.start.x, cv.y, cv.start.z, 'c' + cv.id, true); this.teleport(cv.start.x, cv.y, cv.start.z, `${cv.ent.n}に入った ─ ${cv.themeN || ''}`); this.fadeT = 0.3; this.faceYaw(Math.PI / 2); // 洞窟の奥（東）を向く
     if (!this.caveTip) { this.caveTip = 1; setTimeout(() => G.ui.notify('💡 奥へ進むほど暗い。たいまつを持とう。崖の上の岩棚はクライミングピックで登れる（つるのある所は素手でも）'), 2500); }
   }
-  exitCave(cv) { const e = cv.ent; this.caveT = G.t; this.caveArm = false; this.bringFollowers(e.x + Math.sin(e.ry) * 10, e.y, e.z + Math.cos(e.ry) * 10, 's', true); this.teleport(e.x + Math.sin(e.ry) * 8, e.y, e.z + Math.cos(e.ry) * 8, '地上へ戻った'); this.fadeT = 0.55; this.faceYaw(e.ry); } // 洞窟に背を向ける
+  exitCave(cv) { const e = cv.ent; this.caveT = G.t; this.caveArm = false; this.bringFollowers(e.x + Math.sin(e.ry) * 10, e.y, e.z + Math.cos(e.ry) * 10, 's', true); this.teleport(e.x + Math.sin(e.ry) * 8, e.y, e.z + Math.cos(e.ry) * 8, '地上へ戻った'); this.fadeT = 0.3; this.faceYaw(e.ry); } // 洞窟に背を向ける
   // v12.5.1：向きはカメラの向き（camYaw）で決まるので、両方を変える（以前は p.yaw だけ変えていたため、前に進み続けると入口と出口を行ったり来たりして固まった）
   faceYaw(a) { const p = G.player, I = G.input && G.input.I; p.yaw = a; if (I) I.camYaw = a; if (p.mount) { const c = G.cr.get(p.mount); if (c) c.ry = a; } }
   // 入口・出口のトンネルへ歩いて入ると、そのまま切り替わる（ボタンを押さなくてよい）
@@ -1015,10 +1026,10 @@ export class Game {
     if (!this.caveArm) { const mv0 = p.mount ? G.cr.get(p.mount) : null, sp0 = mv0 ? Math.hypot(mv0.vx || 0, mv0.vz || 0) : Math.hypot(p.vel.x, p.vel.z); let far = true;
       if (!zone) { for (const e of W.caveEntrances) if (Math.hypot(p.pos.x - e.x, p.pos.z - e.z) < 7) far = false; } else if (zone.kind === 'cave') { if (p.pos.x - zone.exitPos.x < 5 && Math.abs(p.pos.z - zone.exitPos.z) < 6) far = false; }
       if ((far || sp0 < 0.3) && G.t - (this.caveT || -9) > 1.5) this.caveArm = true; return; }
-    if (G.t - (this.caveT || -9) < 2.5) return; const mv = p.mount ? G.cr.get(p.mount) : null, sp = mv ? Math.hypot(mv.vx || 0, mv.vz || 0) : Math.hypot(p.vel.x, p.vel.z); if (sp < 0.8) return;
+    if (G.t - (this.caveT || -9) < 2.0) return; const mv = p.mount ? G.cr.get(p.mount) : null, sp = mv ? Math.hypot(mv.vx || 0, mv.vz || 0) : Math.hypot(p.vel.x, p.vel.z); if (sp < 0.35) return;
     const vx = mv ? mv.vx : p.vel.x, vz = mv ? mv.vz : p.vel.z;
-    if (!zone) { for (const e of W.caveEntrances) { const dx = p.pos.x - e.x, dz = p.pos.z - e.z; if (Math.abs(dx) > 6 || Math.abs(dz) > 6) continue; const fx = Math.sin(e.ry), fz = Math.cos(e.ry), along = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx); if (along < 1.2 && along > -3 && side < 2.6 && (vx * fx + vz * fz) < -0.5 * sp) { this.enterCave(e.id); return; } } }
-    else if (zone.kind === 'cave') { const ex = zone.exitPos; if (p.pos.x - ex.x < 1.6 && Math.abs(p.pos.z - ex.z) < 3.5 && vx < -0.5 * sp) this.exitCave(zone); }
+    if (!zone) { for (const e of W.caveEntrances) { const dx = p.pos.x - e.x, dz = p.pos.z - e.z; if (Math.abs(dx) > 6 || Math.abs(dz) > 6) continue; const fx = Math.sin(e.ry), fz = Math.cos(e.ry), along = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx); if (along < 2.6 && along > -6 && side < 4.3 && (vx * fx + vz * fz) < -0.3 * sp) { this.enterCave(e.id); return; } } } // v12.8：入口の幅いっぱい・少し手前から、歩いて入れる
+    else if (zone.kind === 'cave') { const ex = zone.exitPos; if (p.pos.x - ex.x < 2.4 && Math.abs(p.pos.z - ex.z) < 4.2 && vx < -0.3 * sp) this.exitCave(zone); }
   }
   async pickArtifact(cv) {
     const now = this.now(); const ra = this.arts[cv.id] || 0; if (now < ra) { G.ui.notify(`アーティファクトは再生成中です（あと${Math.ceil((ra - now) / 60000)}分）`); return; }
