@@ -1,4 +1,5 @@
 // ゲーム本体：ループ・カメラ・環境・ターゲット・同期・ボス・補給物資・セーブ
+import { graphics } from './graphics.js';
 import { G } from './state.js';
 import { Renderer } from './engine/gl.js';
 import { withDetail, Geo } from './engine/geom.js';
@@ -45,37 +46,27 @@ const TIER_OF = { beach: [0xffffff, 0x40ff40], grass: [0xffffff, 0x40ff40], fore
 export class Game {
   constructor(canvas) {
     G.game = this; this.canvas = canvas;
-    const lite = !!G.settings.lite;
-    // PC向けUltraは追加の描画負荷が大きいため、タッチ端末ではHigh相当に制限する。
-    const requestedQ = Math.max(0, Math.min(3, Number(G.settings.quality) || 0));
-    const q = lite ? 0 : (G.input && G.input.touch ? Math.min(2, requestedQ) : requestedQ);
-    this.qualityLevel = q;
+    const preset = this.graphics = graphics(G.settings, !!G.input?.touch);
+    const {q, lite, mobile} = preset;
     this.lite = lite;
+    // スマホは高解像度でも遠くのオブジェクト数を抑える
+    const lod = mobile ? Math.min(q, 2) : q;
     G.detail = [
-      { cr: 1, hi: 0, lm: 1, near: 0, tlod: 140 },
-      { cr: 1.6, hi: 1.6, lm: 1.6, near: 70, tlod: 230 },
-      { cr: 2.0, hi: 2.0, lm: 2.0, near: 110, tlod: 340 },
-      { cr: 2.25, hi: 2.25, lm: 2.2, near: 145, tlod: 430 }
-    ][q] || { cr: 1.6, hi: 1.6, lm: 1.6, near: 70, tlod: 230 };
-    this.shCfg = [[0, 0], [1024, 58], [2048, 90], [3072, 108]][q] || [1024, 58];
-    this.grassR = [20, 36, 54, 66][q] ?? 36;
-    if (lite) { this.shCfg = [0, 0]; this.grassR = 0; }
-    // v7.1：スマホは恐竜の分割数と毛・羽の本数を控えめに（モデル作りの待ちで固まる・メモリ不足で落ちるのを防ぐ）
-    if (G.input && G.input.touch) { G.detail.cr = Math.min(G.detail.cr, 1.3); furCoat.k = 0.6; }
-    this.R = G.R = new Renderer(canvas, {
-      pixelRatio: Math.min(devicePixelRatio || 1, lite ? 0.62 : q >= 3 ? 2.0 : q >= 2 ? 1.6 : q === 0 ? 0.8 : 1.15),
-      shadow: this.shCfg[0], aa: !lite,
-      terrTex: lite ? 0 : q >= 3 ? 1024 : q === 0 ? 256 : 512,
-      folTex: lite || q === 0 ? 256 : 512,
-      refr: !lite && q >= 1
-    }); // v12.10：PC Ultra / mobile High cap
+      {cr:1, hi:0, lm:1, near:0, tlod:140},
+      {cr:1.6, hi:1.6, lm:1.6, near:70, tlod:230},
+      {cr:2, hi:2, lm:2, near:110, tlod:340},
+      {cr:2.2, hi:2.1, lm:2, near:124, tlod:400}
+    ][lod];
+    if (mobile) { G.detail.cr = Math.min(G.detail.cr, 1.3); furCoat.k = 0.6; }
+    this.R = G.R = new Renderer(canvas, preset);
+    this.shCfg = [this.R.shSize, preset.extent]; this.grassR = preset.grass;
     this.world = G.world = new World(); this.world.buildMeshes(this.R);
-    G.decor = new Decor(this.R); G.weather = new Weather(); G.life = new Life(this.R); this.shake = 0; this.R.skinDetail = q >= 1; this.maxPR = this.R.pixelRatio; this.adaptive = !/debug/.test(location.search);
+    G.decor = new Decor(this.R); G.weather = new Weather(); G.life = new Life(this.R); this.shake = 0; this.R.skinDetail = q >= 1; this.resolutionMode();
     G.cr = new Creatures(); G.build = new Build(); G.fx = new FX(); G.pins = new Pins(); // v9：スポットピン
     G.glb = new Map(); loadModels(this.R).then(m => { G.glb = m; }).catch(() => { }); // v12.7：assets/models の .glb（あれば）
     this.mat = m4(); this.mat2 = m4(); this.camDist = 4.2; this.fp = G.settings.fpv !== false; this.target = null; this.night = 0; this.saveT = 4; this.netSaveT = 8; this.netT = 0; this.snapT = 0; this.metaT = 0; this.supplyT = 240; this.lastTime = 0; this.arts = {}; this.boss = null; this.tmT = 0; this.crateT = 30;
-    this.pRig = new Rig(humanBones()); this.pModel = null; this.heldMesh = {}; this.remoteModels = new Map(); this.viewDist = G.settings.lite ? 210 : [260, 380, 520, 620][q] || 380;
-    this.farDist = G.settings.lite ? 430 : [620, 860, 1150, 1380][q] || 860; // 地形・遠景の描画距離（広い島を見渡せるように）
+    this.pRig = new Rig(humanBones()); this.pModel = null; this.heldMesh = {}; this.remoteModels = new Map(); this.viewDist = G.settings.lite ? 210 : [260, 380, 520, 610][lod] || 380;
+    this.farDist = G.settings.lite ? 430 : [620, 860, 1150, 1400][lod] || 860; // 地形・遠景の描画距離（広い島を見渡せるように）
     this.fadeT = 0; this.labels = []; this.tps = new Map(); this.tpE = new Map(); this.tpMark = new Set(); this.tpPil = [];
     addEventListener('resize', () => { this.R.resize(); applyLayout(); }); applyLayout();
   }
@@ -706,7 +697,7 @@ export class Game {
     if (this.ctxLost) return; requestAnimationFrame((tt) => this.loop(tt)); this.lastLoop = performance.now();
     let dt = (t - this.last) / 1000; this.last = t; if (!(dt > 0)) dt = 0.016;
     if (dt > 1.2 && !document.hidden && G.started) this.saveSoon(); // 長く固まった直後は早めに保存しておく
-    if (dt < 0.25 && this.adaptive) this.adapt(dt);
+    if (dt < 1.2 && this.adaptive) this.adapt(Math.min(dt, 0.15));
     dt = Math.min(dt, 0.05); if (this.hitStopU && performance.now() < this.hitStopU) dt *= 0.12; // v12.1：当たった瞬間のわずかなヒットストップ
     G.dt = dt; G.t += dt;
     const pf0 = performance.now(), gap = pf0 - (this._pfEnd || pf0); let pf1 = pf0;
@@ -718,15 +709,33 @@ export class Game {
     const dt = Math.min((now - this.last) / 1000, 0.5); this.last = now; const n = Math.ceil(dt / 0.05);
     try { for (let k = 0; k < n; k++) { G.dt = dt / n; G.t += dt / n; this.update(dt / n); } } catch (e) { console.warn(e); }
   }
-  // 動的解像度：処理が重いときは解像度→草→影の順に下げて、なめらかな動きを優先
+  resolutionMode() {
+    this.adaptive = G.settings.dynamic !== false && !/debug/.test(location.search);
+    this.R.pixelRatio = this.graphics.pixelRatio;
+    this.shCfg[0] = this.R.shSize;
+    this.grassR = this.graphics.grass;
+    this.ft = null; this.adT = 0;
+    this.R.resize();
+  }
+  // 最初の読み込みを除き、混雑が続いたときだけ下げる。回復時には影と草も復帰。
   adapt(dt) {
-    this.ft = this.ft == null ? dt : this.ft * 0.94 + dt * 0.06; this.adT = (this.adT || 0) + dt; if (this.adT < 1.5) return; this.adT = 0;
-    const R = this.R, max = this.maxPR, min = Math.min(max, 0.6);
-    if (this.ft > 0.026) {
-      if (R.pixelRatio > min + 0.01) R.pixelRatio = Math.max(min, R.pixelRatio - 0.1);
-      else if (this.grassR > 14) this.grassR = Math.round(this.grassR * 0.7);
-      else if (this.shCfg[0] && this.ft > 0.03) { this.shCfg = [0, 0]; }
-    } else if (this.ft < 0.0178 && R.pixelRatio < max) R.pixelRatio = Math.min(max, R.pixelRatio + 0.05);
+    if (document.hidden || G.t < 3) return;
+    this.ft = this.ft == null ? dt : this.ft * 0.94 + dt * 0.06;
+    this.adT += dt;
+    if (this.adT < 2) return;
+    this.adT = 0;
+    const R = this.R, g = this.graphics;
+    const max = Math.min(g.pixelRatio, R.ratioLimit), min = Math.min(g.minRatio, max);
+    const current = Math.min(R.pixelRatio, max);
+    if (this.ft > (g.mobile ? 0.035 : 0.027)) {
+      if (current > min + 0.01) R.pixelRatio = Math.max(min, current - 0.1);
+      else if (this.grassR > 14) this.grassR = Math.round(this.grassR * 0.75);
+      else if (this.ft > 0.044 && g.q < 2) this.shCfg[0] = 0;
+    } else if (this.ft < (g.mobile ? 0.024 : 0.019)) {
+      if (R.shSize && !this.shCfg[0]) this.shCfg[0] = R.shSize;
+      else if (current < max) R.pixelRatio = Math.min(max, current + 0.08);
+      else this.grassR = Math.min(this.grassR + 5, g.grass);
+    }
   }
   update(dt) {
     const inp = G.input.poll(); const p = G.player;
@@ -886,16 +895,16 @@ export class Game {
     const day = clamp(sy * 3 + 0.35, 0, 1), dusk = clamp(1 - Math.abs(sy) * 4, 0, 1) * (sy > -0.25 ? 1 : 0); this.night = 1 - day;
     const W = G.weather, wc = W.cur, cloud = wc.cloud, overcast = clamp((cloud - 0.35) / 0.65, 0, 1), flash = W.flash;
     const mix3 = (a1, b1, t) => [lerp(a1[0], b1[0], t), lerp(a1[1], b1[1], t), lerp(a1[2], b1[2], t)];
-    let skyTop = mix3([0.015, 0.025, 0.07], [0.2, 0.42, 0.82], day), skyHor = mix3([0.04, 0.06, 0.12], [0.66, 0.79, 0.95], day);
+    let skyTop = mix3([0.015, 0.025, 0.07], [0.085, 0.32, 0.59], day), skyHor = mix3([0.04, 0.06, 0.12], [0.75, 0.855, 0.91], day);
     skyHor = mix3(skyHor, [1.0, 0.56, 0.3], dusk * 0.7 * (1 - overcast * 0.7)); skyTop = mix3(skyTop, [0.32, 0.3, 0.5], dusk * 0.35);
     const grey = (c, k) => { const m = (c[0] + c[1] + c[2]) / 3; return mix3(c, [m, m, m * 1.04], k); };
     skyTop = grey(skyTop, overcast * 0.85).map(v => v * (1 - overcast * 0.35)); skyHor = grey(skyHor, overcast * 0.8).map(v => v * (1 - overcast * 0.25));
     const moon = [-sun[0], -sun[1], 0.35];
     const sunUp = clamp(sy * 4, 0, 1);
-    let sunCol = sy > 0 ? mix3([1.5, 0.75, 0.38], [1.75, 1.65, 1.48], clamp(sy * 2.5, 0, 1)).map(v => v * sunUp) : [0.16, 0.21, 0.36].map(v => v * clamp(-sy * 3, 0, 1));
+    let sunCol = sy > 0 ? mix3([1.5, 0.75, 0.38], [1.78, 1.58, 1.31], clamp(sy * 2.5, 0, 1)).map(v => v * sunUp) : [0.16, 0.21, 0.36].map(v => v * clamp(-sy * 3, 0, 1));
     sunCol = sunCol.map(v => v * wc.sun);
     const lightDir = sy > 0 ? sun : [moon[0], -moon[1] > 0 ? -moon[1] : 0.3, moon[2]];
-    let skyA = mix3([0.05, 0.065, 0.12], [0.4, 0.46, 0.6], day), gnd = mix3([0.03, 0.03, 0.04], [0.22, 0.2, 0.16], day);
+    let skyA = mix3([0.05, 0.065, 0.12], [0.34, 0.435, 0.57], day), gnd = mix3([0.03, 0.03, 0.04], [0.22, 0.2, 0.16], day);
     skyA = mix3(skyA, [0.6, 0.45, 0.4], dusk * 0.25); skyA = grey(skyA, overcast * 0.6).map(v => v * (1 + overcast * 0.2 * day));
     let fogCol = skyHor, fogNear = this.viewDist * 0.5, fogFar = this.farDist, indoor = 0, expo = lerp(1.5, 1.0, day);
     const p = G.player, zone = p ? this.world.zoneAt(p.pos.x, p.pos.z) : null;
@@ -1128,14 +1137,15 @@ export class Game {
     const A = this.fpRig || (this.fpRig = new Rig(humanBones())); A.reset();
     const atk = p.atkT > 0 ? Math.sin((1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.5)) * Math.PI) : 0, aim = !!(it && it.cat === 'ranged' && (I.aim || p.atkT > 0));
     humanAnim(A, 0, 0, 0, G.t, false, { hold: !!it, fist: !it && p.atkT > 0 });
-    const Rr = A.rot, mv = Math.min(1, p.moving / 4), bob = Math.sin(p.walkPh * 3.2) * mv, sw = Math.cos(p.walkPh * 1.6) * mv;
+    const Rr = A.rot, mv = Math.min(1, p.moving / 4), bob = Math.cos(p.walkPh * 2 - .55) * mv + .26*Math.sin(G.t*1.53), sw = Math.cos(p.walkPh - .07) * mv;
     // 右腕：前下へ伸ばし肘を曲げて手を画面右下に。攻撃で振りかぶって振り下ろす
     const melee = !aim && (!it || !['ranged', 'throw', 'food', 'water'].includes(it.cat)), prog = p.atkT > 0 ? 1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.55) : 0;
     const [sh, sp, el] = melee && p.atkT > 0 ? swingPose(prog) : [0, 0, 0];
     Rr[18] = (it ? -0.8 : -0.62) + sh * 0.45 + bob * 0.04 - (aim ? 0.55 : 0) + (!melee ? atk * 0.35 : 0); Rr[19] = 0.18 + sp * 0.8 - (!melee ? atk * 0.25 : 0); Rr[20] = 0; Rr[21] = (it ? -1.05 : -0.8) + el * 0.55 + (aim ? 0.75 : 0) + (!melee ? atk * 0.6 : 0);
     Rr[12] = -0.62 + sw * 0.04 - (aim ? 0.6 : 0); Rr[13] = -0.18 + (aim ? 0.35 : 0); Rr[14] = 0; Rr[15] = -0.8 + (aim ? 0.6 : 0);
-    const bones = A.compute(); for (const b of [0, 1, 2, 3, 8, 9, 10, 11]) bones.fill(0, b * 16, b * 16 + 16);
-    if (it && !aim && it.cat !== 'ranged' && !(it.cat === 'melee' && it.two)) { bones.fill(0, 4 * 16, 4 * 16 + 16); bones.fill(0, 5 * 16, 5 * 16 + 16); }
+    if (!aim && !atk) { Rr[18] -= sw*(it ? .025 : .082); Rr[12] += sw*.052; Rr[15] -= .045*bob; Rr[21] -= .034*bob; }
+    const bones = A.compute(); for (const b of [0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19]) bones.fill(0, b * 16, b * 16 + 16);
+    if (it && !aim && it.cat !== 'ranged' && !(it.cat === 'melee' && it.two)) { bones.fill(0, 4 * 16, 4 * 16 + 16); bones.fill(0, 5 * 16, 5 * 16 + 16); bones.fill(0,12*16,14*16); }
     const yaw = I.camYaw, pitch = I.camPitch, sc = (p.look && p.look.h) || 1;
     const M1 = this.vmM1 || (this.vmM1 = m4()), T = this.vmT || (this.vmT = m4()), M = this.vmM || (this.vmM = m4());
     m4Compose(M1, this.cam[0], this.cam[1] - bob * 0.012 - atk * 0.02, this.cam[2], -pitch, yaw, sw * 0.012, 1);
@@ -1151,7 +1161,7 @@ export class Game {
       const it = p.heldItem(); const A = this.pRig; A.reset(); const moving = p.moving; p.walkPh = p.walkPh || 0;
       const atk = p.atkT > 0 ? Math.sin((1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.5)) * Math.PI) : 0;
       const melee = !p.mount && (!it || !['ranged', 'throw', 'food', 'water'].includes(it.cat)), swing = melee && p.atkT > 0 ? 1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.55) : null;
-      humanAnim(A, p.walkPh * 3.2, Math.min(1, moving / 4), atk, G.t, moving > 0.3, { aim: it && (it.cat === 'ranged') && (G.input.I.aim || p.atkT > 0), hold: !!it, swim: p.swim, sit: !!p.mount, crouch: p.crouch && !p.mount && !p.carriedBy, hang: !!p.carriedBy || !!p.climbing, swayR: p.carriedBy ? -clamp(((G.cr.get(p.carriedBy) || {}).anim || {}).turn || 0, -2, 2) * 0.12 : 0, ko: p.ko || !!p.downed, wh: (p.whT || 0) > G.t, swing, fist: !it && p.atkT > 0 });
+      humanAnim(A, p.walkPh, Math.min(1, moving / 2.3), atk, G.t, moving > 0.3, { body: p, aim: it && (it.cat === 'ranged') && (G.input.I.aim || p.atkT > 0), hold: !!it, swim: p.swim, sit: !!p.mount, crouch: p.crouch && !p.mount && !p.carriedBy, hang: !!p.carriedBy || !!p.climbing, swayR: p.carriedBy ? -clamp(((G.cr.get(p.carriedBy) || {}).anim || {}).turn || 0, -2, 2) * 0.12 : 0, ko: p.ko || !!p.downed, wh: (p.whT || 0) > G.t, swing, fist: !it && p.atkT > 0 });
       const myN = p.netU > G.t, myY = p.pos.y + (p.mount ? -0.55 : 0), myO = this.tpHuman('me', myY, p.hurtT > 0 || myN ? { ...(p.hurtT > 0 ? { tint: [1.5, 0.7, 0.7] } : {}), ...(myN ? { net: p.netU - G.t } : {}) } : null);
       if (myO !== null || !(this.warp && this.warp.st === 'load')) out.push({ me: true, rig: A, mesh: this.pModel, x: p.pos.x, y: myY, z: p.pos.z, ry: p.mount ? (G.cr.get(p.mount) || {}).ry || p.yaw : p.yaw, sc: p.look && p.look.h || 1, held: it ? it.id : null, opts: myO });
     }
@@ -1161,7 +1171,7 @@ export class Game {
       // 他プレイヤーの攻撃：攻撃フラグが立った瞬間から振りかぶり〜振り下ろしを再生
       const atkOn = !!(r.a & 16); if (atkOn && !r.wasAtk && !r.mt) r.swT = 0.0001; r.wasAtk = atkOn; if (r.swT > 0) { r.swT += (G.dt || 0.016) / 0.6; if (r.swT >= 1) r.swT = 0; }
       const rIt = r.h ? ITEMS[r.h] : null, rRanged = rIt && ['ranged', 'throw'].includes(rIt.cat);
-      r.rig.reset(); humanAnim(r.rig, r.ph * 3.2, r.mt ? 0 : clamp((r.spd || 0) / 4, 0, 1), rRanged && atkOn ? 0.8 : 0, G.t, (r.spd || 0) > 0.4, { hold: !!r.h, sit: !!r.mt, crouch: !!(r.a & 4), hang: !!(r.a & 1024), swim: !!(r.a & 8) && !r.mt, ko: !!(r.a & 64), wh: !!(r.a & 256), aim: rRanged && atkOn, swing: !rRanged && r.swT > 0 ? r.swT : null });
+      r.rig.reset(); humanAnim(r.rig, r.ph * 3.2, r.mt ? 0 : clamp((r.spd || 0) / 2.3, 0, 1), rRanged && atkOn ? 0.8 : 0, G.t, (r.spd || 0) > 0.4, { body: r, remote: true, hold: !!r.h, sit: !!r.mt, crouch: !!(r.a & 4), hang: !!(r.a & 1024), swim: !!(r.a & 8) && !r.mt, ko: !!(r.a & 64), wh: !!(r.a & 256), aim: rRanged && atkOn, swing: !rRanged && r.swT > 0 ? r.swT : null });
       let x = r.x, y = r.y, z = r.z, ry = r.ry; if (r.mt) { const c = G.cr.get(r.mt); if (c) { const s = G.cr.seatPos(c); x = s.x; y = s.y - 0.55; z = s.z; ry = c.ry; } }
       const ro = this.tpHuman('p:' + r.code, y, r.a & 512 ? { net: 99 } : null); if (ro === null && this.tpE.has('p:' + r.code)) continue;
       out.push({ rig: r.rig, mesh: m.mesh, x, y, z, ry, held: r.h || null, opts: ro, sc: r.look && r.look.h || 1 });
@@ -1215,9 +1225,12 @@ export class Game {
     if (!zone) for (const o of this.world.obelisks) { m4Compose(this.mat, o.x, o.y + 105, o.z, 0, 0, 0, 2.2, 1, 2.2); R.draw(this.world.mesh.beam[o.id], this.mat, { alpha: 0.22, add: true }); }
     if (!zone) for (const b of this.beacons()) { const bm = this.world.mesh.beam[this.world.obelisks[0].id]; m4Compose(this.mat, b.x, b.y + 60, b.z, 0, 0, 0, 0.9, 0.58, 0.9); R.draw(bm, this.mat, { alpha: 0.3, add: true, tint: [0.6, 0.42, 1] }); m4Compose(this.mat, b.x, b.y + 1.6, b.z, 0, G.t * 0.6, 0, 1.6, 0.008, 1.6); R.draw(bm, this.mat, { alpha: 0.45 + Math.sin(G.t * 2) * 0.1, add: true, tint: [0.7, 0.5, 1] }); } // v11：深淵の島のビーコン
     R.flushTransparent();
-    if (this.fp && !p.mount && !p.dead && !p.scope) this.drawViewModel(R);
+    // 腕の直前に深度が消えるため、先に島の陰影を計算する。
+    const hands = this.fp && !p.mount && !p.dead && !p.scope && this.pModel;
+    if (hands) { R.post?.draw(R); this.drawViewModel(R); }
     if (!zone || zone.kind !== 'cave') G.weather.render(R);
     G.fx.renderPoints(R); G.life.renderPoints(R);
+    if (!hands) R.post?.draw(R);
   }
   // v12.7：画面に水が映っていそうか（見ている向きの扇形に地形の高さを調べる）。映っていない時は屈折用の画面の写し取りを省く
   waterInView() {

@@ -37,7 +37,7 @@ const norm = (v) => { const l = Math.hypot(...v); return v.map(a => a / l); };
 export class TitleScene {
   constructor(canvas) {
     this.cv = canvas; this.touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
-    this.R = new Renderer(canvas, { pixelRatio: Math.min(window.devicePixelRatio || 1, this.touch ? 1.15 : 1.5), aa: !this.touch, shadow: this.touch ? 1024 : 2048, refr: !this.touch, folTex: this.touch ? 256 : 512 }); // v12.8：影・水の屈折も本編と同じに
+    this.R = new Renderer(canvas, { pixelRatio: Math.min(window.devicePixelRatio || 1, this.touch ? 1.4 : 1.75), maxPixels: this.touch ? 1200000 : 3700000, terrTex: this.touch ? 256 : 512, aa: !this.touch, shadow: this.touch ? 1024 : 2048, refr: !this.touch, folTex: this.touch ? 256 : 512 }); // v12.8：影・水の屈折も本編と同じに
     this.t = 0; this.last = performance.now(); this.focus = 0; this.focusTo = 0; this.char = null; this.mat = new Float32Array(16); this.meshes = [];
     this.prevWorld = G.world; if (!G.world) G.world = { groundH: H, terrainH: H, biomeAt: () => 3 }; // 恐竜のアニメが足元の高さを見るため（本編が始まると置き換わる）
     this.build(); this.running = true; requestAnimationFrame((t) => this.loop(t));
@@ -126,6 +126,8 @@ export class TitleScene {
     for (const m of this.meshes) try { R.disposeMesh(m); } catch { }
     if (this.char) try { R.disposeMesh(this.char.mesh); } catch { }
     for (const I of this.trees || []) try { R.gl.deleteVertexArray(I.vao); R.gl.deleteBuffer(I.ibuf); } catch { }
+    for (const tex of [R.tA,R.tN,R.folTex,R.scTex,R.hTex,R.shTex]) if(tex) R.gl.deleteTexture(tex);
+    if(R.shFbo) R.gl.deleteFramebuffer(R.shFbo);
     if (G.world && G.world.terrainH === H) G.world = this.prevWorld || null;
   }
   animCreature(c, dt) {

@@ -5,15 +5,15 @@ import { m4Compose } from './engine/math.js';
 import { B, SEA } from './world.js';
 
 const RULES = {
-  [B.BEACH]: [['shell', 0.7], ['stick', 0.12], ['smallrock', 0.35], ['grassTall', 0.3]],
+  [B.BEACH]: [['shell', 0.7], ['stick', 0.12], ['smallrock', 0.35], ['dune', 1.35], ['fern', .45], ['shrub', .29], ['dryg', .38], ['log', .045]],
   [B.GRASS]: [['turf', 1], ['grass', 1.4], ['grassW', 0.9], ['clover', 1.0], ['flowerY', 0.5], ['flowerR', 0.28], ['flowerW', 0.4], ['flowerP', 0.2], ['smallrock', 0.12], ['fern', 0.1], ['log', 0.01], ['shrub', 0.07], ['mossrock', 0.03]],
-  [B.FOREST]: [['turfF', 1], ['fern', 2.9], ['grass', 1.05], ['clover', 0.9], ['mushroom', 0.34], ['smallrock', 0.18], ['flowerW', 0.12], ['log', 0.11], ['shrub', 0.98], ['deadleaves', 1.15], ['branch', 0.32], ['stump', 0.065], ['mossrock', 0.18], ['sapling', 0.17], ['forestfloor', 0.8]],
+  [B.FOREST]: [['turfF', 1], ['fern', 2.6], ['grass', 1.0], ['clover', 0.8], ['mushroom', 0.3], ['smallrock', 0.15], ['flowerW', 0.14], ['log', 0.09], ['shrub', 0.85], ['deadleaves', 0.7], ['branch', 0.25], ['stump', 0.05], ['mossrock', 0.12], ['sapling', 0.14]],
   [B.SWAMP]: [['reed', 1.7], ['grass', 1.6], ['fern', 1.0], ['mushroom', 0.45], ['lily', 0.7], ['log', 0.07], ['shrub', 0.35], ['branch', 0.2], ['stump', 0.07]],
   [B.SNOW]: [['snowgrass', 1.2], ['smallrock', 0.3]],
   [B.VOLCANO]: [['darkrock', 0.9], ['dryg', 0.7]],
   [B.MOUNTAIN]: [['turfF', 0.55], ['grass', 1.0], ['grassW', 0.5], ['smallrock', 0.6], ['flowerP', 0.12], ['dryg', 0.45], ['mossrock', 0.22], ['shrub', 0.12]],
 };
-const TYPES = ['turf', 'turfF', 'grass', 'grassW', 'clover', 'grassTall', 'snowgrass', 'dryg', 'flowerR', 'flowerY', 'flowerW', 'flowerP', 'fern', 'reed', 'mushroom', 'shell', 'stick', 'smallrock', 'darkrock', 'lily', 'log', 'shrub', 'stump', 'branch', 'mossrock', 'sapling', 'deadleaves', 'forestfloor'];
+const TYPES = ['dune', 'turf', 'turfF', 'grass', 'grassW', 'clover', 'grassTall', 'snowgrass', 'dryg', 'flowerR', 'flowerY', 'flowerW', 'flowerP', 'fern', 'reed', 'mushroom', 'shell', 'stick', 'smallrock', 'darkrock', 'lily', 'log', 'shrub', 'stump', 'branch', 'mossrock', 'sapling', 'deadleaves'];
 const hash = (i, j, k) => { let h = (i * 374761393 + j * 668265263 + k * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
 
 const BS = 16, C = 4;   // ブロック16m（4mセル×4）
@@ -56,6 +56,11 @@ export class Decor {
           const tf = t === 'turf' || t === 'turfF';
           const x = tf ? (i + 0.5) * C : i * C + hash(i, j, k * 7 + 2) * C, z = tf ? (j + 0.5) * C : j * C + hash(i, j, k * 7 + 3) * C;
           const h = W.terrainH(x, z); let y = h;
+          // 砂丘の植生は潮位より高い場所に群生させ、波打ち際を空ける。
+          if (b === B.BEACH && ['dune','fern','shrub','dryg'].includes(t)) {
+            const cover=.53*hash(i>>1,j>>1,208)+.47*hash(i,j,304);
+            if(h<.83 || cover < (t==='dune' ? .39 : .54)) continue;
+          }
           if (t === 'lily') { if (h > SEA - 0.3 || h < SEA - 1.8) continue; y = SEA + 0.03; }
           else { if (h < SEA + 0.15 && t !== 'reed') continue; if (t === 'reed' && h < SEA - 0.8) continue; }
           if (t !== 'smallrock' && t !== 'darkrock' && t !== 'mossrock' && W.slope(x, z) > 0.42) continue;
@@ -70,5 +75,5 @@ export class Decor {
     for (const t in tmp) { const L = tmp[t], a = new Float32Array(L.length * 16); L.forEach((m, q) => a.set(m, q * 16)); out[t] = a; }
     return out;
   }
-  render(R) { for (const t of TYPES) { const I = this.inst[t]; if (I.count) R.drawInst(I, { grass: true, wind: t === 'log' || t.includes('rock') || t === 'shell' || t === 'stick' || t === 'lily' || t === 'stump' || t === 'branch' || t === 'deadleaves' || t === 'forestfloor' ? 0 : t === 'shrub' || t === 'sapling' ? 0.4 : 1 }); } }
+  render(R) { for (const t of TYPES) { const I = this.inst[t]; if (I.count) R.drawInst(I, { grass: true, wind: t === 'log' || t.includes('rock') || t === 'shell' || t === 'stick' || t === 'lily' || t === 'stump' || t === 'branch' || t === 'deadleaves' ? 0 : t === 'shrub' || t === 'sapling' ? 0.4 : 1 }); } }
 }

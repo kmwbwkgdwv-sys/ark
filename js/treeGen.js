@@ -146,16 +146,25 @@ function palm(g, R, far) {
   for (let i = 0; i < 6; i++) g.tube([pts[i], pts[i + 1]], [0.27 - i * 0.016, 0.255 - i * 0.016], i % 2 ? 0x8a6a42 : 0x7a5a36, null, 0, far ? 6 : 9, null, false);
   g.mat = pm; Geo.detail = od; const top = pts[6];
   if (!far) for (let k = 0; k < 4; k++) g.ellipsoid(0.16, 0.18, 0.16, 0x5a3a1a, { x: top[0] + Math.cos(k * 1.6) * 0.3, y: top[1] - 0.35, z: top[2] + Math.sin(k * 1.6) * 0.3 }, 0, 6, 4);
-  g.fol = 1; const NF = far ? 8 : 10, NS = far ? 5 : 13;
+  g.fol = 1; const NF = far ? 11 : 17, NS = far ? 6 : 19;
   for (let f = 0; f < NF; f++) {
-    const a = f / NF * Math.PI * 2 + R() * 0.3, el = 0.35 + R() * 0.35 - (f % 3) * 0.12; let d = nrm([Math.cos(a), el, Math.sin(a)]); let p = [top[0], top[1], top[2]]; const L = 3.2 + R() * 0.8, st = L / NS;
-    const sideV = nrm(cross(d, [0, 1, 0])); const rach = [p];
-    for (let s = 0; s < NS; s++) { d = nrm([d[0], d[1] - 0.17 - s * 0.01, d[2]]); p = [p[0] + d[0] * st, p[1] + d[1] * st, p[2] + d[2] * st]; rach.push(p); }
+    // 羽状葉をらせん状に配置。新しい葉は上へ、古い葉ほど外側に垂れ下がる。
+    const a = f * 2.39996 + R() * .29, age = (f+.5)/NF;
+    const el = 1.44 - age*1.18 + (R()-.5)*.23, curl = 1.1 + age*.74;
+    const L = (3.45 + R()*.88) * (.72 + .28*Math.sin(Math.PI*age));
+    const sideV = [-Math.sin(a),0,Math.cos(a)], rach = [top];
+    let d;
+    for (let s = 1; s <= NS; s++) {
+      const t = (s-.5)/NS, pitch = el - curl*t*t, yaw = a+.12*t;
+      d = [Math.cos(yaw)*Math.cos(pitch), Math.sin(pitch), Math.sin(yaw)*Math.cos(pitch)];
+      rach.push(rach[s-1].map((v,i)=>v + d[i]*L/NS));
+    }
     const od2 = Geo.detail; Geo.detail = 1; g.tube(rach, rach.map((_, i) => 0.045 * (1 - i / rach.length) + 0.008), 0x6a7a3a, null, 0, 3, null, false); Geo.detail = od2;
-    for (let s = 1; s < rach.length; s++) { const t = s / rach.length, b = rach[s], ln = (0.95 - 0.55 * t * t) * (0.85 + R() * 0.2); const cc = hexRgb(s % 2 ? 0x5a9a3a : 0x4e8c34).map(v => v * (0.85 + R() * 0.25));
-      for (const sd of [-1, 1]) { const ld = nrm([sideV[0] * sd * 0.85 + d[0] * 0.45, -0.38 - t * 0.2, sideV[2] * sd * 0.85 + d[2] * 0.45]), w = 0.075 * (1 - t * 0.4); const nn = nrm(cross(ld, nrm(cross([0, 1, 0], ld)))); const up = nn[1] < 0 ? [-nn[0], -nn[1], -nn[2]] : nn; const sw = nrm(cross(ld, up));
+    for (let s = 1; s < rach.length; s++) { const t = s / rach.length, b = rach[s], ln = (.32+.72*Math.pow(Math.sin(t*3.14159),.7))*(.86+R()*.23); const cc = hexRgb(age>.9 ? 0x807137 : age<.28 ? 0x749338 : s%2 ? 0x427528 : 0x38662c).map(v => v * (0.85 + R() * 0.25));
+      d = nrm(b.map((v,i)=>v-rach[s-1][i]));
+      for (const sd of [-1, 1]) { const ld = nrm([sideV[0] * sd * 0.85 + d[0] * 0.45, d[1]*.36 - .18 - t*.24-R()*.15, sideV[2] * sd * 0.85 + d[2] * 0.45]), w = (far ? .35 : .133) * (1 - t * .36); const nn = nrm(cross(ld, nrm(cross([0, 1, 0], ld)))); const up = nn[1] < 0 ? [-nn[0], -nn[1], -nn[2]] : nn; const sw = nrm(cross(ld, up));
         const s0 = g.vcount; const tip = [b[0] + ld[0] * ln, b[1] + ld[1] * ln - ln * 0.12, b[2] + ld[2] * ln];
-        for (const [pp, c2] of [[[b[0] - sw[0] * w * 0.3, b[1], b[2] - sw[2] * w * 0.3], 0.7], [[b[0] + sw[0] * w * 0.3, b[1], b[2] + sw[2] * w * 0.3], 0.7], [[b[0] + ld[0] * ln * 0.5 + sw[0] * w, b[1] + ld[1] * ln * 0.5 - ln * 0.03, b[2] + ld[2] * ln * 0.5 + sw[2] * w], 1], [tip, 1.05], [[b[0] + ld[0] * ln * 0.5 - sw[0] * w, b[1] + ld[1] * ln * 0.5 - ln * 0.03, b[2] + ld[2] * ln * 0.5 - sw[2] * w], 1]])
+        for (const [pp, c2] of [[[b[0] - sw[0] * w * 0.75, b[1], b[2] - sw[2] * w * 0.75], 0.7], [[b[0] + sw[0] * w * 0.3, b[1], b[2] + sw[2] * w * 0.3], 0.7], [[b[0] + ld[0] * ln * 0.5 + sw[0] * w, b[1] + ld[1] * ln * 0.5 - ln * 0.03, b[2] + ld[2] * ln * 0.5 + sw[2] * w], 1], [tip, 1.05], [[b[0] + ld[0] * ln * 0.5 - sw[0] * w, b[1] + ld[1] * ln * 0.5 - ln * 0.03, b[2] + ld[2] * ln * 0.5 - sw[2] * w], 1]])
           g._push(pp[0], pp[1], pp[2], up[0] * 0.8 + ld[0] * 0.2, up[1], up[2] * 0.8 + ld[2] * 0.2, [cc[0] * c2, cc[1] * c2, cc[2] * c2, 0], 0, null);
         g.i.push(s0, s0 + 1, s0 + 2, s0, s0 + 2, s0 + 4, s0 + 4, s0 + 2, s0 + 3); }
     }

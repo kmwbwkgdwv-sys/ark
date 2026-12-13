@@ -1,3 +1,4 @@
+import { humanCycle } from './motion.js';
 // プレイヤー：サバイバルステータス・移動・採取・戦闘・クラフト・騎乗
 import { G } from './state.js';
 import { ABIL, crWeight, spdMul, riderSpecial, shoulderInsul } from './abilities.js';
@@ -300,7 +301,7 @@ export class Player {
     let dx = I.mx * -c + I.mz * s, dz = I.mx * s + I.mz * c; const dl = Math.hypot(dx, dz); if (dl > 1) { dx /= dl; dz /= dl; }
     const acc = (this.onGround || this.swim ? 14 : 3) * (this.kbU > G.t ? 0.1 : 1); // ノックバック中は少しだけ操作が効きにくい
     v.x += (dx * spd - v.x) * Math.min(1, acc * dt); v.z += (dz * spd - v.z) * Math.min(1, acc * dt);
-    this.moving = Math.hypot(v.x, v.z);
+    this.moving = Math.hypot(v.x, v.z); const walkX = p.x, walkZ = p.z;
     if (this.sprint && this.moving > 1) { this.st = Math.max(0, this.st - 9 * dt); this.stamDelay = 1; }
     // v12.5：クライミングピック（持ち物にあれば）・つるで、洞窟の岩棚をよじ登る（進みながらジャンプ長押し）
     const cl = !this.downed && !this.ko && dl > 0.3 && I.mz > 0.2 && this.zone ? W.caveCliffAhead(p, dx / (dl || 1), dz / (dl || 1), this.zone) : null; // 水の中からでも（裂け目の地底湖から）
@@ -327,9 +328,10 @@ export class Player {
     if (p.y <= gr) { if (v.y < -15 && !this.tekOn('chest', true)) this.hurt((-v.y - 15) * 6, 0, '落下', true); if (this.chuteU) this.chuteU = 0; p.y = gr; v.y = 0; this.onGround = true; }
     else this.onGround = gr > p.y - 0.15 && v.y <= 0;
     if (!this.zone) { p.x = clamp(p.x, BOUND.x0, BOUND.x1); p.z = clamp(p.z, BOUND.z0, BOUND.z1); } // v11：広くなった地図の端（以前の±1200mの見えない壁は撤去）
-    this.walkPh += this.moving * dt * 1.6;
-    // 足音（地面の材質ごと）と、走る時の装備のこすれ
-    if (this.onGround && !this.swim && this.moving > 0.8) { this.stepAcc = (this.stepAcc || 0) + this.moving * dt; if (this.stepAcc > (this.sprint ? 1.9 : this.crouch ? 0.9 : 1.45)) { this.stepAcc = 0; G.audio && G.audio.step && G.audio.step(this); } }
+    const distance = Math.min(this.moving * dt, Math.hypot(p.x-walkX,p.z-walkZ));
+    const beat = Math.floor(this.walkPh / Math.PI);
+    this.walkPh += distance * 2*Math.PI / humanCycle(this.moving, this.look?.h || 1, this.crouch);
+    if (this.onGround && !this.swim && this.moving > .8 && Math.floor(this.walkPh / Math.PI) !== beat) G.audio?.step?.(this);
     this.zone = W.zoneAt(p.x, p.z);
   }
   groundAt(x, z, y) { return Math.max(G.world.groundH(x, z), G.build.groundAt(x, z, y), this.zone ? -1e9 : G.world.deckAt(x, z, y)); }

@@ -111,6 +111,15 @@ export function buildDecor(type) {
         g.i.push(s0, s0 + 1, s0 + 3, s0, s0 + 3, s0 + 2, s0 + 2, s0 + 3, s0 + 4);
       }
       break; }
+    case 'dune': {
+      const R=mulberry32(862); g.fol=1;
+      for(let k=0;k<34;k++) {
+        const a=k*2.39996, r=.23*Math.sqrt(R()), dry=R()<.23;
+        g.blade(.022+R()*.037,.18+.42*R(),dry?0xbda15c:shade(0x899449,.85+R()*.42),
+          {x:Math.sin(a)*r,z:Math.cos(a)*r,ry:a,rx:.1+1.6*r},0,.08+R()*.26,dry?0x84622c:0x3b5022);
+      }
+      break;
+    }
     case 'grass': for (let k = 0; k < 9; k++) { const a = k / 9 * PI * 2; g.blade(0.09, 0.45 + (k % 3) * 0.15, 0x6aa040, { x: Math.cos(a) * 0.12, z: Math.sin(a) * 0.12, ry: a, rx: 0.25 }, 0, 0.18, 0x3a6024); } break;
     case 'grassW': for (let k = 0; k < 8; k++) { const a = k / 8 * PI * 2 + 0.3, h = 0.75 + (k % 4) * 0.18; g.blade(0.05, h, 0xa4b058, { x: Math.cos(a) * 0.09, z: Math.sin(a) * 0.09, ry: a, rx: 0.12 + (k % 3) * 0.08 }, 0, 0.25, 0x5a7030); if (k % 2) g.ellipsoid(0.022, 0.07, 0.022, 0xc8b878, { x: Math.cos(a) * (0.09 + h * 0.15), y: h * 0.98, z: Math.sin(a) * (0.09 + h * 0.15) }, 0, 4, 3); } break;
     case 'clover': g.fol = 1; for (let k = 0; k < 14; k++) { const a = k * 2.4, d = 0.05 + (k % 5) * 0.06; g.blade(0.16, 0.12, k % 3 ? 0x4e8a34 : 0x5a9a3c, { x: Math.cos(a) * d, z: Math.sin(a) * d, ry: a, rx: 1.25 }, 0, 0.02, 0x3a6a26); } break;
@@ -121,7 +130,29 @@ export function buildDecor(type) {
       const col = { flowerR: 0xe03040, flowerY: 0xf0c830, flowerW: 0xf0f0f0, flowerP: 0xa050d0 }[type];
       for (let f = 0; f < 3; f++) { const x = (f - 1) * 0.18, z = Math.sin(f * 2) * 0.12, h = 0.35 + f * 0.1; g.cyl(0.012, 0.01, h, 0x4a8a30, { x, z }, 0, 4, 0, false); for (let k = 0; k < 5; k++) { const a = k / 5 * PI * 2; g.ellipsoid(0.05, 0.015, 0.03, col, { x: x + Math.cos(a) * 0.045, y: h, z: z + Math.sin(a) * 0.045, ry: -a }, 0, 5, 3); } g.ellipsoid(0.025, 0.02, 0.025, 0xe0a020, { x, y: h + 0.01, z }, 0, 5, 3); g.blade(0.08, 0.2, 0x4a8a30, { x, z, ry: f, rx: 0.8 }, 0, 0.05); }
       break; }
-    case 'fern': for (let k = 0; k < 8; k++) { const a = k / 8 * PI * 2; for (let s = 0; s < 3; s++) g.blade(0.22 - s * 0.05, 0.4, s % 2 ? 0x3e7a2a : 0x478a32, { x: Math.cos(a) * s * 0.32, y: 0.25 + s * 0.08 - s * s * 0.06, z: Math.sin(a) * s * 0.32, ry: -a + H, rx: 1.0 + s * 0.25 }, 0, 0.05); } break;
+    case 'fern': {
+      // 根元から弧を描く葉軸と左右の小葉。先端に向かって細くする。
+      const R = mulberry32(368);
+      for(let k=0;k<8;k++){
+        const angle=k*2.39996, x=Math.cos(angle), z=Math.sin(angle);
+        const reach=.34+.52*R(), height=.35+.31*R(), bend=.16+.25*reach;
+        const pt=(t,w=0,drop=0)=>[x*reach*t-z*w,height*1.68*t-bend*t*t*1.65-drop,z*reach*t+x*w];
+        const col=k%2 ? [.26,.46,.16] : [.37,.55,.21];
+        const push=(p,v)=>g._push(...p,-x*.27,.92,-z*.27,[col[0]*v,col[1]*v,col[2]*v,0],0,null);
+        for(let j=0;j<=6;j++){
+          const t=j/6, i=g.vcount, v=.36+.55*t;
+          push(pt(t,-.012),v); push(pt(t,.012),v);
+          if(j) g.i.push(i-2,i,i-1,i-1,i,i+1);
+        }
+        for(let j=1;j<=6;j++)for(const sign of [-1,1]){
+          const t=j*.138, i=g.vcount, len=(.055+.14*Math.sin(t*PI))*sign;
+          push(pt(t-.075),.38+.48*t);push(pt(t+.1),.49+.53*t);
+          push(pt(t+.2,len*.73,.03),.84+.15*t);push(pt(t+.19,len,.075),.98+.08*t);
+          g.i.push(i,i+1,i+2,i,i+2,i+3);
+        }
+      }
+      break;
+    }
     case 'reed': for (let k = 0; k < 6; k++) { const x = Math.cos(k * 2.3) * 0.2, z = Math.sin(k * 2.3) * 0.2, h = 1.3 + (k % 3) * 0.3; g.blade(0.07, h, 0x6a8a3a, { x, z, ry: k, rx: 0.08 }, 0, 0.15); if (k % 2) g.cyl(0.035, 0.035, 0.22, 0x5a3a20, { x, y: h * 0.85, z }, 0, 5); } break;
     case 'mushroom': for (let k = 0; k < 3; k++) { const x = (k - 1) * 0.15, z = Math.cos(k * 2) * 0.1, h = 0.12 + k * 0.05, col = k % 2 ? 0xc84030 : 0xd8b890; g.cyl(0.025, 0.02, h, 0xe8e0d0, { x, z }, 0, 5, 0, false); g.ellipsoid(0.07 + k * 0.01, 0.04, 0.07 + k * 0.01, col, { x, y: h, z }, 0, 7, 4); } break;
     case 'shell': g.ellipsoid(0.08, 0.03, 0.06, 0xf0e0d0, { y: 0.01 }, 0, 6, 3); g.ellipsoid(0.05, 0.025, 0.07, 0xe8b8a0, { x: 0.15, y: 0.01, z: 0.05, ry: 1 }, 0, 6, 3); break;
@@ -137,14 +168,6 @@ export function buildDecor(type) {
     case 'mossrock': { g.mat = M(MAT.STONE, 0.9); g.ellipsoid(0.55, 0.35, 0.45, 0x7a776e, { y: 0.12, ry: 0.4 }, 0, 9, 6, 0, 0x5a5850, 0.25, 0.3); g.ellipsoid(0.32, 0.22, 0.3, 0x86837a, { x: 0.5, y: 0.05, z: 0.2 }, 0, 7, 5, 0, null, 0.25, 0.3); tintTop(g, 0, 0x4f6e32, 0.45, 0.9); g.mat = 0; break; }
     case 'sapling': { g.mat = M(MAT.BARK, 0.4); g.tube([[0, 0, 0], [0.04, 0.9, 0.02], [0.02, 1.6, 0]], [0.035, 0.025, 0.012], 0x6a5038, null, 0, 6); g.mat = 0; g.fol = 1; const R = mulberry32(21); for (let k = 0; k < 14; k++) { const a = R() * 6.28, y = 0.9 + R() * 0.8; g.blade(0.12, 0.2, LEAF[k % 5], { x: Math.cos(a) * 0.18, y, z: Math.sin(a) * 0.18, ry: -a + H, rx: 0.6 + R() * 0.6 }, 0, 0.1); } g.fol = 0; break; }
     case 'deadleaves': { g.fol = 1; const R = mulberry32(31); for (let k = 0; k < 18; k++) { const a = R() * 6.28, d = R() * 1.0, col = [0x7a5a2a, 0x8a6a30, 0x5a4a28, 0x6a7a30][k % 4]; g.blade(0.06, 0.09, col, { x: Math.cos(a) * d, y: 0.012, z: Math.sin(a) * d, rx: H - 0.1, ry: R() * 6.28 }, 0, 0); } g.fol = 0; break; }
-    case 'forestfloor': { // 林床：苔・腐葉土・小さな落ち葉を重ねた薄い地表パッチ
-      const R = mulberry32(47); g.fol = 1;
-      for (let k = 0; k < 34; k++) { const a = R() * PI * 2, d = Math.sqrt(R()) * 1.35, x = Math.cos(a) * d, z = Math.sin(a) * d, r = 0.12 + R() * 0.2;
-        const col = [0x526b32, 0x64783a, 0x75613a, 0x806b42, 0x405b2d][k % 5];
-        g.blade(r, 0.035 + R() * 0.025, col, { x, y: 0.018 + R() * 0.012, z, rx: H - 0.08, ry: a + R() * 1.2 }, 0, 0);
-      }
-      for (let k = 0; k < 9; k++) { const a = R() * PI * 2, d = Math.sqrt(R()) * 1.1; g.ellipsoid(0.12 + R() * 0.13, 0.025, 0.1 + R() * 0.12, k % 3 ? 0x526b32 : 0x6b7840, { x: Math.cos(a) * d, y: 0.025, z: Math.sin(a) * d, ry: a }, 0, 6, 3, 0, null, 0.35); }
-      g.fol = 0; break; }
     case 'log': g.mat = M(MAT.BARK, 0.8); g.tube([[-1.6, 0.25, 0], [0, 0.28, 0.1], [1.7, 0.22, -0.05]], [0.28, 0.26, 0.24], 0x5a4030, null, 0, 8, 0x4a3020); g.ellipsoid(0.9, 0.12, 0.3, 0x4a7a30, { y: 0.48 }, 0, 6, 3, 0, null, 0.3); break;
   }
   return g;

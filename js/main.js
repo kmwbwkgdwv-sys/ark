@@ -18,13 +18,15 @@ const show = (id) => { document.querySelectorAll('.tscreen').forEach(e => e.clas
 const CODE_KEY = 'primal_code';
 
 async function boot() {
+  // 初回のみ。既存のセーブ・画質設定を尊重する。
+  G.settings.quality = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window ? 1 : 3;
   try { Object.assign(G.settings, JSON.parse(localStorage.getItem('primal_settings') || '{}')); } catch { }
   G.net = new Net(); G.audio = new Audio();
   // v8：タイトルのリアルタイム3D背景（ゲーム本編と同じ描画で作る。動かない端末は今までの背景）
   try { T.scene = new TitleScene($('#cv')); if (/debug/.test(location.search)) window.__T = T; T.scene.onRoar = () => T.music && T.music.roarNow(0.7); frame(); } catch (e) { console.warn('title 3D', e); $('#title').classList.add('no3d'); }
   $('#tStatus').textContent = '接続中…';
   const online = await G.net.init(FIREBASE_CONFIG);
-  $('#tStatus').innerHTML = (online ? 'オンライン（Firebaseと同期）' : `オフライン（この端末のみに保存）${G.net.lastErr ? `<br><small>${G.net.lastErr}</small>` : ''}`) + '　<span class="dim">v12.12</span>';
+  $('#tStatus').innerHTML = (online ? 'オンライン（Firebaseと同期）' : `オフライン（この端末のみに保存）${G.net.lastErr ? `<br><small>${G.net.lastErr}</small>` : ''}`) + '　<span class="dim">v12.14</span>';
   const saved = localStorage.getItem(CODE_KEY); T.code = saved;
   if (saved) { $('#btnCont').classList.remove('hidden'); $('#contCode').textContent = '引き継ぎコード ' + fmtCode(saved); preloadChar(saved); } else $('#contCode').textContent = 'はじめての人は「新規ワールド作成」から';
   $('#btnNew').onclick = () => newGame();
@@ -123,11 +125,14 @@ function settingsPanel() {
     <div class="tset"><h4>キャラクター</h4><div class="row">${T.name ? `<b>${esc(T.name)}</b>${T.ch ? `　Lv ${T.ch.lvl || 1}` : ''}` : 'まだキャラクターがいません'}</div>
       <div class="row">${T.ch ? '<button data-s="look">見た目を変える</button>' : ''}<button data-s="restore">引き継ぎコードで復元</button></div></div>
     ${T.code ? `<div class="tset"><h4>引き継ぎコード</h4><div class="row"><span class="code">${fmtCode(T.code)}</span><button data-s="copy">コピー</button></div><div class="row"><small class="dim">別の端末で続きを遊ぶ時に使います。必ず控えてください。</small></div></div>` : ''}
-    <div class="tset"><h4>画質</h4><div class="row">${[['lite', '軽い'], ['0', '低'], ['1', '標準'], ['2', '高']].map(([k, n]) => `<button data-q="${k}" class="${q === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+    <div class="tset"><h4>画質</h4><div class="row">${[['lite', '軽い'], ['0', '低'], ['1', '標準'], ['2', '高'], ['3', '最高']].map(([k, n]) => `<button data-q="${k}" class="${q === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+    <div class="tset"><h4>描画解像度</h4><div class="row"><button data-dyn="1" class="${st.dynamic ? 'on' : ''}">自動</button><button data-dyn="0" class="${st.dynamic ? '' : 'on'}">固定</button></div>
+    <div class="row"><small class="dim">本編の開始時に反映。固定は選択した画質の上限で描画します。スマホは標準・自動を推奨します。</small></div></div>
     <div class="tset"><h4>音量</h4><div class="row">効果音・環境音 <input type="range" min="0" max="1" step="0.05" value="${st.sound ?? 0.6}" data-v="sound"></div><div class="row">音楽　　　　 <input type="range" min="0" max="1" step="0.05" value="${st.music ?? 0.8}" data-v="music"></div></div>
   </div>`);
   const save = () => { try { localStorage.setItem('primal_settings', JSON.stringify(G.settings)); } catch { } };
   p.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { const k = b.dataset.q; if (k === 'lite') G.settings.lite = true; else { G.settings.lite = false; G.settings.quality = +k; } save(); uiSelect(); settingsPanel(); });
+  p.querySelectorAll('[data-dyn]').forEach(b => b.onclick = () => { st.dynamic = b.dataset.dyn === '1'; save(); uiSelect(); settingsPanel(); });
   p.querySelectorAll('[data-v]').forEach(r => r.oninput = () => { const v = +r.value; G.settings[r.dataset.v] = v; save(); if (r.dataset.v === 'sound') G.audio.setVol(v); else if (T.music) T.music.setVol(v); });
   const b = (k) => p.querySelector(`[data-s="${k}"]`);
   if (b('restore')) b('restore').onclick = () => { closePanel(); show('sRestore'); };

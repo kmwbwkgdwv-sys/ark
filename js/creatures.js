@@ -1,3 +1,4 @@
+import { humanStride, animalStride } from './motion.js';
 // 生物：AI・テイム・騎乗・繁殖・ボス・同期
 import { G } from './state.js';
 import { SPECIES, calcStats, wildLevelPoints, tameFoodValue, canEat, PALETTE, MAX_TAME_LV, tameXpNeed, STAT_KEYS, PATTERN, canLevel, weightMul, speeds, incubRange, comfortFoods, growthStage } from './data/species.js';
@@ -1298,7 +1299,18 @@ export class Creatures {
     const s = sx(c); const sc = this.scaleOf(c); const spd = c.spdNow || 0;
     // 体が大きいほど歩幅が大きく、足の運びはゆっくり（重量感）
     const legLen = p.hip || 1; const stride = Math.max(0.35, legLen * 1.9) * sc * (1 + Math.max(0, s.h * sc - 3) * 0.04);
-    A.ph += dt * spd / stride * 2.4; const run = spd > s.spd[0] * 1.4;
+    const run = spd > s.spd[0] * 1.4;
+    const walk = (M.biped || M.quad) && !M.wings && !p.sprawl && !c.swimming && !c.flying && !c.rolling && M.legs?.every(L=>L.sole>0);
+    const seed = A.seed ??= (hid(c.id) % 1000) * .00628;
+    const blend=1-Math.exp(-dt*9);
+    const gait=clamp((spd-s.spd[0])/Math.max(.5,s.spd[1]-s.spd[0]),0,1);
+    A.gait=(A.gait??gait)*(1-blend)+gait*blend;
+    const drive=Math.min(1,spd/Math.max(.25,s.spd[0]*.65));
+    A.drive=(A.drive??drive)*(1-blend)+drive*blend;
+    if (walk) {
+      A.length = (p.hip-p.bh*(M.biped ? .15 : .3))*(M.biped?1.21+A.gait*1.19:1.06+A.gait*.64);
+      A.ph += dt*Math.min(19,spd*2*Math.PI / Math.max(.14, A.length*sc));
+    } else A.ph += dt*spd/stride*2.4;
     let amp = Math.min(1, spd / Math.max(0.4, s.spd[0] * 0.8)) * (run ? 0.85 : 0.55);
     if (c.atkT > (A.atkPrev || 0) + 0.01) A.aMax = Math.max(0.45, c.atkT); A.atkPrev = c.atkT;
     const ap = c.atkT > 0 ? clamp(1 - c.atkT / (A.aMax || 0.45), 0, 1) : 0, atk = c.atkT > 0 ? Math.sin(ap * Math.PI) : 0, aK = atk > 0 ? c.atkK || 0 : 0;
@@ -1326,7 +1338,7 @@ export class Creatures {
     const lean = c.flying || M.fish || M.marine || c.dead || c.ko ? 0 : clamp(A.acc * 0.011, -0.15, 0.12), brake = Math.max(0, -lean), push = Math.max(0, lean);
     const k2 = Math.min(1, dt * 2);
     A.graze += ((c.graze > 0 && spd < 0.3 && !c.eating ? 1 : 0) - A.graze) * k2; A.sleep += ((c.sleeping ? 1 : 0) - A.sleep) * Math.min(1, dt * 1.2);
-    const breath = Math.sin(T * (1.1 + 0.6 / (legLen + 0.5)) / Math.sqrt(Math.max(1, sc)) + c.x) * 0.03;
+    const breath = Math.sin(T * (1.1 + 0.6 / (legLen + 0.5)) / Math.sqrt(Math.max(1, sc)) + seed) * 0.03;
     const n = rig.n; const set = (b, x, y = 0, z = 0) => { if (b != null && b < n) { R[b * 3] += x; R[b * 3 + 1] += y; R[b * 3 + 2] += z; } };
     A.y = 0; A.bob = 0;
     const root0 = m.bones[0].o[1];
@@ -1368,14 +1380,17 @@ export class Creatures {
     if (tStep > 0) { A.ph += dt * tStep * 3.4 / Math.sqrt(Math.max(1, sc * s.r)); amp = Math.max(amp, tStep * 0.38); }
     // v12：陸の生き物が深い水に入ると泳ぐ（体と尾を左右にうねらせ、脚は後ろへ引いてかく）
     A.sw = (A.sw || 0) + ((c.swimming && !M.fish && !M.marine && !c.flying ? 1 : 0) - (A.sw || 0)) * Math.min(1, dt * 2); const SW = A.sw > 0.02 ? A.sw : 0, lw = 1 - SW * 0.8;
+    const track = walk && !SW && !down && A.dn < .02 && A.sleep < .02;
     if (M.legs) {
       const big = s.r * sc >= 1.3; const WALK4 = [Math.PI * 0.5, Math.PI * 1.5, 0, Math.PI];
       M.legs.forEach((L, li) => {
         const lph = M.quad ? lerp(WALK4[li] ?? L.ph, L.ph, runK) : L.ph;
         const ph = A.ph + lph, sw = Math.sin(ph) * amp * lw, cw = Math.cos(ph) * amp * lw;
+        if (!track) {
         if (M.biped) { set(L.u, -sw * 0.95 - (run ? 0.1 : 0)); set(L.l, Math.max(0, cw) * 0.95 + 0.06); set(L.f, -Math.max(0, cw) * 0.45 - sw * 0.25); }
         else { set(L.u, -sw * 0.62); set(L.l, Math.max(0, cw) * 0.6); }
         if (big && amp > 0.2 && !SW) { const stp = Math.floor(ph / Math.PI); if (A.st[li] !== stp) { A.st[li] = stp; if (li === 0 || (M.quad && li === 2)) this.stomp(c); } }
+        }
         // v12：威嚇・突進・食事・踏ん張り・泳ぎの脚
         const front = !!M.quad && li < 2;
         if (crch) { if (M.biped) { set(L.u, -0.45 * crch - 0.18 * coil); set(L.l, 0.85 * crch + 0.32 * coil); set(L.f, -0.42 * crch - 0.1 * coil); } else { set(L.u, -(front ? 0.25 : 0.42) * crch - (front ? 0 : 0.2) * coil); set(L.l, (front ? 0.45 : 0.7) * crch + (front ? 0 : 0.3) * coil); } }
@@ -1390,14 +1405,16 @@ export class Creatures {
       });
       if (stmp > 0.5) { const n = Math.floor(WP * 3 + 0.38); if (n !== A.stN) { A.stN = n; if (n >= 1) this.hoofDust(c, m, sc, M.legs[0]); } } else A.stN = 0;
     }
-    if (M.biped) { O[1] += Math.abs(Math.sin(A.ph)) * 0.05 * legLen * amp + breath * 0.3; set(0, run ? 0.07 : 0, 0, Math.sin(A.ph) * amp * 0.04); }
+    if (track) { O[1]+=breath*.18*legLen; }
+    else if (M.biped) { O[1] += Math.abs(Math.sin(A.ph)) * 0.05 * legLen * amp + breath * 0.3; set(0, run ? 0.07 : 0, 0, Math.sin(A.ph) * amp * 0.04); }
     else if (M.quad) { O[1] += Math.abs(Math.sin(A.ph * 2)) * 0.03 * legLen * amp + breath * 0.3; set(0, 0, 0, Math.sin(A.ph) * amp * 0.025); }
     // v12：体全体（慣性の前傾と踏ん張り・威嚇・突進・食事で踏ん張る・泳ぎのうねり）
     if (M.legs) {
       set(0, push * 0.9 - brake * 0.8 + (WK === 0 ? (sky ? -0.14 : 0.05) * roar : 0) + crch * 0.06 + A.chg * 0.12 - tug * 0.07 - SW * 0.06 - kUp * 0.22 + kSlam * 0.14 - kClaw * 0.12 + kPo * 0.12 + kHorn * 0.06 + (aK === 0 ? bt * 0.06 : 0), SW ? Math.sin(T * 2.6 + c.x) * 0.09 * SW : 0, coil * Math.sin(T * 15) * 0.045);
       O[1] += -push * 0.35 * legLen - crch * legLen * (M.biped ? 0.24 : 0.2) - coil * legLen * 0.07 + (WK === 0 ? roar * 0.05 * legLen : 0) - A.eat * legLen * 0.05 + kUp * 0.12 * legLen + kClaw * 0.05 * legLen; if (aK === 0) O[2] += bt * 0.15 * legLen;
       // v12：足のIK：斜面・段差でそれぞれの足を地面に合わせる（近くの生き物だけ）
-      if (!c.flying && !c.swimming && !SW && c.area === 's' && (c.dist2 ?? 1e9) < 3600 && !(c.y > G.world.groundH(c.x, c.z) + 0.4)) {
+      if (track) animalStride(c, m, sc, dt, G.world, tStep, () => { if(s.r*sc>=1.3) this.stomp(c); });
+      else if (!c.flying && !c.swimming && !SW && c.area === 's' && (c.dist2 ?? 1e9) < 3600 && !(c.y > G.world.groundH(c.x, c.z) + 0.4)) {
         const cy = Math.cos(c.ry), sy = Math.sin(c.ry), pit = A.pitch || 0, rol = A.sroll || 0, base = c.y + (A.dy || 0), Lg = Math.max(0.2, legLen * sc * 0.9);
         const ikW = (1 - Math.min(0.75, spd / Math.max(1, s.spd[1]))) * (crch ? 0.5 : 1); let minD = 0; const dh = A.ikd || (A.ikd = []), ik = A.ik || (A.ik = []);
         M.legs.forEach((L, li) => { const o = m.bones[L.u].o, lx = o[0] * sc, lz = o[2] * sc, gh = G.world.groundH(c.x + lx * cy + lz * sy, c.z - lx * sy + lz * cy); dh[li] = gh - (base + lz * Math.sin(pit) + lx * Math.sin(rol)); if (dh[li] < minD) minD = dh[li]; });
@@ -1424,8 +1441,8 @@ export class Creatures {
     const aquatic = !!(M.fish || M.marine);
     // v12：尾は旋回に遅れてしなる。低く構えると先だけ小刻みに震え、なぎ払いでは鞭のように振れる。泳ぐときは大きくうねる
     const whip = aK === 1 ? (c.atkSide || 1) * Math.sin(ap * TAU) * 0.38 : 0;
-    if (M.tail) M.tail.forEach((b, i) => set(b, aquatic ? 0 : Math.sin(T * 1.1 - i * 0.7 + c.z) * 0.03 - (M.biped && run ? 0.03 : 0) + (A.idle === 'flick' ? Math.sin(A.idleT * 9 - i) * 0.12 * (i + 1) / 4 : 0) + crch * 0.04 - (WK === 0 ? roar * 0.05 : 0) + A.chg * 0.05,
-      (Math.sin(T * (aquatic ? 3 : 1.3) - i * 0.75 + c.x) * (aquatic ? 0.18 + amp * 0.2 : 0.09) * (1 - crch * 0.7) + Math.sin(A.ph - i * 0.6) * amp * 0.12) * (1 + i * 0.25) - A.turn * 0.1 * (i + 1) * 0.6
+    if (M.tail) M.tail.forEach((b, i) => set(b, aquatic ? 0 : Math.sin(T * 1.1 - i * 0.7 + seed) * 0.03 - (M.biped && run ? 0.03 : 0) + (A.idle === 'flick' ? Math.sin(A.idleT * 9 - i) * 0.12 * (i + 1) / 4 : 0) + crch * 0.04 - (WK === 0 ? roar * 0.05 : 0) + A.chg * 0.05,
+      (Math.sin(T * (aquatic ? 3 : 1.3) - i * 0.75 + seed) * (aquatic ? 0.18 + amp * 0.2 : 0.09) * (1 - crch * 0.7) + Math.sin(A.ph - i * 0.72) * amp * (walk ? .052 : .12)) * (1 + i * 0.25) - A.turn * 0.1 * (i + 1) * 0.6
       + crch * Math.sin(T * 11 - i) * 0.05 * (i + 1) / M.tail.length + whip * (1 + i * 0.3) + (SW ? Math.sin(T * 2.6 - (i + 1) * 0.9 + c.x) * 0.24 * SW * (1 + i * 0.35) : 0)));
     // 待機中のしぐさ（頭を振る・地面を嗅ぐ・あくび・尾を振る）
     if (spd < 0.3 && !c.target && !(c.graze > 0) && !c.eating && !WV && !c.rider && !c.riddenBy && !M.fish && !M.marine && !M.legs8 && !M.legs6) {
@@ -1464,7 +1481,7 @@ export class Creatures {
       if (hiss) { set(0, -0.24 * hiss); for (const [k, sd, q] of [[0, 1, 0.7], [4, -1, 0.7], [1, 1, 0.35], [5, -1, 0.35]]) set(M.legs8[0] + k, -0.2 * hiss, 0, sd * q * hiss * (1 + Math.sin(T * 9 + k) * 0.15)); set(2, 0.3 * hiss * Math.abs(Math.sin(T * 8))); } } // v12：前脚を振り上げて威嚇
     if (M.legs6) { for (let k = 0; k < 6; k++) { const ph = A.ph * 1.5 + (k % 2 ? Math.PI : 0) + (k >= 3 ? Math.PI : 0); set(M.legs6[0] + k, Math.sin(ph) * 0.3 * Math.max(amp, 0.06), Math.cos(ph) * 0.2 * amp); } set(4, -0.3 - atk * 0.6); set(5, -0.4 - atk * 0.6 + breath); set(6, -0.3 - atk * 0.5); set(2, 0, -0.3 + atk * 0.4); set(3, 0, 0.3 - atk * 0.4);
       if (hiss) { set(0, -0.18 * hiss); set(4, -0.25 * hiss); set(5, -0.2 * hiss + Math.sin(T * 10) * 0.05 * hiss); set(2, 0, -0.35 * hiss); set(3, 0, 0.35 * hiss); } }
-    if (M.human) humanAnim(rig, A.ph, amp, atk + roar * 0.6, T, spd > 0.3);
+    if (M.human) humanAnim(rig, A.ph, amp, atk + roar * 0.6, T, spd > 0.3, {ape:true});
   }
   // ===== v9：飛行生物（翼竜・鳥・コウモリ・ワイバーン）の羽ばたき・滑空・急降下・ホバリング・離着陸・旋回のバンク =====
   // 高さと上下の速さは位置の変化から求める（ホスト・ゲスト・乗っている本人で同じ見た目になる）
@@ -1661,7 +1678,7 @@ export function creatureModel(R, sp, col, sad = false, detail = 1) {
       if (pt && pt[0]) { const base = col[0], acc = col[2]; const pc = pt[3] === 'accent' ? acc : pt[3] === 'light' ? shade(base, 1.55) : shade(base, 0.5); pat = [pt[0], pt[1], pt[2], hexToRgb(pc)]; }
       const P = r.p || {};
       const chit = r.shape === 'spider' || r.shape === 'scorpion', soft = P.fur || P.fluffy || r.shape === 'human' || r.shape === 'ape';
-      const sf = clamp(1 / (Math.max(0.3, P.hip || P.bl || 1) * 0.05), 5, 45) * (r.shape === 'fish' ? 1.6 : P.feathers ? 1.4 : 1);
+      const sf = clamp(1 / (Math.max(0.3, P.hip || P.bl || 1) * 0.022), 8, 72) * (r.shape === 'fish' ? 1.6 : P.feathers ? 1.4 : 1);
       const skin = chit || r.shape === 'human' || r.shape === 'ape' ? null : soft || r.shape === 'mammal' ? [sf, 0.6, 0.12, 0.04] : [sf, P.osteo || P.armor || P.croc ? 1.25 : 0.85, P.osteo || P.croc ? 0.22 : 0.15, r.shape === 'fish' || r.shape === 'marine' ? 0.5 : 0.18];
   return { mesh: R.mesh(r.geo), bones: r.bones, meta: r.meta, shape: r.shape, p: P, pat, skin, fur: !!(P.feathers || P.plumage || P.fluffy || P.fur || P.wool || r.shape === 'mammal' || r.shape === 'flyer'), spec: chit ? 0.55 : soft || P.feathers ? 0.06 : r.shape === 'fish' || r.shape === 'marine' ? 0.6 : 0.2 };
 }
@@ -1697,6 +1714,9 @@ export function humanAnim(rig, ph, amp, atk, T, moving, opts = {}) {
   const sm = (n, v, sp = 7) => (rig[n] = rig[n] == null ? v : rig[n] + (v - rig[n]) * Math.min(1, dt * sp));
   amp = sm('_amp', amp, 7); const cr = sm('_cr', opts.crouch ? 1 : 0), si = sm('_si', opts.sit ? 1 : 0, 9), swm = sm('_sw', opts.swim ? 1 : 0, 5), ko = sm('_ko', opts.ko ? 1 : 0, 4), hold = sm('_hd', opts.hold ? 1 : 0, 9), aim = sm('_aim', opts.aim ? 1 : 0, 12);
   const run = clamp((amp - 0.55) / 0.45, 0, 1), s = Math.sin(ph), c = Math.cos(ph), idle = 1 - Math.min(1, amp * 3);
+  const person = rig.n >= 20 && !opts.ape;
+  if (person) humanStride(rig, ph, amp, T, dt, opts, cr, hold, 1 - Math.max(si, swm, ko, opts.hang ? 1 : 0));
+  else {
   // 脚：振り出しで膝を曲げる
   const legA = amp * (0.72 + run * 0.38) * (1 - si) * (1 - swm * 0.7);
   set(8, -s * legA); set(10, s * legA);
@@ -1713,11 +1733,12 @@ export function humanAnim(rig, ph, amp, atk, T, moving, opts = {}) {
   set(1, br * 0.015); set(4, 0, 0, br * 0.02 * idle); set(6, 0, 0, -br * 0.02 * idle);
   set(0, 0, 0, Math.sin(T * 0.33) * 0.03 * idle); set(8, 0, 0, Math.sin(T * 0.33) * 0.03 * idle); set(10, 0, 0, Math.sin(T * 0.33) * 0.03 * idle);
   set(2, Math.sin(T * 0.47) * 0.035 * idle, Math.sin(T * 0.23) * 0.14 * idle, 0);
+  }
   // 持つ・攻撃・構え
   R[6 * 3] += -0.35 * hold; R[7 * 3] += -0.6 * hold;
   // 指：普段は力を抜いて少し丸め、物を持つと握り込む（右手 14/15、左手 12/13）
   if (rig.n >= 16) {
-    const fist = opts.fist ? 1 : 0, relax = 0.12 + Math.sin(T * 0.7) * 0.03, gR = Math.max(hold * 0.85, fist * 1.25, relax), gL = Math.max(fist * 1.25, relax + (opts.twoHand ? hold * 0.9 : 0));
+    const fist = opts.fist ? 1 : 0, relax = 0.19 + amp*.37 + Math.sin(T * 0.7) * 0.03, gR = Math.max(hold * 0.85, fist * 1.25, relax), gL = Math.max(fist * 1.25, relax + (opts.twoHand ? hold * 0.9 : 0));
     R[14 * 3 + 2] += gR; R[15 * 3 + 1] += -0.55 * Math.min(1, gR); R[15 * 3 + 2] += 0.3 * Math.min(1, gR);
     R[12 * 3 + 2] += -gL; R[13 * 3 + 1] += 0.55 * Math.min(1, gL); R[13 * 3 + 2] += -0.3 * Math.min(1, gL);
   }
@@ -1734,7 +1755,7 @@ export function humanAnim(rig, ph, amp, atk, T, moving, opts = {}) {
   // 座る（騎乗）
   if (si > 0.01) { R[24] = lerp(R[24], -1.4, si); R[30] = lerp(R[30], -1.4, si); R[27] = lerp(R[27], 1.3, si); R[33] = lerp(R[33], 1.3, si); R[26] = lerp(R[26], 0.4, si); R[32] = lerp(R[32], -0.4, si); }
   // しゃがむ
-  if (cr > 0.01) { set(8, -0.9 * cr); set(10, -0.9 * cr); set(9, 1.4 * cr); set(11, 1.4 * cr); set(1, 0.35 * cr); O[1] += -0.35 * cr; }
+  if (!person && cr > 0.01) { set(8, -0.9 * cr); set(10, -0.9 * cr); set(9, 1.4 * cr); set(11, 1.4 * cr); set(1, 0.35 * cr); O[1] += -0.35 * cr; }
   // v11：口笛（左手を口もとへ）
   { const wh = sm('_wh', opts.wh ? 1 : 0, 14); if (wh > 0.01) { set(4, -2.05 * wh, 0.35 * wh, 0.35 * wh); set(5, -2.2 * wh); set(2, -0.12 * wh, 0, 0); } }
   // 気絶

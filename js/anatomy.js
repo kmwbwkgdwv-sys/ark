@@ -24,7 +24,7 @@ export function ribs(g, pts, rads, z0, z1, n, col, bone, thick, slant) {
     const z = z0 + (z1 - z0) * k / (n - 1), sec = tubeAt(pts, rads, z), th0 = (k === 0 || k === n - 1) ? 0.6 : 1;
     for (const s of [-1, 1]) {
       const P = [], R = [];
-      for (let j = 0; j < 5; j++) { const th = -1.0 + j * 0.34; P.push([s * Math.cos(th) * sec.rx * 0.985, sec.y + Math.sin(th) * sec.ry * 0.985, z - (1 - j / 4) * slant]); R.push(thick * th0 * (j === 0 ? 0.35 : j === 4 ? 0.45 : 1)); }
+      for (let j = 0; j < 5; j++) { const th = -1.0 + j * 0.34; P.push([s * Math.cos(th) * sec.rx * 0.973, sec.y + Math.sin(th) * sec.ry * 0.973, z - (1 - j / 4) * slant]); R.push(thick * th0 * (j === 0 ? 0.35 : j === 4 ? 0.45 : 1)); }
       g.tube(P, R, col, null, bone, 5, null, false);
     }
   }
