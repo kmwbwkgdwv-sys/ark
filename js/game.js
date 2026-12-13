@@ -45,18 +45,37 @@ const TIER_OF = { beach: [0xffffff, 0x40ff40], grass: [0xffffff, 0x40ff40], fore
 export class Game {
   constructor(canvas) {
     G.game = this; this.canvas = canvas;
-    const lite = !!G.settings.lite, q = lite ? 0 : G.settings.quality; this.lite = lite; G.detail = [{ cr: 1, hi: 0, lm: 1, near: 0, tlod: 140 }, { cr: 1.6, hi: 1.6, lm: 1.6, near: 70, tlod: 230 }, { cr: 2.0, hi: 2.0, lm: 2.0, near: 110, tlod: 340 }][q] || { cr: 1.6, hi: 1.6, lm: 1.6, near: 70, tlod: 230 }; this.shCfg = [[0, 0], [1024, 58], [2048, 90]][q] || [1024, 58]; this.grassR = [20, 36, 54][q] ?? 36;
+    const lite = !!G.settings.lite;
+    // PC向けUltraは追加の描画負荷が大きいため、タッチ端末ではHigh相当に制限する。
+    const requestedQ = Math.max(0, Math.min(3, Number(G.settings.quality) || 0));
+    const q = lite ? 0 : (G.input && G.input.touch ? Math.min(2, requestedQ) : requestedQ);
+    this.qualityLevel = q;
+    this.lite = lite;
+    G.detail = [
+      { cr: 1, hi: 0, lm: 1, near: 0, tlod: 140 },
+      { cr: 1.6, hi: 1.6, lm: 1.6, near: 70, tlod: 230 },
+      { cr: 2.0, hi: 2.0, lm: 2.0, near: 110, tlod: 340 },
+      { cr: 2.25, hi: 2.25, lm: 2.2, near: 145, tlod: 430 }
+    ][q] || { cr: 1.6, hi: 1.6, lm: 1.6, near: 70, tlod: 230 };
+    this.shCfg = [[0, 0], [1024, 58], [2048, 90], [3072, 108]][q] || [1024, 58];
+    this.grassR = [20, 36, 54, 66][q] ?? 36;
     if (lite) { this.shCfg = [0, 0]; this.grassR = 0; }
     // v7.1：スマホは恐竜の分割数と毛・羽の本数を控えめに（モデル作りの待ちで固まる・メモリ不足で落ちるのを防ぐ）
     if (G.input && G.input.touch) { G.detail.cr = Math.min(G.detail.cr, 1.3); furCoat.k = 0.6; }
-    this.R = G.R = new Renderer(canvas, { pixelRatio: Math.min(devicePixelRatio || 1, lite ? 0.62 : q >= 2 ? 1.6 : q === 0 ? 0.8 : 1.15), shadow: this.shCfg[0], aa: !lite, terrTex: lite ? 0 : q === 0 ? 256 : 512, folTex: lite || q === 0 ? 256 : 512, refr: !lite && q >= 1 }); // v12.6：地面のテクスチャの大きさ
+    this.R = G.R = new Renderer(canvas, {
+      pixelRatio: Math.min(devicePixelRatio || 1, lite ? 0.62 : q >= 3 ? 2.0 : q >= 2 ? 1.6 : q === 0 ? 0.8 : 1.15),
+      shadow: this.shCfg[0], aa: !lite,
+      terrTex: lite ? 0 : q >= 3 ? 1024 : q === 0 ? 256 : 512,
+      folTex: lite || q === 0 ? 256 : 512,
+      refr: !lite && q >= 1
+    }); // v12.10：PC Ultra / mobile High cap
     this.world = G.world = new World(); this.world.buildMeshes(this.R);
     G.decor = new Decor(this.R); G.weather = new Weather(); G.life = new Life(this.R); this.shake = 0; this.R.skinDetail = q >= 1; this.maxPR = this.R.pixelRatio; this.adaptive = !/debug/.test(location.search);
     G.cr = new Creatures(); G.build = new Build(); G.fx = new FX(); G.pins = new Pins(); // v9：スポットピン
     G.glb = new Map(); loadModels(this.R).then(m => { G.glb = m; }).catch(() => { }); // v12.7：assets/models の .glb（あれば）
     this.mat = m4(); this.mat2 = m4(); this.camDist = 4.2; this.fp = G.settings.fpv !== false; this.target = null; this.night = 0; this.saveT = 4; this.netSaveT = 8; this.netT = 0; this.snapT = 0; this.metaT = 0; this.supplyT = 240; this.lastTime = 0; this.arts = {}; this.boss = null; this.tmT = 0; this.crateT = 30;
-    this.pRig = new Rig(humanBones()); this.pModel = null; this.heldMesh = {}; this.remoteModels = new Map(); this.viewDist = G.settings.lite ? 210 : [260, 380, 520][G.settings.quality] || 380;
-    this.farDist = G.settings.lite ? 430 : [620, 860, 1150][G.settings.quality] || 860; // 地形・遠景の描画距離（広い島を見渡せるように）
+    this.pRig = new Rig(humanBones()); this.pModel = null; this.heldMesh = {}; this.remoteModels = new Map(); this.viewDist = G.settings.lite ? 210 : [260, 380, 520, 620][q] || 380;
+    this.farDist = G.settings.lite ? 430 : [620, 860, 1150, 1380][q] || 860; // 地形・遠景の描画距離（広い島を見渡せるように）
     this.fadeT = 0; this.labels = []; this.tps = new Map(); this.tpE = new Map(); this.tpMark = new Set(); this.tpPil = [];
     addEventListener('resize', () => { this.R.resize(); applyLayout(); }); applyLayout();
   }

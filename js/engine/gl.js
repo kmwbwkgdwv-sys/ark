@@ -644,8 +644,11 @@ void main(){
   vec3 v = normalize(uCam - vW); float dist = length(uCam - vW); float under = step(uCam.y, uLevel);
   float det = 1.0 - smoothstep(35.0, 240.0, dist);
   vec2 g = wgrad(p, t)*uWave;
+  // v12.12 Stage 3: 複数スケールの細かな波を重ね、近距離の水面に細かな凹凸を追加
   g += ngrad(p*0.32 + vec2(t*0.05, t*0.032))*0.075*det*(0.55+uWave*0.45);
   g += ngrad(p*1.15 - vec2(t*0.09, -t*0.07))*0.03*det;
+  g += ngrad(p*2.8 + vec2(-t*0.16, t*0.12))*0.012*det;
+  g += ngrad(p*6.2 + vec2(t*0.23, t*0.19))*0.005*det;
   g *= mix(0.3, 1.0, smoothstep(0.0, 3.5, depth));
   // v12.7：波紋：泳ぐ・水の中を歩く・飛び込むと輪が広がる。雨の日は雨粒の小さな輪が無数に
   float ripF = 0.0;
@@ -660,6 +663,10 @@ void main(){
   float light = clamp(length(uSunCol)*0.42 + dot(uSky, vec3(0.33))*0.9, 0.05, 1.2);
   // 散乱光（浅いほど明るい青緑）
   vec3 scat = mix(vec3(0.13,0.42,0.44), uDeep, smoothstep(1.5, 16.0, depth)) * light;
+  // 水中から見たときだけ、ゆっくり動く集光模様を水面近くに追加
+  float caustic = pow(max(0.0, sin(p.x*0.19 + t*0.7 + sin(p.y*0.13))*sin(p.y*0.17 - t*0.53)), 7.0);
+  caustic += pow(max(0.0, sin(p.x*0.11 - p.y*0.16 + t*0.42)*sin(p.y*0.21 + t*0.36)), 9.0)*0.65;
+  scat += vec3(0.08,0.22,0.19)*caustic*(1.0-smoothstep(2.0, 18.0, depth))*under*light;
   float sss = pow(clamp(dot(v, -normalize(uSunDir + n*0.5)), 0.0, 1.0), 3.0) * (0.25 + clamp((1.0-n.y)*6.0, 0.0, 1.0));
   scat += vec3(0.08,0.42,0.36)*length(uSunCol)*sss*0.28;
   // 反射（空と太陽）
@@ -668,13 +675,21 @@ void main(){
   if(uCloud > 0.01 && r.y > 0.0 && under < 0.5){ // v12.7：雲が水面に映る（空と同じ雲の式を、反射した向きで求める）
     vec2 cp = r.xz/(r.y + 0.12)*1.3 + vec2(t*0.006, t*0.0025); float cn = fbm(cp*1.4) + fbm(cp*4.3)*0.25; float cov = smoothstep(1.05 - uCloud*0.75, 1.3 - uCloud*0.75, cn);
     sky = mix(sky, uCloudCol*(0.78 + 0.3*fbm(cp*1.4 + uSunDir.xz*0.25)), cov*smoothstep(-0.02, 0.18, r.y)*0.85); }
-  vec3 sunr = uSunCol*(pow(max(dot(r,uSunDir),0.0), 900.0)*14.0 + pow(max(dot(r,uSunDir),0.0), 80.0)*0.35);
+  // v12.12 Stage 3: 太陽の反射に広いハイライトと細い輝点を重ねる
+  float sunDot = max(dot(r,uSunDir),0.0);
+  float glint = pow(sunDot, 420.0)*10.0 + pow(sunDot, 72.0)*0.42 + pow(sunDot, 18.0)*0.055;
+  vec3 sunr = uSunCol*glint;
   vec3 c = mix(scat, sky, fr) + sunr*(1.0-under);
+  float sparkle = pow(max(dot(reflect(-normalize(v), n), normalize(uSunDir)), 0.0), mix(180.0, 42.0, clamp(uRain*0.35 + uWave*0.08, 0.0, 1.0)));
+  c += uSunCol*sparkle*0.035*(1.0-under)*det;
   // 岸の泡
   float shore = smoothstep(2.4, 0.0, depth);
   float band = sin(depth*4.2 - t*1.5 + hn(p*0.25)*5.0);
   float ftex = smoothstep(0.3, 0.75, hn(p*1.6 + vec2(t*0.14, -t*0.09)));
-  float foam = smoothstep(0.7, 1.0, band)*shore*0.85 + smoothstep(0.5, 0.0, depth)*(0.55 + 0.45*ftex);
+  float foamNoise = hn(p*3.1 + vec2(t*0.18, -t*0.13));
+  float foamEdge = smoothstep(0.48, 0.82, band + (foamNoise-0.5)*0.55);
+  float foam = foamEdge*shore*0.92 + smoothstep(0.5, 0.0, depth)*(0.42 + 0.58*ftex);
+  foam *= mix(0.58, 1.0, smoothstep(0.22, 0.72, foamNoise));
   foam += smoothstep(0.58, 0.78, hn(p*0.18 + t*0.04))*max(uWave-1.25, 0.0)*0.8*det;
   foam = clamp(foam*(0.45 + ftex*0.75) + ripF, 0.0, 1.0) * smoothstep(-0.3, 0.08, depth);
   c = mix(c, vec3(0.93,0.96,0.98)*light*1.1, foam);
@@ -778,9 +793,28 @@ export class Renderer {
     this.hTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.hTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, 1, 1, 0, gl.RED, gl.FLOAT, new Float32Array([-40]));
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     this.hInfo = [-1000, -1000, 2000, 0];
-    this.initShadow(opts.shadow || 0);
-    this.texOn = 0; if (!opts.minimal && opts.terrTex !== 0) { try { this.initTerrainTex(opts.terrTex || 512); } catch (e) { console.warn('terrain tex', e); this.texOn = 0; } }
-    this.refrOn = !!opts.refr; this.folOn = 0; if (!opts.minimal) { try { this.initFoliage(opts.folTex || 256); } catch (e) { console.warn('foliage tex', e); this.folOn = 0; } }
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+    this.initShadow(Math.min(opts.shadow || 0, maxTex));
+    this.texOn = 0;
+    if (!opts.minimal && opts.terrTex !== 0) {
+      const requested = opts.terrTex || 512;
+      try { this.initTerrainTex(requested); }
+      catch (e) {
+        console.warn('terrain tex', e);
+        if (requested > 512) { try { this.initTerrainTex(512); } catch (fallbackError) { console.warn('terrain tex fallback', fallbackError); this.texOn = 0; } }
+        else this.texOn = 0;
+      }
+    }
+    this.refrOn = !!opts.refr; this.folOn = 0;
+    if (!opts.minimal) {
+      const requested = opts.folTex || 256;
+      try { this.initFoliage(requested); }
+      catch (e) {
+        console.warn('foliage tex', e);
+        if (requested > 256) { try { this.initFoliage(256); } catch (fallbackError) { console.warn('foliage tex fallback', fallbackError); this.folOn = 0; } }
+        else this.folOn = 0;
+      }
+    }
     gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
     this.resize();
   }
@@ -807,7 +841,7 @@ export class Renderer {
       if (L === 0 && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('fbo'); gl.uniform1i(P.u.uL, L); gl.drawArrays(gl.TRIANGLES, 0, 3); }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb); gl.deleteProgram(P.p); gl.bindVertexArray(null); gl.enable(gl.DEPTH_TEST);
     const an = gl.getExtension('EXT_texture_filter_anisotropic');
-    for (const t of [this.tA, this.tN]) { gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); if (an) gl.texParameterf(gl.TEXTURE_2D_ARRAY, an.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(4, gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT))); }
+    for (const t of [this.tA, this.tN]) { gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); if (an) gl.texParameterf(gl.TEXTURE_2D_ARRAY, an.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT))); }
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); this.texOn = 1; this.texSize = S;
   }
   // v12.7：葉の束の画像（6種類）を GPU で描く

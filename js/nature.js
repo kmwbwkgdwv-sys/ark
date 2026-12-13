@@ -137,6 +137,14 @@ export function buildDecor(type) {
     case 'mossrock': { g.mat = M(MAT.STONE, 0.9); g.ellipsoid(0.55, 0.35, 0.45, 0x7a776e, { y: 0.12, ry: 0.4 }, 0, 9, 6, 0, 0x5a5850, 0.25, 0.3); g.ellipsoid(0.32, 0.22, 0.3, 0x86837a, { x: 0.5, y: 0.05, z: 0.2 }, 0, 7, 5, 0, null, 0.25, 0.3); tintTop(g, 0, 0x4f6e32, 0.45, 0.9); g.mat = 0; break; }
     case 'sapling': { g.mat = M(MAT.BARK, 0.4); g.tube([[0, 0, 0], [0.04, 0.9, 0.02], [0.02, 1.6, 0]], [0.035, 0.025, 0.012], 0x6a5038, null, 0, 6); g.mat = 0; g.fol = 1; const R = mulberry32(21); for (let k = 0; k < 14; k++) { const a = R() * 6.28, y = 0.9 + R() * 0.8; g.blade(0.12, 0.2, LEAF[k % 5], { x: Math.cos(a) * 0.18, y, z: Math.sin(a) * 0.18, ry: -a + H, rx: 0.6 + R() * 0.6 }, 0, 0.1); } g.fol = 0; break; }
     case 'deadleaves': { g.fol = 1; const R = mulberry32(31); for (let k = 0; k < 18; k++) { const a = R() * 6.28, d = R() * 1.0, col = [0x7a5a2a, 0x8a6a30, 0x5a4a28, 0x6a7a30][k % 4]; g.blade(0.06, 0.09, col, { x: Math.cos(a) * d, y: 0.012, z: Math.sin(a) * d, rx: H - 0.1, ry: R() * 6.28 }, 0, 0); } g.fol = 0; break; }
+    case 'forestfloor': { // 林床：苔・腐葉土・小さな落ち葉を重ねた薄い地表パッチ
+      const R = mulberry32(47); g.fol = 1;
+      for (let k = 0; k < 34; k++) { const a = R() * PI * 2, d = Math.sqrt(R()) * 1.35, x = Math.cos(a) * d, z = Math.sin(a) * d, r = 0.12 + R() * 0.2;
+        const col = [0x526b32, 0x64783a, 0x75613a, 0x806b42, 0x405b2d][k % 5];
+        g.blade(r, 0.035 + R() * 0.025, col, { x, y: 0.018 + R() * 0.012, z, rx: H - 0.08, ry: a + R() * 1.2 }, 0, 0);
+      }
+      for (let k = 0; k < 9; k++) { const a = R() * PI * 2, d = Math.sqrt(R()) * 1.1; g.ellipsoid(0.12 + R() * 0.13, 0.025, 0.1 + R() * 0.12, k % 3 ? 0x526b32 : 0x6b7840, { x: Math.cos(a) * d, y: 0.025, z: Math.sin(a) * d, ry: a }, 0, 6, 3, 0, null, 0.35); }
+      g.fol = 0; break; }
     case 'log': g.mat = M(MAT.BARK, 0.8); g.tube([[-1.6, 0.25, 0], [0, 0.28, 0.1], [1.7, 0.22, -0.05]], [0.28, 0.26, 0.24], 0x5a4030, null, 0, 8, 0x4a3020); g.ellipsoid(0.9, 0.12, 0.3, 0x4a7a30, { y: 0.48 }, 0, 6, 3, 0, null, 0.3); break;
   }
   return g;
