@@ -29,9 +29,9 @@
     <div id="mountbar" style="display:none"></div>
     <div id="stats"><div id="effects"></div><div id="gauges"></div><div id="temp"></div></div>
     <div id="hotbar" class="hud-click"></div>
-    <div id="minimap" class="hud-click" title="地図を開く (M)"><canvas id="mmC" width="220" height="220"></canvas><div id="mmN">N</div></div>
+    <div id="minimap" class="hud-click" title="地図を開く (M)"><canvas id="mmC" width="288" height="288"></canvas><div id="mmN">N</div></div>
     <div id="menuBtns" class="hud-click">
-      <button data-ui="inv" title="インベントリ (I)">🎒</button><button data-ui="skills" title="能力・スキルボード (K)" class="skb">⭐<span id="skBadge" style="display:none">!</span></button><button data-ui="map" title="地図 (M)">🗺️</button><button data-ui="journal" title="ノート (J)">📜</button><button data-ui="party" title="パーティー (P)">👥</button><button data-ui="chat" title="チャット (Enter)">💬</button><button data-ui="pin" title="ピンを置く (B・中クリック)">📍</button><button data-ui="cam" title="視点の切り替え" class="camb">👁</button><button data-ui="tp" title="テレポート (O)" class="tpb">🌀</button><button data-ui="menu" title="メニュー (Esc)">⚙️</button>
+      <button data-ui="inv" data-text="持ち物" aria-label="持ち物" title="インベントリ (I)">🎒</button><button data-ui="skills" data-text="能力" aria-label="能力" title="能力・スキルボード (K)" class="skb">⭐<span id="skBadge" style="display:none">!</span></button><button data-ui="map" data-text="地図" aria-label="地図" title="地図 (M)">🗺️</button><button data-ui="journal" data-text="記録" aria-label="記録" title="ノート (J)">📜</button><button data-ui="party" data-text="仲間" aria-label="仲間" title="パーティー (P)">👥</button><button data-ui="chat" data-text="会話" aria-label="会話" title="チャット (Enter)">💬</button><button data-ui="pin" data-text="目印" aria-label="目印" title="ピンを置く (B・中クリック)">📍</button><button data-ui="cam" data-text="視点" aria-label="視点" title="視点の切り替え" class="camb">👁</button><button data-ui="tp" data-text="転送" aria-label="転送" title="テレポート (O)" class="tpb">🌀</button><button data-ui="menu" data-text="設定" aria-label="設定" title="メニュー (Esc)">⚙️</button>
     </div>
     <div id="labels"></div>
     <div id="chatBox"><div id="chatLines"></div><div id="chatBar" class="hud-click hidden"><input id="chatHud" maxlength="80" placeholder="メッセージ（Enterで送信・Escで閉じる）" autocomplete="off" enterkeyhint="send"><button id="chatSend">送信</button><button id="chatX">✕</button></div></div>
@@ -63,7 +63,7 @@
   <div id="modal" class="modal hidden"></div>
 </div>
 
-<div id="title">
+<div id="title" class="dawn">
   <div class="tbg"></div>
   <div id="tTap" class="tTap hidden"><b>画面をタップしてはじめる</b><small>TAP TO START</small></div>
   <div id="sTitle" class="tscreen tmain">
@@ -109,7 +109,7 @@
       </svg>
     </div>
     <nav class="tmenu" id="tMenu">
-      <button class="tmi" data-m="play"><span class="tmk">01</span><span class="tmt"><b>サバイバル開始 / 共有ワールドに参加</b><small id="contCode">島を選んで参加する</small></span></button>
+      <button class="tmi" data-m="play"><span class="tmk">01</span><span class="tmt"><b>島で遊ぶ・仲間と合流</b><small id="contCode">島を選んで参加する</small></span></button>
       <button class="tmi" data-m="new"><span class="tmk">02</span><span class="tmt"><b>新規ワールド作成</b><small>新しい引き継ぎコードで、最初から</small></span></button>
       <button class="tmi" data-m="char"><span class="tmk">03</span><span class="tmt"><b>キャラクター・設定</b><small>見た目・画質・音量・引き継ぎコード</small></span></button>
       <button class="tmi" data-m="quit"><span class="tmk">04</span><span class="tmt"><b>終了</b><small>ゲームを閉じる</small></span></button>

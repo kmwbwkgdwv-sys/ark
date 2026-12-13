@@ -1,4 +1,5 @@
 // 島の生成・地形・資源ノード・洞窟・アリーナ
+import { ridges,mask } from './ridges.js';
 import { makeNoise } from './engine/noise.js';
 import { Geo, noise3, MAT, M } from './engine/geom.js';
 import { clamp, smooth, mulberry32, m4Compose, hexToRgb, lerp } from './engine/math.js';
@@ -90,6 +91,9 @@ export class World {
     }
     for (let z = 0; z <= N; z++) for (let x = 0; x <= N; x++) { const wx = -HALF + x * CELL, wz = -HALF + z * CELL; this.b[z * (N + 1) + x] = this.calcBiome(wx, wz, this.h[z * (N + 1) + x]); }
     this.genSpecial(); Geo.detail = (G.detail && G.detail.lm) || 1; this.genLandmarks(); Geo.detail = 1; this.genLava(); this.genNodes(); this.genCaves(); this.genArenas(); this.applyRelief(); this.relocateSpawns();
+    const offsets=this.noteOffsets=this.notes.map(o=>o.y-this.terrainH(o.x,o.z));
+    ridges(this);
+    this.notes.forEach((o,i)=>{if(Number.isFinite(offsets[i]))o.y=this.terrainH(o.x,o.z)+offsets[i]});
   }
   // ===== v12.8：起伏を足す（なだらかな丘・台地のふちの崖）。木・岩の位置や洞窟・遺跡・オベリスクは以前のまま =====
   // 海岸の近く・湿地・火山・深淵の島・遺跡や洞窟の入口のまわりは足さない（境目はなめらかに）。足す前の高さ h0 を残しておき、
@@ -127,12 +131,13 @@ export class World {
   h0At(x, z) { const A = this.h0 || this.h, W1 = N + 1, fx = (x + HALF) / CELL, fz = (z + HALF) / CELL; if (fx < 0 || fz < 0 || fx >= N || fz >= N) return -40; const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz, a = A[iz * W1 + ix], b = A[iz * W1 + ix + 1], c = A[(iz + 1) * W1 + ix], d = A[(iz + 1) * W1 + ix + 1]; return tx + tz < 1 ? a + (b - a) * tx + (c - a) * tz : d + (c - d) * (1 - tx) + (b - d) * (1 - tz); }
   ringSync() { if (this.ringIdx) for (let q = 0; q < this.ringIdx.length; q++) this.ringNewH[q] = this.h[this.ringIdx[q]]; } // 広げた陸地の「今の高さ」の控え（崖の岩を並べる時に入れ替えるので）
   // v12.8：以前から拠点のある場所（[x, z, 半径] の並び）は、起伏を足す前の高さに戻す。地形のメッシュ・水の高さの画像・崖の岩・資源の高さも作り直す
-  protect(list) {
+  protect(list, bases=[]) {
+    const legacy=bases.length?mask(this,bases):null;
     if (!this.h0 || !this.hR) return 0; const W1 = N + 1, kw = new Float32Array(W1 * W1);
     for (const z of list || []) { const zx = +z[0], zz = +z[1], zr = +z[2] || 12, R2 = zr + 20; if (!isFinite(zx) || !isFinite(zz)) continue;
       const i0 = Math.max(0, Math.floor((zx - R2 + HALF) / CELL)), i1 = Math.min(N, Math.ceil((zx + R2 + HALF) / CELL)), j0 = Math.max(0, Math.floor((zz - R2 + HALF) / CELL)), j1 = Math.min(N, Math.ceil((zz + R2 + HALF) / CELL));
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const d = Math.hypot(-HALF + i * CELL - zx, -HALF + j * CELL - zz), t = smooth(R2, zr, d), k = j * W1 + i; if (t > kw[k]) kw[k] = t; } }
-    this.keepN = (list || []).length; const changed = []; for (let k = 0; k < kw.length; k++) { const nh = this.hR[k] + (this.h0[k] - this.hR[k]) * kw[k]; if (Math.abs(nh - this.h[k]) > 1e-3) { this.h[k] = nh; changed.push(k); } }
+    this.keepN = (list || []).length; const changed = []; for (let k = 0; k < kw.length; k++) { const base=legacy?lerp(this.hR[k],this.h14[k],legacy[k]):this.hR[k], nh=lerp(base,this.h0[k],kw[k]); if (Math.abs(nh - this.h[k]) > 1e-3) { this.h[k] = nh; changed.push(k); } }
     if (!changed.length) return 0; this.ringSync();
     if (this.R && this.chunks) { const cs = N / 24, dirty = new Set();
       for (const k of changed) { const i = k % W1, j = (k / W1) | 0; for (const di of [-1, 0, 1]) for (const dj of [-1, 0, 1]) dirty.add(Math.floor(Math.max(0, Math.min(N - 1, i + di)) / cs) + ',' + Math.floor(Math.max(0, Math.min(N - 1, j + dj)) / cs)); }
@@ -140,6 +145,7 @@ export class World {
       this.R.setHeightmap(this.h, N + 1, N + 1, -HALF, -HALF, HALF * 2);
       if (this.cliffInst) { for (const I of this.cliffInst) try { this.R.gl.deleteVertexArray(I.vao); this.R.gl.deleteBuffer(I.ibuf); } catch { } this.buildCliffs(this.R); } }
     for (const nd of this.nodes) if (nd.cave == null) { const y = this.terrainH(nd.x, nd.z); if (Math.abs(y - nd.y) > 0.01) { nd.y = y; if (nd.inst) { this.setNodeMatrix(nd, false); nd.inst.dirty = true; } } }
+    this.notes.forEach((o,i)=>{const h=this.noteOffsets[i];if(Number.isFinite(h))o.y=this.terrainH(o.x,o.z)+h});
     this.nearDirty = true; return changed.length;
   }
   // ---- 地形関数 ----
@@ -650,12 +656,22 @@ export class World {
     const zone = this.zoneAt(pos.x, pos.z);
     if (zone && zone.kind === 'cave') {
       const lvl = (pos.y ?? zone.y) - zone.y, big = bigR > NARROW_R; // v12.5：登れない段差（1.45mより高い）と、大型が通れない狭い抜け道も壁として扱う
-      for (let it = 0; it < 2; it++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      for (let it = 0; it < 3; it++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
         const gx = Math.floor((pos.x - zone.ox) / zone.C) + dx, gz = Math.floor((pos.z - zone.oz) / zone.C) + dz;
-        if (gx >= 0 && gz >= 0 && gx < zone.W && gz < zone.Hh) { const j = gz * zone.W + gx, g = zone.grid[j]; if (g && !(g === 2 && big) && ((dx === 0 && dz === 0) || !zone.fh || zone.fh[j] <= lvl + STEP)) continue; }
+        if (gx >= 0 && gz >= 0 && gx < zone.W && gz < zone.Hh) { const j = gz * zone.W + gx, g = zone.grid[j];
+          const columns=zone.pillars?.get(j);
+          if(columns)for(const a of columns){
+            if(pos.y>a.y+a.h||pos.y+1.8<a.y)continue;
+            const x=pos.x-a.x,z=pos.z-a.z,d=Math.hypot(x,z);
+            if(d<r+a.r){pos.x=a.x+(d?x/d:1)*(r+a.r);pos.z=a.z+(d?z/d:0)*(r+a.r)}
+          }
+          if (g && !(g === 2 && big) && ((dx === 0 && dz === 0) || !zone.fh || zone.fh[j] <= lvl + STEP)) continue; }
         const bx0 = zone.ox + gx * zone.C, bz0 = zone.oz + gz * zone.C, nx = clamp(pos.x, bx0, bx0 + zone.C), nz = clamp(pos.z, bz0, bz0 + zone.C);
         const ddx = pos.x - nx, ddz = pos.z - nz, d = Math.hypot(ddx, ddz);
-        if (d < r) { if (d > 1e-4) { pos.x = nx + ddx / d * r; pos.z = nz + ddz / d * r; } else { pos.x -= dx * 0.3; pos.z -= dz * 0.3; } }
+        if (d < r) { if (d > 1e-4) { pos.x = nx + ddx / d * r; pos.z = nz + ddz / d * r; } else {
+            const exits=[[pos.x-bx0,-1,0],[bx0+zone.C-pos.x,1,0],[pos.z-bz0,0,-1],[bz0+zone.C-pos.z,0,1]].sort((a,b)=>a[0]-b[0]);
+            for(const [gap,X,Z] of exits)if(!this.caveSolid(zone,pos.x+X*(gap+r),pos.z+Z*(gap+r))){pos.x+=X*(gap+r);pos.z+=Z*(gap+r);break}
+          } }
       }
       return;
     }

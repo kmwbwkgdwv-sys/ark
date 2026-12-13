@@ -1,3 +1,5 @@
+import {BASE_SPRINT} from './pursuit.js';
+import {walkBody,canStep} from './passage.js';
 import { humanCycle } from './motion.js';
 // プレイヤー：サバイバルステータス・移動・採取・戦闘・クラフト・騎乗
 import { G } from './state.js';
@@ -293,9 +295,9 @@ export class Player {
     if (this.exh && this.st >= this.maxSt * 0.25) this.exh = false;
     this.sprint = I.sprint && !this.exh && this.st > 1 && !this.crouch && I.mz > 0.3 && mult > 0.5 && !this.swim && !this.downed && wcap <= 1;
     if (this.downed) { mult = Math.min(mult, 0.5); this.crouch = true; } // v11：ダウン中は這うだけ（ジャンプ・ダッシュ不可）
-    let spd = this.swim ? (I.sprint && !this.exh ? 4.2 : 2.8) : this.crouch ? 1.8 : this.sprint ? 7.7 : this.exh ? 3.0 : 4.3;
+    let spd = this.swim ? (I.sprint && !this.exh ? 4.2 : 2.8) : this.crouch ? 1.8 : this.sprint ? BASE_SPRINT : this.exh ? 3.0 : 4.3;
     /* v11：TEKの脚甲＝ダッシュがさらに速い（欠片を少し使う） */ if (this.sprint && this.tekOn('legs') && this.tekUse(dt / 12)) { spd *= 1.55; if (Math.random() < dt * 20) G.fx.p(p.x, p.y + 0.2, p.z, rnd(-0.5, 0.5), rnd(0.2, 0.6), rnd(-0.5, 0.5), 0.3, [0.4, 0.95, 1], 0.7, 0.12, true); }
-    this.jetting = !this.swim && !this.onGround && I.jump && this.tekOn('chest') && mult > 0.3 && this.tekUse(dt / 7); if (this.jetting) spd *= 1.45; spd *= mult; // v9：ダッシュは序盤の肉食恐竜の「全力疾走」より少し遅く、「息切れ中」より速い（v11：重量オーバー・ボーラなどの減速がコメントに飲まれていたのを修正）
+    this.jetting = !this.swim && !this.onGround && I.jump && this.tekOn('chest') && mult > 0.3 && this.tekUse(dt / 7); if (this.jetting) spd *= 1.45; spd *= mult;
     if (this.swim && I.sprint && !this.exh && this.moving > 0.5) { this.st -= 6 * dt; this.stamDelay = 1; }
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     let dx = I.mx * -c + I.mz * s, dz = I.mx * s + I.mz * c; const dl = Math.hypot(dx, dz); if (dl > 1) { dx /= dl; dz /= dl; }
@@ -320,9 +322,7 @@ export class Player {
       if (I.jumpPressed && this.onGround && this.st > 6 && !this.exh && mult > 0.3 && !this.downed) { v.y = 7.2; this.st -= 6; this.stamDelay = 1; this.onGround = false; }
       if (this.jetting) { v.y = Math.min(6.5, v.y + 38 * dt); for (let k = 0; k < 2; k++) G.fx.p(p.x - Math.sin(this.yaw) * 0.25, p.y + 1.1, p.z - Math.cos(this.yaw) * 0.25, rnd(-0.4, 0.4), rnd(-5, -3), rnd(-0.4, 0.4), 0.25, Math.random() < 0.5 ? [0.4, 0.95, 1] : [1, 1, 1], 0.8, rnd(0.1, 0.22), true); if (Math.random() < dt * 12) G.audio && G.audio.play('swoosh', 0.25, 1.6); } /* v11：TEKの胸当て＝ジェット */
     }
-    p.x += v.x * dt; p.z += v.z * dt; p.y += v.y * dt;
-    // 衝突
-    W.collide(p, 0.35); G.build.collide(p, 0.35, p.y + 0.3, p.y + 1.8); G.cr.pushOut(p, 0.4);
+    walkBody(this,dt);
     const gr = this.groundAt(p.x, p.z, p.y);
     if (this.chuteU > G.t && !this.onGround && !this.swim) { v.y = Math.max(v.y, -3.6); v.x *= 0.995; v.z *= 0.995; } // v12.2：パラシュート（放された・自分で降りた時）
     if (p.y <= gr) { if (v.y < -15 && !this.tekOn('chest', true)) this.hurt((-v.y - 15) * 6, 0, '落下', true); if (this.chuteU) this.chuteU = 0; p.y = gr; v.y = 0; this.onGround = true; }
@@ -534,7 +534,7 @@ export class Player {
       c.vx = (c.vx || 0) + (fx * tv - (c.vx || 0)) * k; c.vz = (c.vz || 0) + (fz * tv - (c.vz || 0)) * k; }
     else { c.vx = (c.vx || 0) + (fx * spd * move - (c.vx || 0)) * Math.min(1, dt * 4 / heavy); c.vz = (c.vz || 0) + (fz * spd * move - (c.vz || 0)) * Math.min(1, dt * 4 / heavy); }
     if (this.mountDash) { const md = this.mountDash; md.t -= dt; c.vx = fx * md.spd; c.vz = fz * md.spd; if (md.t <= 0) this.mountDash = null; } // 飛びかかり・突進
-    c.x += c.vx * dt; c.z += c.vz * dt; c.spdNow = Math.hypot(c.vx, c.vz); if (!this.zone) { c.x = clamp(c.x, BOUND.x0, BOUND.x1); c.z = clamp(c.z, BOUND.z0, BOUND.z1); } // v11：地図の端
+    if(sp.swim||canStep(W,c,c.x+c.vx*dt,c.z+c.vz*dt)){c.x+=c.vx*dt;c.z+=c.vz*dt}else c.vx=c.vz=0; c.spdNow = Math.hypot(c.vx, c.vz); if (!this.zone) { c.x = clamp(c.x, BOUND.x0, BOUND.x1); c.z = clamp(c.z, BOUND.z0, BOUND.z1); } // v11：地図の端
     const gnd = Math.max(W.groundH(c.x, c.z), G.build.groundAt(c.x, c.z, c.y));
     if (sp.fly) {
       // 離陸：脚で地面を蹴り、翼を大きく広げて上昇（最初の2〜3回は激しく羽ばたく：アニメーション側）
@@ -565,6 +565,7 @@ export class Player {
       if (c.y <= gnd) { c.y = gnd; c.vy = 0; }
     }
     const pos = { x: c.x, y: c.y, z: c.z }; W.collide(pos, (sp.r || 1) * scale * 0.7, (sp.r || 1) * scale); G.build.collide(pos, (sp.r || 1) * scale * 0.7, c.y + 0.4, c.y + (sp.h || 2) * scale, true); c.x = pos.x; c.z = pos.z;
+    c.y=Math.max(c.y,W.groundH(c.x,c.z));
     const seat = G.cr.seatPos(c); this.pos.x = seat.x; this.pos.y = seat.y; this.pos.z = seat.z; this.vel.x = c.vx; this.vel.z = c.vz; this.moving = 0;
     this.zone = W.zoneAt(c.x, c.z); this.swim = false; this.under = this.pos.y + 1.2 < W.waterY(c.x, c.z, this.zone);
     if (this.zone && this.zone.kind === 'cave' && !G.cr.caveFit(c)) { G.ui.notify('この恐竜は洞窟に入れない'); this.dismount(true); }

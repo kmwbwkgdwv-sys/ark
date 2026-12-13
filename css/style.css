@@ -922,3 +922,33 @@ body.touchdev #dragBar .dbs{width:34px;height:36px;font-size:17px}body.touchdev 
 .lockH{font-size:11px;color:#ffcf8a;margin-bottom:4px}
 .lockI{display:inline-flex;align-items:center;gap:3px;margin:2px 4px 2px 0;padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.05);font-size:11px;color:#99a;filter:grayscale(.6)}
 .lockI .ico,.lockI svg,.lockI img{width:16px;height:16px}
+
+/* Dawn over the valley */
+#title.dawn:not(.tpOpen) .tbg{background:linear-gradient(90deg,#061212b8,transparent 47%),linear-gradient(0deg,#020d1280,transparent 22%),url('../assets/dawn.png') 60% 42%/cover no-repeat}
+#title.dawn .tmenu .tmi{background:linear-gradient(105deg,#081a1be8,#0b2426ad);border:1px solid #cbece832;border-left:3px solid #98b8aa;border-radius:4px;clip-path:none;box-shadow:0 4px 15px #0002}
+#title.dawn .tmi[data-m=play],#title.dawn .tmenu .tmi:hover,#title.dawn .tmenu .tmi.on{border-color:#f3c579bc;background:linear-gradient(105deg,#543e23ef,#372f20bb);color:#fff6df}
+#title.dawn .tmi::before{display:none}
+#title.dawn .tmk{color:#efd49b}
+#title.dawn .tmt small{color:#cae0dc}
+#title.dawn .tTap{color:#fff5df;text-shadow:0 1px 6px black}
+#hud #menuBtns button[data-text]{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px;width:44px;height:49px;padding:1px;clip-path:none;border-radius:7px;background:#061c22de;color:#eafffa;border:1px solid #98cdca69}
+#hud #menuBtns button[data-text]::after{content:attr(data-text);font:600 11px/1.15 system-ui;color:#ecfffb;white-space:nowrap;pointer-events:none}
+#hud #menuBtns button svg{width:21px;height:21px;pointer-events:none}
+#hud #menuBtns button[data-ui=tp]{color:#89eaff;border-color:#62d9ffad}
+#hud #menuBtns button[data-ui=inv]{color:#f4cd85;border-color:#edc785ba}
+#hud #menuBtns button[data-text]:is(:hover,:active,:focus-visible){background:#29565a;border-color:#ffda8a}
+#hud #minimap{outline:1px solid #072129;box-shadow:0 3px 11px #0006;border-color:#b5d3c4}
+#mmN{background:#041920ba;padding:1px 5px;border-radius:4px}
+#tpTunnel{background:radial-gradient(ellipse at center,#d2fff7 0%,#52bfcc 4%,#124351 19%,#031621 55%,#00070b 95%)}
+#tpTunnel.on::after{content:attr(data-label);position:absolute;left:50%;bottom:16%;transform:translateX(-50%);padding:.65em 1.4em;color:white;background:#03161ccc;letter-spacing:.15em;font:600 14px system-ui;white-space:nowrap;border-bottom:2px solid #a1fff4}
+#tpTunnel.on::before{content:'';position:absolute;inset:0;background:repeating-radial-gradient(circle,transparent 0 5vmin,#62ffdd57 5.1vmin,transparent 5.4vmin 12vmin);animation:lightRipple 1.7s ease-out infinite}
+@keyframes lightRipple{from{transform:scale(.24);opacity:0}35%{opacity:.8}to{transform:scale(1.25);opacity:0}}
+#tpFlash{filter:brightness(.72)}
+@media (pointer:coarse),(max-width:990px){
+ #hud #menuBtns button[data-text]{width:35px;height:39px;gap:1px}
+ #hud #menuBtns button[data-text]::after{font-size:10px}
+ #hud #menuBtns button svg{width:18px;height:18px}
+}
+@media (max-width:740px){#hud #menuBtns{display:grid;grid-template-columns:repeat(5,1fr);gap:2px}}
+@media (max-width:570px){#hud #menuBtns button[data-text]{width:30px;height:34px}#title.dawn:not(.tpOpen) .tbg{background-position:60% center}}
+@media(prefers-reduced-motion:reduce){#tpTunnel.on::before,#tpTunnel.on .tunS,#tpTunnel.on .tunR{animation:none}#tpFlash{display:none}}

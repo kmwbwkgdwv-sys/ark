@@ -29,7 +29,7 @@ layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(locatio
 layout(location=4) in vec4 aI0; layout(location=5) in vec4 aI1; layout(location=6) in vec4 aI2; layout(location=7) in vec4 aI3; layout(location=8) in vec3 aUV;
 uniform mat4 uVP; uniform mat4 uModel; uniform float uTime; uniform float uWind; uniform mat4 uShadowVP; uniform vec3 uCam; uniform float uGrassR; uniform float uFlut;
 #ifdef SKIN
-uniform mat4 uBones[28]; uniform vec4 uJig;
+out vec3 vRestN; uniform mat4 uBones[28]; uniform vec4 uRest[28]; uniform vec4 uJig;
 #endif
 #ifdef GLB
 layout(location=9) in vec4 aJ; layout(location=10) in vec4 aWt; layout(location=11) in vec2 aTex;
@@ -53,8 +53,28 @@ void main(){
 #endif
 #ifdef SKIN
   float bi = floor(aBone*0.5+0.01); vMask = aBone - bi*2.0;
-  mat4 B = uBones[int(bi)]; vL = (B*vec4(aPos,1.0)).xyz; M = M * B; vP = aPos + vec3(bi*7.13, bi*3.71, bi*5.29); vFq = aI0.xy; // v10：羽の座標
+  mat4 B = uBones[int(bi)];
+  vec4 bind = uRest[int(bi)];
+  vRestN=aNrm;float compression=0.,strain=0.;
+  if(bind.w>0. && fract(aI1.w)>.0001){
+    mat3 rel=transpose(mat3(uBones[int(aI1.w)]))*mat3(B);
+    vec3 axis=normalize(aI1.xyz+vec3(1.e-6));
+    float bend=max(0.,1.-dot(axis,rel*axis));
+    strain=dot(aNrm,rel*axis-axis)*sin(fract(aI1.w)*3.14159);
+    compression=smoothstep(.006,.38,bend)*sin(fract(aI1.w)*3.14159)*clamp(.6+strain,.04,1.);
+  }
+  if(fract(aI1.w)>.0001){
+    mat4 parent=uBones[int(aI1.w)];
+    parent[3].xyz+=mat3(parent)*aI1.xyz;
+    float wt=fract(aI1.w); B=B*(1.-wt)+parent*wt;
+  } vL = (B*vec4(aPos,1.0)).xyz; M = M * B; vP = aPos + vec3(bi*7.13, bi*3.71, bi*5.29); vFq = aI0.xy; // v10：羽の座標
   vec3 pos = aPos;
+  if(bind.w>0. && vMask>.6){
+    vP=aPos+bind.xyz; vVar=bind.w;
+    vUV.xy=vec2(compression,bi);
+    float pleat=sin(dot(vP,vec3(3.,29.,23.))+strain*2.);
+    pos+=aNrm*((.023+.013*pleat)*compression+.008*strain)*min(1.3,length(aI1.xyz));
+  }
   if(vMask > 0.28 && vMask < 0.46 && uFlut > 0.0){ // 羽毛・毛先の揺れ（歩き・呼吸・風）
     float fl = (vMask - 0.3)/0.12, ph = uTime*(2.2 + uFlut*30.0) + aPos.x*41.0 + aPos.y*23.0 + aPos.z*37.0;
     pos += (vec3(sin(ph), sin(ph*1.31 + 1.7)*0.5 + sin(uTime*1.25)*0.6, cos(ph*0.87)) * fl * uFlut);
@@ -109,6 +129,11 @@ void main(){
 const FS = `#version 300 es
 precision highp float;
 in vec3 vW; in vec3 vN; in vec4 vC; in vec4 vSh; in vec3 vL; in vec3 vP; in float vMask; in float vVar; in vec2 vFq; in vec3 vUV;
+#ifdef SKIN
+in vec3 vRestN;
+uniform highp sampler2D uHide;
+uniform float uHasHide, uDamp;
+#endif
 uniform highp sampler2DArray uFA; uniform float uFolSz;
 #ifdef GLB
 in vec2 vTex; uniform sampler2D uAlb; uniform sampler2D uNrmT; uniform sampler2D uMRT; uniform vec4 uBaseF; uniform vec4 uMatF; uniform float uAlbOn; uniform float uCut;
@@ -212,6 +237,9 @@ void material(float mat, float wear, inout vec3 base, inout vec3 n, inout float 
     float crk = (1.0 - smoothstep(0.0, 0.022, abs(n3(q*0.45+1.7)-0.5)))*smoothstep(0.45, 0.7, n3(q*0.3+9.0)); float band = 0.5 + 0.5*sin(p.y*2.4 + n3(q*0.35)*4.0);
     float streak = smoothstep(0.5, 0.78, n3(vec3(p.x*2.4, p.y*0.22, p.z*2.4) + 5.0)) * (1.0 - smoothstep(0.6, 0.95, abs(vN.y)));
     float w = clamp(wear*1.05 + streak*0.55, 0.0, 1.0);
+    float seam=smoothstep(.79,.98,band)*smoothstep(.28,.68,r1);
+    base=mix(base,vec3(.36,.31,.24),.24*seam);
+    base*=mix(vec3(1.),vec3(.57,.81,.73),streak*.78);
     base *= (0.7 + 0.45*r1) * (0.86 + 0.22*band) * (1.0 - crk*mix(0.55, 0.3, abs(vN.y)));
     base = mix(base, base*vec3(0.55,0.58,0.62), w*0.55);
     spec = 0.05 + w*1.05*(0.5 + 0.5*r1); gRough = mix(0.85, 0.16, w); gAO = 1.0 - crk*0.4; n = bumpN(n, r1 - crk*0.8 + band*0.15, 0.035);
@@ -265,7 +293,7 @@ void main(){
 #endif
   float emis = vC.a < 1.5 ? max(vC.a, 0.0) : 0.0; float spec = uSpec; float caustic = 0.0;
 #ifndef TERRAIN
-  gEm = 0.0; if(vC.a > 1.5 && uMatOn > 0.5){ float mat = floor(vC.a + 0.001); material(mat, (vC.a - mat)*1.1, base, n, spec); emis = max(emis, gEm); }
+  gEm = 0.0; if(vC.a > 1.5 && vC.a < 17.99 && uMatOn > 0.5){ float mat = floor(vC.a + 0.001); material(mat, (vC.a - mat)*1.1, base, n, spec); emis = max(emis, gEm); }
 #endif
 #ifdef SKIN
   // 毛・羽毛の1本1本（0.3〜0.42）：先端ほど細かく抜いて、毛先が透けるやわらかい輪郭にする
@@ -289,14 +317,18 @@ void main(){
     gFea = 1.0; gFeaU = u; gFeaV = av;
   } else if(strand > 0.6){ float hs = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233)))*43758.5453); if(hs < (strand - 0.6)*1.15) discard; } // v7.1：抜く量を控えめに（スマホの低解像度で網目模様が重なって見えないように）
   if(uPat.x > 0.5 && vMask > 0.25){
-    float k = 0.0; vec3 q = vL*uPat.y;
+    float k = 0.0; vec3 q = (vVar>1. ? vP : vL)*uPat.y;
     if(uPat.x < 1.5) k = smoothstep(0.35,0.6, sin(q.z*6.0 + vnoise(q.xy*3.0)*2.5)*0.5+0.5) * smoothstep(-0.2,0.4,n.y+0.3);
     else if(uPat.x < 2.5) k = smoothstep(0.62,0.72, vnoise(q.xz*5.0+q.y*3.0));
     else if(uPat.x < 3.5) k = smoothstep(0.1,0.6,n.y) * smoothstep(0.3,0.7,vnoise(q.xz*2.0)+0.3);
     else k = smoothstep(0.45,0.75,fbm(q.xz*3.0+q.y*2.0));
-    base = mix(base, uPatCol, k*uPat.z);
+    base = mix(base, uPatCol, k*uPat.z*(vVar>1. ? .77 : 1.));
   }
-  if(uPat.y > 0.0) base *= 0.9 + 0.2*vnoise(vL.xz*34.0 + vL.y*21.0);
+  if(uPat.y > 0.0){
+    vec3 markPos=vVar>1. ? vP : vL;
+    float width=length(fwidth(markPos))*34.;
+    base *= 1.+.16*(vnoise(markPos.xz*34.+markPos.y*21.)-.5)*(1.-smoothstep(.25,1.,width));
+  }
   // 鱗（セル模様＋微分バンプ）と背側を濃くする保護色
   if(vMask > 0.25 && gFea < 0.5){
     // vMask: 0.5＝毛・羽毛／1＝ウロコ（間は補間されて自然に移り変わる）
@@ -311,20 +343,61 @@ void main(){
         base *= mix(1.0, (0.74 + 0.4*st)*(0.88 + 0.24*clump), fur*ffade*(strand >= 0.0 ? 0.3 : 1.0));
         spec *= 1.0 - 0.8*fur;
       }
-      vec3 sp = vP*uSkin.x*vec3(1.,1.21,.94); float fw = length(fwidth(sp)); float fade = (1.0 - smoothstep(0.15, 0.51, fw))*scl;
-      if(fade > 0.02){
-        float tissue = vn3(sp*.173);
-        float grain = vn3(sp*vec3(.64,1.9,.55)+tissue);
-        sp += .19*vec3(grain,tissue,grain);
-        vec2 cc = cell3(sp+vec3(.17,.29,.37)*tissue); float h = smoothstep(0.0, 0.32, cc.y - cc.x) * (0.75 + 0.25*(1.0-cc.x));
-        vec3 dpx = dFdx(vW), dpy = dFdy(vW); float hx = dFdx(h+.34*grain), hy = dFdy(h+.34*grain);
-        vec3 r1 = cross(dpy, n), r2 = cross(n, dpx); float det = dot(dpx, r1);
-        if(abs(det) > 1e-10){ vec3 gr = (hx*r1 + hy*r2)/det; n = normalize(n - gr*(uSkin.y*0.11*fade/uSkin.x)); }
-        base *= mix(1.0 - uSkin.z, 1.0, mix(0.7, h, fade)); spec += uSkin.w*h*fade;
-        float seam = 1.-smoothstep(.02,.2,cc.y-cc.x);
-        base *= mix(1.,(.68+.38*tissue+.25*grain)*(1.-.13*seam),fade);
-        gAO *= 1.-.115*seam*fade;
-        gRough = mix(.78,.53+.21*seam,fade);
+      // Keep large markings visible at distance. Filter individual scales below two pixels.
+      vec3 sp=vP*uSkin.x;
+      float fw=length(fwidth(sp));
+      float reptile=step(1.1,vVar), head=step(2.9,vVar);
+      float fade=(1.-smoothstep(.105,.46,fw))*scl;
+      if(scl>.015 && reptile>.5){
+        float pigment=n3(sp*.123+13.2);
+        float saddle=n3(sp*vec3(.063,.082,.147)+pigment*.83);
+        float freckles=smoothstep(.52,.76,saddle)*smoothstep(.28,.74,pigment);
+        base*=mix(vec3(.77,.72,.66),vec3(1.16,1.14,1.08),pigment)*(1.-.26*freckles);
+        float flank=n3(sp*vec3(.09,.38,.11)+saddle);
+        float stripes=n3(sp*vec3(.069,.034,.142)+vec3(.33*flank,.57*saddle,.36*pigment));
+        base*=mix(vec3(.70,.67,.62),vec3(1.13,1.10,1.02),smoothstep(.24,.67,stripes))*(.91+.17*flank);
+        float ridges=smoothstep(.56,.84,flank)*smoothstep(.26,.73,stripes);
+        base+=vec3(.116,.082,.042)*ridges;
+        gAO*=.96-.12*freckles;
+        gRough=.73;
+      }
+      if(fade>.012){
+        float tissue=vn3(sp*.18);
+        float grain=vn3(sp*vec3(.69,1.87,.76)+tissue);
+        vec3 cells=sp*vec3(1.,1.26,.92)*(1.+head*.23);
+        cells+=.27*vec3(grain,tissue,grain)+vec3(.31,.29,.45)*tissue;
+        vec2 cc=cell3(cells);
+        float groove=cc.y-cc.x;
+        float plate=smoothstep(.018,.26,groove);
+        float seam=1.-smoothstep(.015,.165,groove);
+        float dome=plate*(1.-.56*cc.x*cc.x);
+        float pores=0.;
+        if(fw<.22)pores=(n3(cells*4.6)-.5)*(1.-smoothstep(.065,.22,fw));
+        float wrinkle=sin(dot(sp,vec3(.31,.77,1.42))+grain*2.+tissue*5.);
+        float fold=pow(.5+.5*wrinkle,4.)*(.14+.78*vUV.x)*reptile;
+        float h=dome+.24*grain+pores*.37-fold;
+        n=bumpN(n,h,(.115-.041*reptile)*uSkin.y*fade/uSkin.x);
+        base*=mix(1.,(.74+.36*tissue+.21*grain+.17*pores)*(1.-seam*.147-.23*fold),fade);
+        base*=mix(1.-uSkin.z,1.,mix(.7,plate,fade));
+        spec+=uSkin.w*dome*fade;
+        gAO*=1.-(.18*seam+.16*fold)*fade;
+        gRough=mix(.77,.565+.21*seam+.085*grain,fade);
+        // Project the baked normals, occlusion and relief in bind space.
+        // World-space derivatives rotate the surface gradient with the bones.
+        if(reptile>.5 && uHasHide>.5){
+          vec3 uvw=sp*(.058+.012*head);
+          vec3 w=vRestN*vRestN;w*=w;w/=max(.00001,w.x+w.y+w.z);
+          vec4 tx=texture(uHide,uvw.yz),ty=texture(uHide,uvw.zx),tz=texture(uHide,uvw.xy);
+          vec2 detail=tx.ba*w.x+ty.ba*w.y+tz.ba*w.z;
+          vec3 grad=w.x*vec3(0.,tx.rg*2.-1.)+w.y*vec3(ty.g*2.-1.,0.,ty.r*2.-1.)+w.z*vec3(tz.rg*2.-1.,0.);
+          vec3 dx=dFdx(vW),dy=dFdy(vW),r1=cross(dy,n),r2=cross(n,dx);
+          float det=dot(dx,r1);
+          vec3 slope=sign(det)*(r1*dot(grad,dFdx(vP))+r2*dot(grad,dFdy(vP)))/max(abs(det),1.e-10);
+          n=normalize(n+.69*fade*uSkin.y*slope/max(1.,length(slope)));
+          gAO*=mix(1.,detail.x,fade*.86);
+          base*=mix(1.,(.84+.33*detail.y)*(.75+.25*detail.x),fade);
+          gRough+=fade*(.14-.24*detail.y);
+        }
       }
       // 野生の汚れ：泥はね・こびりついた土（腹側ほど多い）
       vec3 dq = vP*uSkin.x*0.08; float dn = fbm(dq.xz*1.0 + dq.y*0.7 + 7.0), dirt = (smoothstep(0.56, 0.84, dn)*0.38 + smoothstep(-0.15, -0.85, n.y)*0.22)*step(uSkin.w, 0.45);
@@ -362,7 +435,7 @@ void main(){
     else if(bio < 5.5){ LP = 5.0; LS = 8.0; wS = smoothstep(0.7, 0.85, macro)*0.4; LT = 4.0; wT = 0.0; }
     else if(bio < 6.5){ LP = 7.0; LS = 4.0; wS = smoothstep(0.5, 0.7, macro)*0.6; LT = 8.0; wT = patchN*0.5; }
     else { LP = 4.0; LS = 8.0; wS = smoothstep(0.45, 0.68, macro)*0.6; LT = 0.0; wT = smoothstep(0.12, 0.0, slope0)*smoothstep(0.4, 0.62, n1)*0.8; }
-    float wR = smoothstep(0.26, 0.48, slope0)*(bio > 0.5 ? 1.0 : 0.0); if(LP > 3.5 && LP < 4.5) wR = max(wR, 0.65); // 急な斜面・山は岩肌
+    float wR = smoothstep(0.14, 0.39, slope0)*(bio > 0.5 ? 1.0 : 0.0); if(LP > 3.5 && LP < 4.5) wR = max(wR, 0.65); // 急な斜面・山は岩肌
     float scP = LP == 4.0 ? 7.0 : LP == 5.0 ? 6.0 : LP == 3.0 ? 4.2 : 3.2, scS = LS == 8.0 ? 2.6 : LS == 4.0 ? 7.0 : 3.4, scT = LT == 8.0 ? 2.6 : LT == 4.0 ? 7.0 : 3.0;
     vec4 aP = texture(uTA, vec3(wq/scP, LP)), nP = texture(uTN, vec3(wq/scP, LP));
     vec4 aS = vec4(0.0), nS = vec4(0.5,0.5,0.8,1.0), aT = vec4(0.0), nT = vec4(0.5,0.5,0.8,1.0), aR = vec4(0.0), nR = vec4(0.5,0.5,0.8,1.0); vec3 rN = n0;
@@ -415,7 +488,7 @@ void main(){
   } else {
     vec3 pal = bio < 1.5 ? vec3(0.8,0.71,0.52) : bio < 2.5 ? vec3(0.4,0.53,0.24) : bio < 3.5 ? vec3(0.29,0.41,0.2) : bio < 4.5 ? vec3(0.32,0.35,0.22) : bio < 5.5 ? vec3(0.88,0.9,0.94) : bio < 6.5 ? vec3(0.28,0.26,0.25) : vec3(0.47,0.45,0.42);
     base = mix(base, pal*(0.86 + 0.28*n1), 0.5)*(0.86 + 0.28*macro);
-    vec3 rock = vec3(0.46,0.44,0.41)*(0.82+0.3*n3); base = mix(base, rock, smoothstep(0.28,0.5,slope0)*(bio>0.5?1.0:0.0));
+    vec3 rock = vec3(0.46,0.44,0.41)*(0.82+0.3*n3); base = mix(base, rock, smoothstep(0.14,0.39,slope0)*(bio>0.5?1.0:0.0));
     n = normalize(n + vec3(n2-0.5, 0.0, n3-0.5)*0.35);
   }
   // 水ぎわ：波が寄せる所は濡れて暗く、つやが出る
@@ -425,9 +498,27 @@ void main(){
     caustic = pow(1.0 - smoothstep(0.0, 0.16, ca), 3.0) * exp(-dep*0.11) * smoothstep(0.05, 0.9, dep);
     base *= mix(vec3(1.0), vec3(0.6,0.84,0.86), clamp(dep*0.1,0.0,0.7)); }
   if(bio > 4.5 && bio < 5.5){ float sp = step(0.985, hash12(floor(wp*14.0))); spec += sp*4.0; if(sp > 0.5) rgh = 0.05; } // 雪のきらめき
+  if(bio>0.5 && bio<5.5){
+    float ledge=smoothstep(.13,.46,slope0);
+    float layer=sin(vW.y*2.3+macro*13.+n1*2.);
+    base*=mix(vec3(1.),vec3(1.09,.99,.88)*(.92+.08*layer-.13*smoothstep(.84,.99,layer)),ledge);
+    base=mix(base,base*vec3(.68,1.05,.46),smoothstep(4.,12.,vW.y)*(1.-ledge)*(1.-smoothstep(1.5,2.,bio)));
+  }
   if(bio > 5.5 && bio < 6.5){ float cr = 1.0 - smoothstep(0.0,0.022,abs(vnoise(wp*0.19)-0.5)); cr *= smoothstep(0.55,0.75,vnoise(wp*0.035)) * smoothstep(0.25,0.05,slope0); emis = cr*0.85; base = mix(base, vec3(1.0,0.32,0.05), cr); }
   if(bio > 3.5 && bio < 4.5){ float pd = smoothstep(0.62,0.7,vnoise(wp*0.08)); base = mix(base, base*0.55, pd); rgh = mix(rgh, 0.08, pd); n = normalize(mix(n, n0, pd)); } // 沼の水たまり
   gRough = rgh; gAO = aoT;
+#endif
+#ifdef SKIN
+  if(vVar>1. && vMask>.6){
+    float soaked=clamp(max(uDamp,uWet*(.69+.31*n.y)),0.,1.);
+    base*=mix(vec3(1.),vec3(.755,.79,.818),soaked);
+    gRough=mix(max(.64,gRough),.265,soaked);
+    spec=mix(spec*.74,.83,soaked);
+  }
+  if(vC.a>17.99){
+    gRough=vC.a<18.5?.118:(vC.a<19.5?.33:.233);
+    spec=vC.a<18.5?1.05:.64;
+  }
 #endif
   vec3 c = base*base;
   float sh = shadowF();
@@ -455,6 +546,9 @@ void main(){
   vec3 r = reflect(-v, n); float ry = r.y*0.5 + 0.5; vec3 envS = mix(mix(uGnd, uSky, smoothstep(0.25, 0.75, ry)) * (1.0 + 0.6*pow(max(r.y, 0.0), 0.5)), amb, rough*rough);
   envS += normalize(uSunCol + 1e-4)*length(uSunCol)*pow(max(dot(r, uSunDir), 0.0), mix(6.0, 1.5, rough))*0.12*(1.0 - rough)*sh;
   float so = clamp(gAO*(0.55 + 0.45*sh) + (1.0 - rough)*0.25, 0.0, 1.0); // 映り込みの遮へい（影の中・すき間は弱く）
+#ifdef SKIN
+  if(vVar>1. && vMask>.6){envS*=.58;sunS*=.73;}
+#endif
   col += sunS + envS*envBRDF(F0, rough, ndv)*so + spL;
   float sp2 = spec + uWet*0.4;
 #ifdef SKIN
@@ -847,6 +941,17 @@ export class Renderer {
     this.hTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.hTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, 1, 1, 0, gl.RED, gl.FLOAT, new Float32Array([-40]));
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     this.hInfo = [-1000, -1000, 2000, 0];
+    this.hideTex=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.hideTex);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([128,128,255,128]));
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    this.hasHide=false;
+    if(!opts.minimal && typeof fetch==='function'){
+      fetch(new URL('../../assets/dermis.rgba',import.meta.url)).then(r=>r.ok?r.arrayBuffer():null).then(buf=>{
+        if(buf?.byteLength===512*512*4)this.hideBytes=new Uint8Array(buf);
+      }).catch(()=>{}); // The analytic scale shader also works without the texture.
+    }
     this.initShadow(Math.min(this.maxSide, opts.shadow || 0));
     if (opts.shadow > 2048 && !this.shSize) {
       gl.deleteFramebuffer(this.shFbo); gl.deleteTexture(this.shTex); this.initShadow(2048);
@@ -958,13 +1063,14 @@ export class Renderer {
     const gl = this.gl; gl.bindVertexArray(null); const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
     const bufs = []; const buf = (data, loc, size, type = gl.FLOAT) => { const b = gl.createBuffer(); bufs.push(b); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, type, false, 0, 0); return b; };
     buf(new Float32Array(geo.p), 0, 3); buf(new Float32Array(geo.n), 1, 3); buf(new Float32Array(geo.c), 2, 4); buf(new Float32Array(geo.b), 3, 1);
+    if(geo.blend)buf(geo.blend,5,4);
     if (geo.fq && geo.fq.length === geo.p.length / 3 * 2) buf(new Float32Array(geo.fq), 4, 2); // v10：羽の座標（骨つきメッシュでは使われていない場所4番を使う）
     if (geo.uv && geo.uv.length === geo.p.length) buf(new Float32Array(geo.uv), 8, 3); // v12.7：葉の板の画像の座標と番号
     const big = geo.p.length / 3 > 65535; const ib = gl.createBuffer(); bufs.push(ib); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, big ? new Uint32Array(geo.i) : new Uint16Array(geo.i), gl.STATIC_DRAW);
     gl.bindVertexArray(null);
     const bd = geo.bounds();
-    return { vao, n: geo.i.length, it: big ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, b: bd, bufs };
+    return { vao, rest:geo.rest, n: geo.i.length, it: big ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, b: bd, bufs };
   }
   disposeMesh(m) { if (m && m.vao) { this.gl.deleteVertexArray(m.vao); for (const b of m.bufs || []) this.gl.deleteBuffer(b); m.vao = null; m.bufs = []; } }
   inst(geo, max) {
@@ -1035,6 +1141,7 @@ export class Renderer {
     gl.uniformMatrix4fv(u.uShadowVP, false, this.shVP); gl.uniform2f(u.uShOn, this.shOn && !e.indoor ? 1 : 0, 1 / Math.max(this.shSize, 1));
     gl.uniform1i(u.uShadow, 1);
     if (u.uTA) { gl.uniform1i(u.uTA, 3); gl.uniform1i(u.uTN, 4); gl.uniform1f(u.uTexOn, this.texOn ? 1 : 0); }
+    if(u.uHide){gl.uniform1i(u.uHide,11); gl.uniform1f(u.uHasHide,this.hasHide?1:0);}
     if (u.uFA) { gl.uniform1i(u.uFA, 5); gl.uniform1f(u.uFolSz, this.folSz || 256); }
     const L = e.lights || []; const n = Math.min(L.length, 8); gl.uniform1i(u.uNL, n);
     if (n) { const lp = new Float32Array(32), lc = new Float32Array(24); for (let k = 0; k < n; k++) { lp.set([L[k].x, L[k].y, L[k].z, L[k].r], k * 4); lc.set(L[k].c, k * 3); } gl.uniform4fv(u.uLP, lp); gl.uniform3fv(u.uLC, lc); }
@@ -1047,6 +1154,11 @@ export class Renderer {
     } else gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.clearColor(env.fogCol[0], env.fogCol[1], env.fogCol[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.disable(gl.BLEND); gl.depthMask(true);
+    gl.activeTexture(gl.TEXTURE11);gl.bindTexture(gl.TEXTURE_2D,this.hideTex);
+    if(this.hideBytes){
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,512,512,0,gl.RGBA,gl.UNSIGNED_BYTE,this.hideBytes);
+      gl.generateMipmap(gl.TEXTURE_2D);this.hideBytes=null;this.hasHide=true;
+    }
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.shTex); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.hTex);
     if (this.texOn) { gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.tA); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.tN); } if (this.folTex) { gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.folTex); } gl.activeTexture(gl.TEXTURE0);
     const S = this.progSky; gl.useProgram(S.p); gl.depthMask(false);
@@ -1064,6 +1176,7 @@ export class Renderer {
     gl.uniform1f(P.u.uSpec, o && o.spec || 0);
     if (P.u.uPat) { const pt = o && o.pat; if (pt) { gl.uniform4f(P.u.uPat, pt[0], pt[1], pt[2], 0); gl.uniform3fv(P.u.uPatCol, pt[3]); } else gl.uniform4f(P.u.uPat, 0, 1, 0, 0); }
     if (P.u.uClipY) gl.uniform1f(P.u.uClipY, o && o.clipY != null ? o.clipY : -1e9);
+    if(P.u.uDamp)gl.uniform1f(P.u.uDamp,o?.damp||0);
     if (P.u.uSkin) { const k = o && o.skin; if (k && this.skinDetail) gl.uniform4f(P.u.uSkin, k[0], k[1], k[2], k[3]); else gl.uniform4f(P.u.uSkin, 0, 0, 0, 0); }
   }
   draw(mesh, model, o) {
@@ -1089,9 +1202,9 @@ export class Renderer {
   }
   drawSkinned(mesh, model, bones, o) {
     const gl = this.gl;
-    const jg = o && o.jig; if (this.inShadow) { if (o && (o.alpha != null && o.alpha < 1 || o.clipY != null)) return; const P = this.shSkin; this._use(P); gl.uniformMatrix4fv(P.u.uModel, false, model); gl.uniformMatrix4fv(P.u.uBones, false, bones); if (P.u.uJig) { if (jg) gl.uniform4fv(P.u.uJig, jg); else gl.uniform4f(P.u.uJig, 0, 0, 0, 0); } gl.bindVertexArray(mesh.vao); gl.drawElements(gl.TRIANGLES, mesh.n, mesh.it, 0); this.stats.sh++; return; }
+    const jg = o && o.jig; if (this.inShadow) { if (o && (o.alpha != null && o.alpha < 1 || o.clipY != null)) return; const P = this.shSkin; this._use(P); gl.uniformMatrix4fv(P.u.uModel, false, model); gl.uniformMatrix4fv(P.u.uBones, false, bones); if(P.u.uRest) gl.uniform4fv(P.u.uRest,mesh.rest||(this.emptyRest??=new Float32Array(112))); if (P.u.uJig) { if (jg) gl.uniform4fv(P.u.uJig, jg); else gl.uniform4f(P.u.uJig, 0, 0, 0, 0); } gl.bindVertexArray(mesh.vao); gl.drawElements(gl.TRIANGLES, mesh.n, mesh.it, 0); this.stats.sh++; return; }
     if (o && o.alpha != null && o.alpha < 1 && !o._t) { this.transparent.push({ k: 1, mesh, model: new Float32Array(model), bones: new Float32Array(bones), o: { ...o, _t: 1 } }); return; }
-    const P = this.progSkin; this._use(P); gl.uniformMatrix4fv(P.u.uModel, false, model); gl.uniformMatrix4fv(P.u.uBones, false, bones); this._opts(P, o); if (P.u.uJig) { if (jg) gl.uniform4fv(P.u.uJig, jg); else gl.uniform4f(P.u.uJig, 0, 0, 0, 0); } if (P.u.uFlut) gl.uniform1f(P.u.uFlut, (o && o.flut) || 0);
+    const P = this.progSkin; this._use(P); gl.uniformMatrix4fv(P.u.uModel, false, model); gl.uniformMatrix4fv(P.u.uBones, false, bones); if(P.u.uRest) gl.uniform4fv(P.u.uRest,mesh.rest||(this.emptyRest??=new Float32Array(112))); this._opts(P, o); if (P.u.uJig) { if (jg) gl.uniform4fv(P.u.uJig, jg); else gl.uniform4f(P.u.uJig, 0, 0, 0, 0); } if (P.u.uFlut) gl.uniform1f(P.u.uFlut, (o && o.flut) || 0);
     gl.bindVertexArray(mesh.vao); gl.drawElements(gl.TRIANGLES, mesh.n, mesh.it, 0); this.stats.calls++;
   }
   // v12.7：読み込んだモデル（.glb）のメッシュ（位置・法線・骨の番号・骨の重み・画像の座標）

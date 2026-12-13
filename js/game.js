@@ -108,11 +108,11 @@ export class Game {
   // その場所の一覧は島のデータ（terr）に保存して、仲間全員が同じ地形になるようにする
   async terrainSync() {
     const net = G.net, W = this.world; if (!W.protect) return; let tr = null;
-    try { tr = await net.db.get(net.wp('terr')); } catch { }
-    if (!tr || tr.v !== 2) { let st = null; try { st = await net.db.get(net.wp('st')); } catch { }
+    tr = await net.db.get(net.wp('terr'));
+    if (tr?.ridgeVersion !== 1) { const st = await net.db.get(net.wp('st'));
       const cells = new Map(); for (const v of Object.values(st || {})) { if (!v || !isFinite(v.x) || !isFinite(v.z) || W.zoneAt(v.x, v.z) || Math.abs(v.x) > HALF || Math.abs(v.z) > HALF) continue; const cx = Math.round(v.x / 12) * 12, cz = Math.round(v.z / 12) * 12, k = cx + ',' + cz; if (!cells.has(k)) cells.set(k, [cx, cz, 15]); }
-      tr = { v: 2, keep: [...cells.values()], at: this.now() }; try { await net.db.set(net.wp('terr'), tr); } catch { } }
-    const n = W.protect(Object.values(tr.keep || {})); if (n) { if (G.ui) { G.ui.mapCv = null; } } if (G.decor) { G.decor.cache.clear(); G.decor.key = ''; }
+      tr = { v: 2, keep: tr?.v===2 ? (tr.keep||[]) : [...cells.values()], ridgeVersion:1, bases:[...cells.values()], at: this.now() }; await net.db.set(net.wp('terr'), tr); }
+    const n = W.protect(Object.values(tr.keep || {}),Object.values(tr.bases||{})); if (n) { if (G.ui) { G.ui.mapCv = null; } } if (G.decor) { G.decor.cache.clear(); G.decor.key = ''; }
   }
   // 島のデータ（建物・落とし物・ログ・アーティファクト、ゲストはテイム・卵も）を購読
   subWorldData(host) {
@@ -346,6 +346,10 @@ export class Game {
     else if (this._tpKey) { this._tpKey = null; el.c.className = 'tpCount hidden'; }
     const pc = performance.now(), fk = this.tpFlashT ? 1 - (pc - this.tpFlashT) / 700 : 0; el.f.style.opacity = fk > 0 ? Math.min(1, fk * 1.4).toFixed(3) : 0;
     const w = this.warp; let tk = 0; if (w) tk = w.st === 'out' ? clamp((w.t - 0.55) / 0.35, 0, 1) : w.st === 'load' ? 1 : clamp(1 - w.t / 0.55, 0, 1);
+    if(el.t.dataset.phase!==(w?.st||'')){
+      el.t.dataset.phase=w?.st||'';
+      el.t.dataset.label=({out:'転送開始',load:'移動先を読み込み中',in:'転送完了'})[w?.st]||'';
+    }
     if (tk !== this._tunK) { this._tunK = tk; el.t.style.opacity = tk.toFixed(3); el.t.classList.toggle('on', tk > 0); }
   }
   // ===== テレポートの実体（分解 → 光のトンネルの間に行き先を読み込む → 光の柱の中で再構成して操作を戻す） =====
@@ -901,12 +905,12 @@ export class Game {
     skyTop = grey(skyTop, overcast * 0.85).map(v => v * (1 - overcast * 0.35)); skyHor = grey(skyHor, overcast * 0.8).map(v => v * (1 - overcast * 0.25));
     const moon = [-sun[0], -sun[1], 0.35];
     const sunUp = clamp(sy * 4, 0, 1);
-    let sunCol = sy > 0 ? mix3([1.5, 0.75, 0.38], [1.78, 1.58, 1.31], clamp(sy * 2.5, 0, 1)).map(v => v * sunUp) : [0.16, 0.21, 0.36].map(v => v * clamp(-sy * 3, 0, 1));
+    let sunCol = sy > 0 ? mix3([1.5, 0.75, 0.38], [1.78, 1.58, 1.31], clamp(sy * 2.5, 0, 1)).map(v => v * sunUp) : [0.25, 0.34, 0.52].map(v => v * clamp(-sy * 3, 0, 1));
     sunCol = sunCol.map(v => v * wc.sun);
-    const lightDir = sy > 0 ? sun : [moon[0], -moon[1] > 0 ? -moon[1] : 0.3, moon[2]];
-    let skyA = mix3([0.05, 0.065, 0.12], [0.34, 0.435, 0.57], day), gnd = mix3([0.03, 0.03, 0.04], [0.22, 0.2, 0.16], day);
+    const lightDir = sy > 0 ? sun : [moon[0], Math.max(.25,moon[1]), moon[2]];
+    let skyA = mix3([0.132, 0.17, 0.258], [0.34, 0.435, 0.57], day), gnd = mix3([0.078, 0.086, 0.102], [0.22, 0.2, 0.16], day);
     skyA = mix3(skyA, [0.6, 0.45, 0.4], dusk * 0.25); skyA = grey(skyA, overcast * 0.6).map(v => v * (1 + overcast * 0.2 * day));
-    let fogCol = skyHor, fogNear = this.viewDist * 0.5, fogFar = this.farDist, indoor = 0, expo = lerp(1.5, 1.0, day);
+    let fogCol = skyHor, fogNear = this.viewDist * 0.5, fogFar = this.farDist, indoor = 0, expo = lerp(1.68, 1.0, day);
     const p = G.player, zone = p ? this.world.zoneAt(p.pos.x, p.pos.z) : null;
     const camY = this.cam ? this.cam[1] : 10;
     let cloudCol = mix3([0.08, 0.09, 0.14], [0.96, 0.96, 0.98], day); cloudCol = mix3(cloudCol, [1, 0.62, 0.42], dusk * 0.6); cloudCol = cloudCol.map(v => v * (1 - overcast * 0.4));
@@ -914,7 +918,7 @@ export class Game {
     if (zone && zone.kind === 'cave') { this.world.ensureCave(zone); indoor = 1; sunCol = [0, 0, 0];
       // 入口近くは外の光が回り込み、奥へ進むほど真っ暗に近づく（光と闇のコントラスト）
       const en = zone.entrance, de = en && p ? Math.hypot(p.pos.x - en.x, p.pos.z - en.z) : 99, k = 1 - Math.min(1, Math.max(0, (de - 4) / 34));
-      skyA = mix3([0.1, 0.095, 0.11], [0.26, 0.27, 0.3], k * k); gnd = mix3([0.06, 0.05, 0.05], [0.13, 0.12, 0.11], k * k); fogCol = mix3([0.015, 0.015, 0.02], [0.09, 0.1, 0.11], k * k); fogNear = 8; fogFar = 70; expo = 1.15 + (1 - k) * 0.2; if (zone.id === 4) { fogCol = [0.12, 0.03, 0.01]; skyA = [0.25, 0.1, 0.06]; }
+      skyA = mix3([0.12, 0.146, 0.163], [0.37, 0.39, 0.42], k * k); gnd = mix3([0.06, 0.05, 0.05], [0.13, 0.12, 0.11], k * k); fogCol = mix3([0.015, 0.015, 0.02], [0.09, 0.1, 0.11], k * k); fogNear = 5; fogFar = 62; expo = 1.15 + (1 - k) * 0.2; if (zone.id === 4) { fogCol = [0.12, 0.03, 0.01]; skyA = [0.25, 0.1, 0.06]; }
       // v12.5：洞窟のテーマごとの空気の色（結晶＝青緑、氷＝青白、溶岩＝赤、沼＝緑）、毒ガス・地底湖の中・吹雪
       const th = zone.theme, tf = th === 'crystal' ? [0.012, 0.03, 0.05] : th === 'ice' ? [0.05, 0.065, 0.085] : th === 'magma' ? [0.11, 0.035, 0.012] : th === 'swamp' ? [0.03, 0.05, 0.02] : null; if (tf) fogCol = mix3(fogCol, tf, 1 - k * 0.6);
       if (th === 'ice') skyA = mix3(skyA, [0.16, 0.19, 0.24], 0.5); if (th === 'crystal') skyA = mix3(skyA, [0.08, 0.13, 0.18], 0.45);
@@ -1038,8 +1042,8 @@ export class Game {
       case 'note': { const n = t.o; p.notes.add(n.id); const nt = NOTES.find(x => x.id === n.id); p.addXp(40 + n.id * 8); G.ui.showNote(nt); this.saveSoon(); break; }
       case 'ob': G.ui.openObelisk(t.o); break;
       case 'beacon': G.ui.openPanel('beacon', { beacon: true }); break;
-      case 'cave': this.enterCave(t.o.id); break;
-      case 'exit': this.exitCave(t.o); break;
+      case 'cave': break;
+      case 'exit': break;
       case 'art': this.pickArtifact(t.o); break;
       case 'arenaExit': this.returnFromArena(); break;
     }
@@ -1050,10 +1054,10 @@ export class Game {
   // v12.5：洞窟へ入る（ボタン、または入口のトンネルへ歩いて入る）。中は入口の広間から始まり、奥へ進むほど暗くなる
   enterCave(id) {
     const cv = this.world.caves[id], p = G.player; if (!cv) return; if (p.mount) { const c = G.cr.get(p.mount); if (c && !G.cr.caveFit(c)) { if (G.t - (this.bigNoteT || -9) > 4) { this.bigNoteT = G.t; G.ui.notify('大きな恐竜は洞窟に入れません（入れるのはサーベルタイガー・ダイアウルフ・ティラコレオ・バリオニクスくらいの大きさまで）'); } return; } }
-    this.caveT = G.t; this.caveArm = false; this.bringFollowers(cv.start.x, cv.y, cv.start.z, 'c' + cv.id, true); this.teleport(cv.start.x, cv.y, cv.start.z, `${cv.ent.n}に入った ─ ${cv.themeN || ''}`); this.fadeT = 0.3; this.faceYaw(Math.PI / 2); // 洞窟の奥（東）を向く
+    this.caveT = G.t; this.caveArm = false; this.bringFollowers(cv.start.x, cv.y, cv.start.z, 'c' + cv.id, true); this.teleport(cv.start.x, cv.y, cv.start.z, `${cv.ent.n}に入った ─ ${cv.themeN || ''}`); this.fadeT = 0.16; this.faceYaw(Math.PI / 2); // 洞窟の奥（東）を向く
     if (!this.caveTip) { this.caveTip = 1; setTimeout(() => G.ui.notify('💡 奥へ進むほど暗い。たいまつを持とう。崖の上の岩棚はクライミングピックで登れる（つるのある所は素手でも）'), 2500); }
   }
-  exitCave(cv) { const e = cv.ent; this.caveT = G.t; this.caveArm = false; this.bringFollowers(e.x + Math.sin(e.ry) * 10, e.y, e.z + Math.cos(e.ry) * 10, 's', true); this.teleport(e.x + Math.sin(e.ry) * 8, e.y, e.z + Math.cos(e.ry) * 8, '地上へ戻った'); this.fadeT = 0.3; this.faceYaw(e.ry); } // 洞窟に背を向ける
+  exitCave(cv) { const e = cv.ent; this.caveT = G.t; this.caveArm = false; this.bringFollowers(e.x + Math.sin(e.ry) * 10, e.y, e.z + Math.cos(e.ry) * 10, 's', true); this.teleport(e.x + Math.sin(e.ry) * 8, e.y, e.z + Math.cos(e.ry) * 8, '地上へ戻った'); this.fadeT = 0.16; this.faceYaw(e.ry); } // 洞窟に背を向ける
   // v12.5.1：向きはカメラの向き（camYaw）で決まるので、両方を変える（以前は p.yaw だけ変えていたため、前に進み続けると入口と出口を行ったり来たりして固まった）
   faceYaw(a) { const p = G.player, I = G.input && G.input.I; p.yaw = a; if (I) I.camYaw = a; if (p.mount) { const c = G.cr.get(p.mount); if (c) c.ry = a; } }
   // 入口・出口のトンネルへ歩いて入ると、そのまま切り替わる（ボタンを押さなくてよい）
@@ -1062,11 +1066,11 @@ export class Game {
     // 入ったり出たりした直後は、いったん入口・出口から離れる（または立ち止まる）まで自動では切り替えない
     if (!this.caveArm) { const mv0 = p.mount ? G.cr.get(p.mount) : null, sp0 = mv0 ? Math.hypot(mv0.vx || 0, mv0.vz || 0) : Math.hypot(p.vel.x, p.vel.z); let far = true;
       if (!zone) { for (const e of W.caveEntrances) if (Math.hypot(p.pos.x - e.x, p.pos.z - e.z) < 7) far = false; } else if (zone.kind === 'cave') { if (p.pos.x - zone.exitPos.x < 5 && Math.abs(p.pos.z - zone.exitPos.z) < 6) far = false; }
-      if ((far || sp0 < 0.3) && G.t - (this.caveT || -9) > 1.5) this.caveArm = true; return; }
-    if (G.t - (this.caveT || -9) < 2.0) return; const mv = p.mount ? G.cr.get(p.mount) : null, sp = mv ? Math.hypot(mv.vx || 0, mv.vz || 0) : Math.hypot(p.vel.x, p.vel.z); if (sp < 0.35) return;
+      if (G.t-(this.caveT??-9)>((far||sp0<.3) ? .45 : 1.1)) this.caveArm = true; return; }
+    if (G.t - (this.caveT ?? -9) < .65) return; const mv = p.mount ? G.cr.get(p.mount) : null, sp = mv ? Math.hypot(mv.vx || 0, mv.vz || 0) : Math.hypot(p.vel.x, p.vel.z); if (sp < 0.35) return;
     const vx = mv ? mv.vx : p.vel.x, vz = mv ? mv.vz : p.vel.z;
-    if (!zone) { for (const e of W.caveEntrances) { const dx = p.pos.x - e.x, dz = p.pos.z - e.z; if (Math.abs(dx) > 6 || Math.abs(dz) > 6) continue; const fx = Math.sin(e.ry), fz = Math.cos(e.ry), along = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx); if (along < 2.6 && along > -6 && side < 4.3 && (vx * fx + vz * fz) < -0.3 * sp) { this.enterCave(e.id); return; } } } // v12.8：入口の幅いっぱい・少し手前から、歩いて入れる
-    else if (zone.kind === 'cave') { const ex = zone.exitPos; if (p.pos.x - ex.x < 2.4 && Math.abs(p.pos.z - ex.z) < 4.2 && vx < -0.3 * sp) this.exitCave(zone); }
+    if (!zone) { for (const e of W.caveEntrances) { const dx = p.pos.x - e.x, dz = p.pos.z - e.z; if (Math.abs(dx) > 6 || Math.abs(dz) > 6) continue; const fx = Math.sin(e.ry), fz = Math.cos(e.ry), along = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx); if (Math.abs(p.pos.y-e.y)<5.6 && along < 3.25 && along > -3 && side < 3.85 && (vx * fx + vz * fz) < -0.18 * sp) { this.enterCave(e.id); return; } } } // v12.8：入口の幅いっぱい・少し手前から、歩いて入れる
+    else if (zone.kind === 'cave') { const ex = zone.exitPos; if (p.pos.x - ex.x < 3.3 && Math.abs(p.pos.z - ex.z) < 4.2 && vx < -0.3 * sp) this.exitCave(zone); }
   }
   async pickArtifact(cv) {
     const now = this.now(); const ra = this.arts[cv.id] || 0; if (now < ra) { G.ui.notify(`アーティファクトは再生成中です（あと${Math.ceil((ra - now) / 60000)}分）`); return; }

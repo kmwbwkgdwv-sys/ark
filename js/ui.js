@@ -1,3 +1,4 @@
+import {PURSUIT,BASE_SPRINT} from './pursuit.js';
 // UI：HUD・インベントリ・クラフト・エングラム・テイム・恐竜メニュー・地図・パーティー・設定
 import { G } from './state.js';
 import { openLookEditor } from './charEditor.js';
@@ -831,14 +832,27 @@ export class UI {
   }
   drawMinimap() {
     const cv = $('#mmC'); if (!cv || !G.player) return; const ctx = cv.getContext('2d'), S = cv.width, p = G.player.pos, zone = G.player.zone;
-    const mc = this.mapCanvas(), ms = this.mapS, span = 360, k = ms / (HALF * 2), src = span * k;
+    const mc = this.mapCanvas(), ms = this.mapS, span = 300, k = ms / (HALF * 2), src = span * k;
     if (zone && zone.kind === 'cave' && zone.seen) { this.drawCaveMap(ctx, S, zone, 70); return; }
     if (zone) { ctx.fillStyle = zone.kind === 'cave' ? '#1a1512' : '#2a1a28'; ctx.fillRect(0, 0, S, S); ctx.fillStyle = '#ddd'; ctx.font = 'bold 22px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(zone.kind === 'cave' ? '洞窟の中' : '決戦の地', S / 2, S / 2 + 8); ctx.textAlign = 'left'; return; }
     ctx.fillStyle = '#123848'; ctx.fillRect(0, 0, S, S);
     const sx = (p.x + HALF) * k - src / 2, sz = (p.z + HALF) * k - src / 2;
     ctx.imageSmoothingEnabled = true; ctx.drawImage(mc, sx, sz, src, src, 0, 0, S, S);
+    const scale=S/span,mid=S/2,angle=Math.PI/2-(G.input?.I?.camYaw??G.player.yaw);
+    ctx.save();ctx.translate(mid,mid);
+    ctx.strokeStyle='#eaffff99';ctx.lineWidth=1.6;ctx.setLineDash([5,6]);
+    for(const r of [50,100]){ctx.beginPath();ctx.arc(0,0,r*scale,0,Math.PI*2);ctx.stroke()}
+    ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,mid*.74,angle-.47,angle+.47);ctx.closePath();ctx.fillStyle='#fff9c244';ctx.fill();
+    for(const e of G.world.caveEntrances){
+      const x=(e.x-p.x)*scale,y=(e.z-p.z)*scale;
+      if(Math.abs(x)>mid||Math.abs(y)>mid)continue;
+      ctx.fillStyle='#092226';ctx.strokeStyle='#ffd475';ctx.lineWidth=3;ctx.beginPath();ctx.arc(x,y,11,0,Math.PI*2);ctx.fill();ctx.stroke();
+    }
+    ctx.restore();
     const sc = S / span; this.mapMarkers(ctx, (x, z) => [(x - p.x) * sc + S / 2, (z - p.z) * sc + S / 2], 1.15, S);
     const g = ctx.createRadialGradient(S / 2, S / 2, S * 0.35, S / 2, S / 2, S * 0.72); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.45)'); ctx.fillStyle = g; ctx.fillRect(0, 0, S, S);
+    ctx.save();ctx.fillStyle='#03191ede';ctx.fillRect(8,S-37,82,30);ctx.fillStyle='white';ctx.textAlign='center';ctx.font='bold 20px sans-serif';ctx.fillText('50 m',49,S-15);
+    ctx.fillRect(49-25*scale,S-39,50*scale,4);ctx.restore();
   }
   rJournal() {
     const p = G.player; let h = `<div class="phead"><b>📜 エクスプローラーノート ${p.notes.size}/${NOTES.length}</b><button data-a="close" class="x">✕</button></div><div class="pbody scrollKeep">`;
@@ -849,7 +863,7 @@ export class UI {
     const net = G.net; let h = `<div class="phead"><b>👥 パーティー（最大4人）</b><button data-a="close" class="x">✕</button></div><div class="pbody two"><div class="col">`;
     if (!net.online) h += `<div class="sumline bad">オフラインモードです。Firebaseを設定すると別の端末と遊べます（同じブラウザの別タブ同士ならオフラインでも試せます）。</div>`;
     if (!net.room) {
-      h += `<div class="ctitle">あなたの島のサーバーコード</div><div class="code big" id="invCode">${G.game.invite || '…'}${G.game.invite ? ` <button data-a="copy" data-v="${G.game.invite}" class="mini">コピー</button>` : ''}</div><div class="sumline">このコードを友達に教えると、友達はタイトルの「サバイバル開始 / 共有ワールドに参加」→「友達の島に入る」から入れます（いつも同じコード）。下のボタンでサーバーを開くと、すぐ合流できます。</div>`;
+      h += `<div class="ctitle">あなたの島のサーバーコード</div><div class="code big" id="invCode">${G.game.invite || '…'}${G.game.invite ? ` <button data-a="copy" data-v="${G.game.invite}" class="mini">コピー</button>` : ''}</div><div class="sumline">このコードを友達に教えると、友達はタイトルの「島で遊ぶ・仲間と合流」→「友達の島に入る」から入れます（いつも同じコード）。下のボタンでサーバーを開くと、すぐ合流できます。</div>`;
       if (G.game.invite === undefined && net.online) { G.game.invite = null; net.inviteCode(G.code, G.player.name).then(c => { G.game.invite = c; this.refreshParty(); }).catch(() => { }); }
       h += `<button data-a="createParty" class="big">🏝️ 自分の島のサーバーを開く（仲間を呼ぶ）</button><div class="ctitle">友達の島に入る（サーバーコード）</div><div class="row"><input id="roomIn" maxlength="6" placeholder="6文字のコード" autocomplete="off"><button data-a="joinParty">参加</button></div><div class="tips">・参加中は相手の島で遊びます（自分のレベル・持ち物はそのまま）<br>・恐竜や建築物は島の持ち主（ホスト）の島に保存されます<br>・ほかの人の島にはホストのルームからだけ入れます<br>・ホストの通信が切れても、残った人が自動でホストを引き継いで遊び続けられます</div>`;
       const sv = G.game.servers; if (sv === undefined) { G.game.loadServers().then(() => this.refreshParty()); }
@@ -881,7 +895,7 @@ export class UI {
       h += `<div class="ctitle">動作の記録（固まった時）</div><div class="sumline">${L.length ? L.map(esc).join('<br>') : 'まだ記録はありません（0.12秒以上止まった時に記録）'}<br><small class="dim">${esc(info)}</small></div>${L.length ? `<button data-a="copy" data-v="${esc([info, ...L].join(' / '))}" class="mini">記録をコピー</button>` : ''}`; } // v10.1
     h += `<div class="rb"><button data-a="help">❓ 遊び方・操作</button><button data-a="fullscreen">⛶ 全画面</button><button data-a="saveQuit" class="danger">💾 セーブしてタイトルへ</button></div></div><div class="col right">`;
     h += `<div class="ctitle">設定</div><div class="setrow">視点感度 ${opt('sens', [[0.5, '低'], [1, '中'], [1.6, '高'], [2.4, '最高']])}</div><div class="setrow">カメラ距離 ${opt('view', [[1, '近い'], [3, '普通'], [5, '遠い']])}</div><div class="setrow">視野角 ${opt('fov', [[60, '60'], [70, '70'], [85, '85']])}</div><div class="setrow">視点 ${opt('fpv', [[true, '一人称'], [false, '三人称']])}<small class="dim"> （V キー/📷でも切替）</small></div><div class="setrow">画質 ${opt('quality', [[0, '低'], [1, '標準'], [2, '高'], [3, '最高']])}</div><div class="setrow">描画解像度 ${opt('dynamic', [[true, '自動'], [false, '固定']])}</div><div class="sumline dim">現在 ${G.R.canvas.width} × ${G.R.canvas.height} px　画質変更は次回起動時に反映。固定は画質ごとの上限を維持します。</div><div class="setrow">🪶 軽量化モード ${opt('lite', [[false, 'OFF'], [true, 'ON']])}</div><div class="sumline dim">軽量化モード：解像度・描画距離を下げ、影・足元の草・鳥や蛍などの演出を省略して動きを軽くします（再読み込みで反映）</div><div class="setrow">他のアプリの音楽と同時再生 ${opt('mix', [[true, 'ON'], [false, 'OFF']])}</div><div class="sumline dim">ON：Spotifyなどを流したままゲームの音も鳴ります（iPhoneはマナーモード中はゲーム音が消えます）</div><div class="setrow">音量 ${opt('sound', [[0, 'OFF'], [0.3, '小'], [0.6, '中'], [1, '大']])}</div><div class="setrow">上下反転 ${opt('invert', [[false, 'OFF'], [true, 'ON']])}</div>`;
-    h += `<div class="sumline dim">${G.day}日目　バージョン v12.14</div></div></div>`; return h;
+    h += `<div class="sumline dim">${G.day}日目　バージョン v12.17</div></div></div>`; return h;
   }
   // ---------- HUD ----------
   buildHotbar() { const hb = $('#hotbar'); hb.innerHTML = Array.from({ length: 10 }, (_, i) => `<div class="hs" data-hot="${i}"><span class="k">${(i + 1) % 10}</span><span class="ic"></span><span class="q"></span><i class="dur"></i></div>`).join(''); }
@@ -1007,13 +1021,16 @@ export class UI {
       if (t.k === 'cr') {
         const c = t.o, s = SPECIES[c.sp], st = calcStats(c); const hp = G.isHost ? c.hp / st.hp : (c.hpPct ?? 1);
         th = `<div class="tgN"><b>${esc(c.tamed ? c.name : s.n)}</b><span class="tgL">Lv ${c.lv}</span></div><div class="tgS">${c.tamed ? esc(s.n) + '・' : ''}${c.sex === 'M' ? '♂' : '♀'}${c.alpha ? ' <span class="alpha">アルファ</span>' : c.packLead ? ' <span class="alpha">群れのリーダー</span>' : ''}${c.tamed ? ' <span class="tgT">テイム済み</span>' : ''}</div>${c.tamed ? `<div class="tb"><i style="width:${pct(hp, 1)}"></i></div>` : ''}`; // v7.2：ARK と同じく野生の体力は見せない（テイムした仲間だけ）
+        if(!c.tamed&&!c.ko&&!c.dead&&PURSUIT[c.sp]>BASE_SPRINT){
+          th+='<div class="tgS" style="color:#ffd38e;font-weight:700">高速追跡　'+PURSUIT[c.sp].toFixed(2)+' m/s</div>';
+        }
         if (c.ko && !c.tamed) { const tm = G.isHost ? (c.tame ? { tor: c.tor, tm: st.tor, pr: c.tame.prog, ef: c.tame.eff } : null) : G.cr.tm.get(c.id); if (tm) th += `<div class="tb"><i style="width:${pct(tm.tor, tm.tm)};background:#a676ff"></i></div><div class="tb"><i style="width:${pct(tm.pr, 1)};background:#e9c44a"></i></div><small>テイム ${Math.floor(tm.pr * 100)}% 効率 ${Math.round(tm.ef * 100)}%</small>`; ph = 'E：テイム（食料を入れる）'; }
         else if (c.dead) ph = '攻撃：肉や皮を剥ぐ'; else if (c.tamed) ph = 'E：メニュー（乗る・命令）';
         if (c.netU > G.t && !c.ko && !c.dead) { const left = c.netU - G.t; th += `<div class="tb"><i style="width:${pct(left, c.netMax || 50)};background:#c8a060"></i></div><small>🕸️ ネットで拘束中 あと${Math.ceil(left)}秒</small>`; if (G.game.netCutTgt === c) ph = `${G.input.touch ? '✋' : 'E'}長押し：ネットを切って解放する${G.game.netCut > 0 ? ' ' + '▮'.repeat(Math.ceil(G.game.netCut / 1.5 * 6)) + '▯'.repeat(6 - Math.ceil(G.game.netCut / 1.5 * 6)) : ''}`; } // v11.9
       } else if (t.k === 'node') ph = `E：${t.label}を採取`;
       else if (t.k === 'st') { const pt = partOf(t.o.s.t); ph = pt === 'door' || pt === 'gate' ? `E：${t.o.s.open ? '閉める' : '開ける'}` : `E：${t.label}を開く`; }
       else if (t.k === 'drop') { const d = t.o && t.o.d, left = d && d.exp ? Math.max(0, (d.exp - G.game.now()) / 1000) : null; ph = `${G.input.touch ? '✋' : 'E'}：${t.label}を開く${left != null ? `（残り ${fmtT(left)}）` : ''}`; } else if (t.k === 'egg') { const e = t.o, [lo, hi] = incubRange(e.sp), T = e.temp, ok = T != null && T >= lo && T <= hi; ph = `${G.input.touch ? '✋' : 'E'}：拾う｜孵化 ${Math.floor((e.inc || 0) * 100)}%（残り ${fmtT((1 - (e.inc || 0)) * eggTime(e))}）｜${T != null ? T + '℃ ' : ''}${T == null ? '' : ok ? '✅適温' : T < lo ? '❄️寒すぎる' : '🔥暑すぎる'}（適温 ${lo}〜${hi}℃）｜卵の体力 ${Math.round((e.hp ?? 1) * 100)}%`; } // v10
-      else if (t.k === 'note') ph = 'E：ノートを読む'; else if (t.k === 'ob') ph = 'E：オベリスクを調べる'; else if (t.k === 'cave') ph = `🕳️ ${t.label}：そのまま奥へ歩くと入れる（E でも）`; else if (t.k === 'exit') ph = 'E：外に出る'; else if (t.k === 'art') ph = 'E：アーティファクトを取る'; else if (t.k === 'arenaExit') ph = 'E：島へ帰還';
+      else if (t.k === 'note') ph = 'E：ノートを読む'; else if (t.k === 'ob') ph = 'E：オベリスクを調べる'; else if (t.k === 'cave') ph = `🕳️ ${t.label}：奥へ歩いて入る`; else if (t.k === 'exit') ph = '出口へ歩いて地上へ'; else if (t.k === 'art') ph = 'E：アーティファクトを取る'; else if (t.k === 'arenaExit') ph = 'E：島へ帰還';
       tg.innerHTML = th; tg.style.display = th ? '' : 'none'; pr.textContent = ph; pr.style.display = ph ? '' : 'none';
     } else { tg.style.display = 'none'; const wt = p.nearWater && p.nearWater(); pr.textContent = wt ? 'E：水を飲む／水袋に補給' : ''; pr.style.display = wt ? '' : 'none'; }
     if (!t && G.game.netCutP) { const n = G.game.netCut || 0; pr.textContent = `${G.input.touch ? '✋' : 'E'}長押し：${G.game.nameOf(G.game.netCutP.code)} のネットを切る${n > 0 ? ' ' + '▮'.repeat(Math.ceil(n / 1.5 * 6)) + '▯'.repeat(6 - Math.ceil(n / 1.5 * 6)) : ''}`; pr.style.display = ''; } // v11.10

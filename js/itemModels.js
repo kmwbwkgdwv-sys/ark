@@ -1,3 +1,4 @@
+import {resource} from './resources.js';
 // アイテムの3Dモデル（手に持った見た目・アイコン画像の両方に使う）
 // 素材ごとの質感（木目・樹皮・石・金属とサビ・革・縄など）はシェーダーで描く。M(素材, 使い込み度)
 import { Geo, MAT, M } from './engine/geom.js';
@@ -37,15 +38,15 @@ function bottle(g, col, label = 0xd8c8a0) {
 function pouch(g, col, tie = ROPE) { g.mat = M(MAT.LEATHER, 0.6); g.ellipsoid(0.08, 0.075, 0.07, col, { y: 0.07 }, 0, 10, 7, 0, shade(col, 0.8), 0.12, 0.4); g.tube([[0, 0.13, 0], [0, 0.17, 0]], [0.03, 0.045], col, null, 0, 8); g.mat = 0; lash(g, 0, 0, 0); const pm = g.mat; g.mat = M(MAT.ROPE, 0.5); g.tube(arc(9, t => [Math.cos(t * PI * 2) * 0.034, 0.135, Math.sin(t * PI * 2) * 0.034]), arc(9, () => 0.006), tie, null, 0, 4); g.mat = pm; knot(g, 0.034, 0.135, 0, 0.008); }
 function berries(g, col) {
   const R = [[0, 0, 0], [0.03, 0.01, 0.02], [-0.028, 0.012, 0.018], [0.01, 0.018, -0.03], [-0.02, -0.01, -0.02], [0.035, -0.012, -0.015], [0, 0.04, 0.005]];
-  for (const [x, y, z] of R) { g.ellipsoid(0.022, 0.022, 0.022, col, { x, y: y + 0.03, z }, 0, 8, 6, 0, shade(col, 0.7)); g.ellipsoid(0.004, 0.004, 0.004, 0x2a3018, { x, y: y + 0.053, z }, 0, 4, 2); }
-  g.tube([[0, 0.07, 0], [0.01, 0.1, 0.01], [0.03, 0.115, 0]], [0.004, 0.003, 0.002], 0x4a5a28, null, 0, 4); g.fol = 1; g.blade(0.018, 0.03, 0x4a7a30, { x: 0.02, y: 0.105, rz: -0.9 }, 0, 0.2); g.fol = 0;
+  for (const [x, y, z] of R) { g.ellipsoid(0.022, 0.023, 0.022, shade(col,1.06+x*5), { x, y: y + 0.03, z }, 0, 8, 6, 0, shade(col, 0.7)); g.ellipsoid(0.004, 0.004, 0.004, 0x2a3018, { x, y: y + 0.053, z }, 0, 4, 2); }
+  g.tube([[0, 0.07, 0], [0.01, 0.1, 0.01], [0.03, 0.115, 0]], [0.004, 0.003, 0.002], 0x4a5a28, null, 0, 4); g.fol = 1; g.blade(.024,.049,0x658a31,{x:.012,y:.095,rz:1.26,ry:-.5},0,.31); g.blade(0.022, 0.039, 0x4a7a30, { x: 0.02, y: 0.105, rz: -0.9 }, 0, 0.2); g.fol = 0;
 }
 function meat(g, col, fat = 0xf0d8c8, cooked = false) {
   g.mat = 0; g.ellipsoid(0.11, 0.04, 0.08, col, { y: 0.04 }, 0, 12, 7, 0, shade(col, cooked ? 0.6 : 0.75), 0.12, 0.3);
   g.tube(arc(8, t => [Math.cos(t * PI) * 0.1, 0.045, Math.sin(t * PI) * 0.075 + 0.005]), arc(8, () => 0.015), cooked ? 0x9a6a3a : fat, null, 0, 5);
   g.mat = M(MAT.BONE, 0.3); g.tube([[0.07, 0.05, -0.01], [0.17, 0.06, -0.02]], [0.012, 0.011], BONE, null, 0, 6); g.ellipsoid(0.02, 0.018, 0.018, BONE, { x: 0.175, y: 0.06, z: -0.02 }, 0, 6, 4); g.mat = 0;
 }
-function egg(g, col, s, spots = 0x6a5a40) { g.ellipsoid(0.07 * s, 0.095 * s, 0.07 * s, col, { y: 0.095 * s }, 0, 12, 9, 0, shade(col, 0.9)); for (let k = 0; k < 9; k++) { const a = k * 2.4, y = 0.05 + (k % 4) * 0.035; g.ellipsoid(0.012 * s, 0.009 * s, 0.004 * s, spots, { x: Math.cos(a) * 0.068 * s * Math.sin(y / 0.19 * PI), y: y * s, z: Math.sin(a) * 0.068 * s * Math.sin(y / 0.19 * PI), ry: -a }, 0, 4, 3); } }
+function egg(g, col, s, spots = 0x6a5a40) { g.ellipsoid(0.07 * s, 0.095 * s, 0.07 * s, col, { y: 0.095 * s }, 0, 12, 9, 0, shade(col, 0.9)); for (let k = 0; k < 18; k++) { const a = k * 2.4, y = 0.05 + (k % 4) * 0.035; g.ellipsoid((.004+.002*(k%5))*s, .007*s, .005*s, spots, { x: Math.cos(a) * 0.068 * s * Math.sin(y / 0.19 * PI), y: y * s, z: Math.sin(a) * 0.068 * s * Math.sin(y / 0.19 * PI), ry: H-a }, 0, 7, 5); } }
 function kibble(g, col) { for (let k = 0; k < 5; k++) { const a = k * 1.3; g.ellipsoid(0.03, 0.016, 0.03, shade(col, 0.9 + (k % 2) * 0.15), { x: Math.cos(a) * 0.035 * (k ? 1 : 0), y: 0.016 + (k % 3) * 0.012, z: Math.sin(a) * 0.035 * (k ? 1 : 0), rz: k * 0.4 }, 0, 8, 5, 0, shade(col, 0.7), 0.1, 0.5); } }
 function bundle(g, col, mat, len = 0.3, n = 14, w = 0.006) { g.mat = M(mat, 0.4); for (let k = 0; k < n; k++) { const a = k * 2.4, r = 0.012 + (k % 4) * 0.008; g.tube([[Math.cos(a) * r, Math.sin(a) * r, -len / 2], [Math.cos(a) * r * 0.6, Math.sin(a) * r * 0.6, 0], [Math.cos(a) * r * 1.1, Math.sin(a) * r * 1.1, len / 2]], [w, w, w * 0.7], shade(col, 0.85 + (k % 3) * 0.12), null, 0, 4); } g.mat = 0; lash(g, 0, 0.034, 2); }
 function crystalCluster(g, col, n = 5, s = 1) { for (let k = 0; k < n; k++) { const a = k * 2.2, t = k ? 0.4 : 0; g.cyl(0.02 * s, 0.003, (0.11 - k * 0.012) * s, col, { x: Math.cos(a) * 0.02 * s * (k ? 1 : 0), y: 0, z: Math.sin(a) * 0.02 * s * (k ? 1 : 0), rx: Math.sin(a) * t, rz: Math.cos(a) * t }, 0, 6, 0.35); } }
@@ -171,6 +172,7 @@ function special(g, id) {
 // アイテムIDから3Dモデルを作る（アイコン・手に持った見た目）
 export function buildItemModel(id) {
   const it = ITEMS[id]; if (!it) return null; const g = new Geo();
+  if(resource(g,id))return g;
   if (it.mdl) { tool(g, it.mdl); return g; }
   if (id.startsWith('saddle_')) { saddle(g, id.slice(7)); return g; }
   if (it.cat === 'armor') { const [mt, slot] = id.split('_'); armorPiece(g, slot, mt); return g; }

@@ -6,10 +6,10 @@ import { buildItemModel, geoBounds } from './itemModels.js';
 import { ITEMS } from './data/items.js';
 import { G } from './state.js';
 
-const S = 96; let R = null, cv = null, c2 = null, ok = true;
+const S = globalThis.matchMedia?.('(pointer:coarse)').matches ? 128 : 160; let R = null, cv = null, c2 = null, ok = true;
 const cache = new Map(), queue = [], queued = new Set();
 // 作ったアイコンは端末に保存（IndexedDB）。次回からは一瞬で表示。モデルを変えたら ICON_VER を上げる
-const ICON_VER = 'v12.6'; let db = null; // v12.6：PBR の光で撮り直す
+const ICON_VER = 'v12.15-'+S; let db = null; // v12.6：PBR の光で撮り直す
 try {
   const rq = indexedDB.open('primal-icons', 1);
   rq.onupgradeneeded = () => rq.result.createObjectStore('i');
@@ -40,9 +40,16 @@ function render(id) {
   const ex = [b.mx[0] - b.mn[0], b.mx[1] - b.mn[1], b.mx[2] - b.mn[2]]; const right = [d[2], 0, -d[0]], rl = Math.hypot(...right) || 1; const up = [-d[1] * right[2] / rl, (d[2] * right[0] - d[0] * right[2]) / rl, d[1] * right[0] / rl];
   const span = (v) => Math.abs(v[0]) * ex[0] + Math.abs(v[1]) * ex[1] + Math.abs(v[2]) * ex[2];
   const half = Math.max(span(right.map(v => v / rl)), span(up)) * 0.5, depth = span(d) * 0.5;
-  const dist = half / Math.tan(fov / 2) * 1.08 + depth + 0.001, c = b.c;
+  const c=b.c, tan=Math.tan(fov/2);
+  let dist=.001;
+  for(let j=0;j<g.p.length;j+=3){
+    const x=g.p[j]-c[0],y=g.p[j+1]-c[1],z=g.p[j+2]-c[2];
+    const a=Math.abs((right[0]*x+right[2]*z)/rl),v=Math.abs(up[0]*x+up[1]*y+up[2]*z);
+    dist=Math.max(dist,x*d[0]+y*d[1]+z*d[2]+Math.max(a,v)*1.105/tan);
+  }
+  dist=Math.max(dist,depth*1.06);
   R.resize(); R.setCamera(c[0] + d[0] * dist, c[1] + d[1] * dist, c[2] + d[2] * dist, c[0], c[1], c[2], fov, dist * 0.05, dist * 4);
-  const sd = [-0.35, 0.85, 0.55], sl = Math.hypot(...sd), sun = sd.map(v => v / sl);
+  const sd = [-0.18, 0.9, 0.68], sl = Math.hypot(...sd), sun = sd.map(v => v / sl);
   R.begin({ sunDir: sun, sunVis: sun, sunCol: [1.75, 1.65, 1.5], sunDiscCol: [0, 0, 0], sky: [0.55, 0.58, 0.65], gnd: [0.28, 0.25, 0.22], fogCol: [0, 0, 0], fogNear: 1e5, fogFar: 2e5, skyTop: [0, 0, 0], skyHor: [0, 0, 0], night: 0, moonDir: [0, 1, 0], time: 3, lights: [], indoor: 0, cloud: 0, cloudCol: [0, 0, 0], expo: 1.35, wet: 0, wind: 0, grassR: 0, wave: 0 });
   // 黒背景と白背景で2回描き、その差から透明度を正確に求める
   const gl = R.gl, A = new Uint8Array(S * S * 4), B = new Uint8Array(S * S * 4);

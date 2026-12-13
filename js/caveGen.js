@@ -376,18 +376,21 @@ export function* buildCaveGeoGen(c, H) { let YC = 0;
     }
   }
   mark('cliffs');
+  c.pillars=new Map();
   // --- 鍾乳石・石筍・石柱・水たまり
   const cone = (x, y, z, L, r0, dir, col) => { if (dir < 0) g.cyl(0.008, r0, L, col, { x, y: y - L, z }, 0, 5, 0, false); else g.cyl(r0, 0.008, L, col, { x, y, z }, 0, 5, 0, false); }; // 小さな鍾乳石は軽い円すいで
   const drip = [Math.min(1, wc[0] * 1.15 + 0.08), Math.min(1, wc[1] * 1.12 + 0.07), Math.min(1, wc[2] * 1.1 + 0.06)], dripI = [0.82, 0.92, 1.0];
   for (let z = 0; z < Hh; z++) for (let x = 0; x < W; x++) { if (++YC % 40 === 0) yield 0;
     if (!open(x, z)) continue; const i = ix(x, z), dd = dist[i], room = c.tag[i] >= 0 ? c.rooms[c.tag[i]] : null, isDome = room && room.type === 'dome';
-    const n = rng() < (isDome ? 0.3 : 0.24) ? 1 + Math.floor(rng() * (th === 'ice' ? 3 : 2)) : 0;
+    const n = rng() < (isDome ? 0.48 : 0.32) ? 1 + Math.floor(rng() * (th === 'ice' ? 3 : 2)) : 0;
     for (let k = 0; k < n; k++) { const px = c.ox + (x + rng()) * C, pz = c.oz + (z + rng()) * C, top = ceilH(px, pz), room2 = top - fLoc(i, px, pz), big = isDome && rng() < 0.18, L = big ? 3 + rng() * Math.min(6, room2 * 0.35) : Math.min(room2 * 0.4, 0.3 + rng() * rng() * 2.4), r0d = big ? 0.3 + L * 0.12 : 0.05 + L * (0.06 + rng() * 0.05);
       g.mat = wetM(0.85); if (L < 0.9 && !big) cone(px, top + 0.15, pz, L + 0.15, r0d, -1, th === 'ice' ? dripI : drip); else H.dripstone(g, px, top, pz, L, r0d, -1, th === 'ice' ? dripI : drip, rng); g.mat = 0; }
     if (fl[i] & (CF.WATER | CF.LAVA)) continue;
     if ((dd < 1.6 || (isDome && rng() < 0.04)) && rng() < 0.3) { const px = c.ox + (x + rng()) * C, pz = c.oz + (z + rng()) * C, y0 = fLoc(i, px, pz), big = isDome && rng() < 0.3, L = big ? 1.5 + rng() * 4 : 0.3 + rng() * rng() * 2.2, r0d = big ? 0.35 + L * 0.13 : 0.1 + L * 0.12;
+      const blockers=[];c.pillars.set(i,blockers);
+      if(L>.56)blockers.push({x:px,z:pz,y:y0,h:L,r:r0d*.92});
       g.mat = wetM(0.6); if (L < 0.8 && !big) cone(px, y0 - 0.1, pz, L, r0d * 1.1, 1, th === 'ice' ? dripI : drip); else H.dripstone(g, px, y0 - 0.1, pz, L, r0d * 1.1, 1, th === 'ice' ? dripI : drip, rng); g.mat = 0;
-      if (rng() < 0.1) { const top = ceilH(px, pz); g.mat = wetM(0.7); g.tube([[0, y0 - 0.1, 0], [0, y0 + (top - y0) * 0.35, 0], [0, y0 + (top - y0) * 0.7, 0], [0, top + 0.2, 0]].map(q => [q[0], q[1] - y0, q[2]]), [0.5, 0.22, 0.24, 0.55], drip, { x: px, y: y0, z: pz }, 0, 8, null, false); g.mat = 0; } }
+      if (rng() < 0.1) { const top = ceilH(px, pz); blockers.push({x:px,z:pz,y:y0,h:top-y0,r:.39}); g.mat = wetM(0.7); g.tube([[0, y0 - 0.1, 0], [0, y0 + (top - y0) * 0.35, 0], [0, y0 + (top - y0) * 0.7, 0], [0, top + 0.2, 0]].map(q => [q[0], q[1] - y0, q[2]]), [0.5, 0.22, 0.24, 0.55], drip, { x: px, y: y0, z: pz }, 0, 8, null, false); g.mat = 0; } }
   }
   mark('drip');
   // --- 結晶・発光キノコ（目印になる光）。部屋の奥ほど多い
