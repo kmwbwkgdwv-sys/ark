@@ -9,7 +9,12 @@ const banks=new Set(['spino','bary','sarco','kapro','castor','otter']);
 const neutral=new Set(['trike','stego','ankylo','bronto','mammoth','pachy','rhino','paracer','dimorph','maia','pachyrh','styraco','brachio','saurope','megather','castor','basilo','dimetro']);
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const key=t=>t.k+':'+t.id;
-export const groupSize={raptor:[2,4],direwolf:[3,5],allo:[3,3],deinon:[2,4],compy:[2,5],parasaur:[2,4],dodo:[2,5],galli:[2,5],trike:[1,3],stego:[1,3],mammoth:[2,3],piranha:[3,5]};
+const densityBands={raptor:[2,4],direwolf:[3,5],allo:[3,3],deinon:[2,4],compy:[2,5],parasaur:[2,4],dodo:[2,5],galli:[2,5],trike:[1,3],stego:[1,3],mammoth:[2,3],piranha:[3,5]};
+// Local density limits are independent of how many animals travel together.
+export function roamingCount(id,random=Math.random){
+  const band=densityBands[id]||S[id].pack;
+  return !apex.has(id)&&band?.[1]>1&&random()<.09?2:1;
+}
 export function rememberKill(cr,c){
   if(c.tamed||c.boss||c.area!=='s')return;
   const recent=cr.recentKills??=[];
@@ -36,14 +41,14 @@ export function habitat(cr,x,z,bk,options){
     [14,-14].some(d=>W.terrainH(x+d,z)<.2||W.terrainH(x,z+d)<.2);
   const out=[];
   for(const [id,base] of options){
-    const s=S[id],group=groupSize[id]||s.pack;
+    const s=S[id],group=densityBands[id]||s.pack;
     if(!!s.swim!==ocean||s.deep&&height>-20)continue;
     if(apex.has(id)&&big>=(bk.startsWith('abyss')?2:1))continue;
     const predator=s.temper==='aggressive'&&!neutral.has(id);
     const quota=apex.has(id)?1:predator?Math.max(2,group[1]):Math.max(3,group[1]+1);
     const present=counts[id]||0;
     limits[id]=Math.min(quota-present,20-local,predator?(ocean?10:7)-hunters:20);
-    if(limits[id]<(packHunters.has(id)?group[0]:1))continue;
+    if(limits[id]<1)continue;
     let weight=base*(1-present/quota);
     if(banks.has(id))weight*=wet?2.3:.06;
     if(predator&&!ocean)weight*=hunters>=3 ? .32 : 1;

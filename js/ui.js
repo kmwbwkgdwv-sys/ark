@@ -1,3 +1,4 @@
+import {touchCapture,captureTarget} from './capture.js';
 import {observe} from './observation.js';
 import {PURSUIT,BASE_SPRINT} from './pursuit.js';
 // UI：HUD・インベントリ・クラフト・エングラム・テイム・恐竜メニュー・地図・パーティー・設定
@@ -928,7 +929,7 @@ export class UI {
       h += `<div class="ctitle">動作の記録（固まった時）</div><div class="sumline">${L.length ? L.map(esc).join('<br>') : 'まだ記録はありません（0.12秒以上止まった時に記録）'}<br><small class="dim">${esc(info)}</small></div>${L.length ? `<button data-a="copy" data-v="${esc([info, ...L].join(' / '))}" class="mini">記録をコピー</button>` : ''}`; } // v10.1
     h += `<div class="rb"><button data-a="help">❓ 遊び方・操作</button><button data-a="fullscreen">⛶ 全画面</button><button data-a="saveQuit" class="danger">💾 セーブしてタイトルへ</button></div></div><div class="col right">`;
     h += `<div class="ctitle">設定</div><div class="setrow">視点感度 ${opt('sens', [[0.5, '低'], [1, '中'], [1.6, '高'], [2.4, '最高']])}</div><div class="setrow">カメラ距離 ${opt('view', [[1, '近い'], [3, '普通'], [5, '遠い']])}</div><div class="setrow">視野角 ${opt('fov', [[60, '60'], [70, '70'], [85, '85']])}</div><div class="setrow">視点 ${opt('fpv', [[true, '一人称'], [false, '三人称']])}<small class="dim"> （V キー/📷でも切替）</small></div><div class="setrow">画質 ${opt('quality', [[0, '低'], [1, '標準'], [2, '高'], [3, '最高']])}</div><div class="setrow">描画解像度 ${opt('dynamic', [[true, '自動'], [false, '固定']])}</div><div class="sumline dim">現在 ${G.R.canvas.width} × ${G.R.canvas.height} px　画質変更は次回起動時に反映。固定は画質ごとの上限を維持します。</div><div class="setrow">🪶 軽量化モード ${opt('lite', [[false, 'OFF'], [true, 'ON']])}</div><div class="sumline dim">軽量化モード：解像度・描画距離を下げ、影・足元の草・鳥や蛍などの演出を省略して動きを軽くします（再読み込みで反映）</div><div class="setrow">他のアプリの音楽と同時再生 ${opt('mix', [[true, 'ON'], [false, 'OFF']])}</div><div class="sumline dim">ON：Spotifyなどを流したままゲームの音も鳴ります（iPhoneはマナーモード中はゲーム音が消えます）</div><div class="setrow">音量 ${opt('sound', [[0, 'OFF'], [0.3, '小'], [0.6, '中'], [1, '大']])}</div><div class="setrow">上下反転 ${opt('invert', [[false, 'OFF'], [true, 'ON']])}</div>`;
-    h += `<div class="sumline dim">${G.day}日目　バージョン v12.20</div></div></div>`; return h;
+    h += `<div class="sumline dim">${G.day}日目　バージョン v12.21</div></div></div>`; return h;
   }
   // ---------- HUD ----------
   buildHotbar() { const hb = $('#hotbar'); hb.innerHTML = Array.from({ length: 10 }, (_, i) => `<div class="hs" data-hot="${i}"><span class="k">${(i + 1) % 10}</span><span class="ic"></span><span class="q"></span><i class="dur"></i></div>`).join(''); }
@@ -945,7 +946,23 @@ export class UI {
   // v11.10：ネットガンを持ってねらうと、照準の下に「捕獲できる／拘束中／縄が切れたばかり（あと○秒は再捕獲できない）／ボスには効かない」
   netAimHud(p) {
     const el = $('#netAim') || (() => { const e = document.createElement('div'); e.id = 'netAim'; ($('#hud') || document.body).appendChild(e); return e; })();
-    const h = p.heldItem && p.heldItem(); if (!h || h.id !== 'netgun' || p.mount || p.dead || this.open || !this.modal.classList.contains('hidden')) { if (el.style.display !== 'none') el.style.display = 'none'; return; }
+    const h = p.heldItem && p.heldItem();
+    const active=h && !p.mount && !p.dead && !p.scope && !this.open && this.modal.classList.contains('hidden');
+    if(active && h.bola && touchCapture()){
+      const now=performance.now();
+      if(this._catchT && now-this._catchT<90)return;
+      this._catchT=now;
+      const hit=captureTarget(p,G.game.aimRay(),h.rng);
+      el.style.display=hit?'':'none';
+      if(hit){
+        el.className='ok';
+        const label=SPECIES[hit.c.sp].n+'　照準補助中';
+        if(el.textContent!==label)el.textContent=label;
+      }
+      return;
+    }
+    this._catchT=0;
+    if (!active || h.id !== 'netgun') { if (el.style.display !== 'none') el.style.display = 'none'; return; }
     const now = performance.now(); if (this._naT && now - this._naT < 150) return; this._naT = now;
     const c = G.game.aimCr(45, false, true), r = c ? null : G.game.aimPlayer(45); let txt = '', cls = '';
     if (c) { const s = SPECIES[c.sp], nm = c.tamed ? (c.name || s.n) : s.n, d = Math.round(Math.hypot(c.x - p.pos.x, c.z - p.pos.z));

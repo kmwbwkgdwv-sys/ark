@@ -1,3 +1,4 @@
+import {touchCapture,captureTarget} from './capture.js';
 import {BASE_SPRINT} from './pursuit.js';
 import {walkBody,canStep} from './passage.js';
 import { humanCycle } from './motion.js';
@@ -495,9 +496,10 @@ export class Player {
     if (held.am <= 0 && this.ammoFor(it) && !it.gun) this.reloadT = 0.45;
   }
   throwItem(held, it) {
-    this.cd = it.cd; this.atkT = 0.3; const ray = this.aimRay(); const tp = G.game.aimPoint(ray, 60);
+    this.cd = it.cd; this.atkT = 0.3; const ray = this.aimRay(); const touchCatch = !!it.bola && touchCapture();
+    const tp = (touchCatch && captureTarget(this,ray,it.rng)) || G.game.aimPoint(ray, 60);
     const o = { x: this.pos.x, y: this.pos.y + 1.6, z: this.pos.z }, v = ballistic(o, tp, 30, 9.8); // v11.9：ねらった所にちゃんと届くよう、距離に合わせて角度を決める
-    G.fx.projectile({ ...o, vx: v[0], vy: v[1], vz: v[2], g: 9.8, dmg: it.dmg, tor: 0, owner: G.code, kind: 'bolaP', bola: true, hitR: 0.7 });
+    G.fx.projectile({ ...o, vx: v[0], vy: v[1], vz: v[2], g: 9.8, dmg: it.dmg, tor: 0, owner: G.code, kind: 'bolaP', bola: true, touchCatch, hitR: 0.7 });
     Inv.removeStack(this.inv, held.u, 1);
   }
   // ---------- インタラクト ----------

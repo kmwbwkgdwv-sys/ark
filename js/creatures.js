@@ -1,4 +1,5 @@
-import {acquire,groupAlert,habitat,groupSize,provoke,rememberKill,roomFor,selectThreat} from './ecology.js';
+import {canBind} from './capture.js';
+import {acquire,groupAlert,habitat,roamingCount,provoke,rememberKill,roomFor,selectThreat} from './ecology.js';
 import {clearJaw} from './profiles.js';
 import {footChase, impact, chaseSpeed, outrun} from './pursuit.js';
 import {walkBody,canStep} from './passage.js';
@@ -130,10 +131,8 @@ export class Creatures {
     if (!opts.length) return 0; let tot = 0; for (const o of opts) tot += o[1]; let r = Math.random() * tot, sp = opts[0][0];
     for (const [k, w] of opts) { r -= w; if (r <= 0) { sp = k; break; } }
     const s=SPECIES[sp],surface=area==='s';
-    const pack=surface?groupSize[sp]||s.pack:s.pack;
     const cap=surface?opts.find(q=>q[0]===sp)[2]:Infinity;
-    if(surface&&budget<pack[0]&&groupSize[sp])return 0;
-    const n=Math.min(cap,budget,rndi(...pack)),players=surface?this.surfacePlayers():[];
+    const n=Math.min(cap,budget,roamingCount(sp)),players=surface?this.surfacePlayers():[];
     let made=0;
     if (area === 's' && s.temper === 'aggressive' && s.me >= 25) for (const sp0 of G.world.spawns) if ((sp0.diff || 1) <= 1 && Math.hypot(sp0.x - x, sp0.z - z) < 260) return 0; // やさしい海岸を守る
     if (s.deep && G.world.terrainH(x, z) > -20) return 0;
@@ -187,7 +186,7 @@ export class Creatures {
         if (!S.swim && dangerOf(this.spawnKey(q)) < 2) continue; // 平地（草原・丘・海岸）にはアルファを置かない
         const lv = Math.min(rndi(30, 60) * 3, 180) + 30;
         const a = this.make(sp, q.x, q.z, { lv, alpha: true, area: 's', home: { x: q.x, z: q.z }, y: S.swim ? G.world.terrainH(q.x, q.z) + 4 : undefined }); this.announce(a);
-        const pack = S.pack && S.pack[1] > 1 ? rndi(2, Math.max(2, S.pack[1] + 1)) : 0;
+        const pack = roamingCount(sp)-1;
         for (let i = 0; i < pack; i++) { const f = this.make(sp, q.x + rnd(-5, 5), q.z + rnd(-5, 5), { lv: Math.round(lv * 0.4), area: 's', home: { x: q.x, z: q.z }, y: S.swim ? G.world.terrainH(q.x, q.z) + 4 : undefined }); f.herd = a.id; this.announce(f); }
         break;
       }
@@ -209,7 +208,7 @@ export class Creatures {
   }
   spawnWaterPack(cv, p) {
     const th = cv.theme, sp = th === 'crystal' && Math.random() < 0.35 ? 'eel' : th === 'swamp' || th === 'moss' ? (Math.random() < 0.3 ? 'sarco' : 'piranha') : 'piranha', S = SPECIES[sp]; if (!S) return;
-    const n = sp === 'sarco' ? 1 : rndi(S.pack[0], S.pack[1]), LV = this.wildLevel(clamp(2.4 + cv.ent.diff * 0.6 + (p.deep || 0) * 0.6, 1, 5), S, { cave: true }); let lead = null;
+    const n = roamingCount(sp), LV = this.wildLevel(clamp(2.4 + cv.ent.diff * 0.6 + (p.deep || 0) * 0.6, 1, 5), S, { cave: true }); let lead = null;
     for (let k = 0; k < n; k++) { const x = p.x + rnd(-2, 2), z = p.z + rnd(-2, 2), W = G.world; if (W.caveSolid(cv, x, z)) continue;
       const c = this.make(sp, x, z, { lv: LV.lv, area: 'c' + cv.id, home: { x: p.x, z: p.z }, y: S.swim ? W.waterY(x, z) - 1.5 : W.groundH(x, z) }); c.dng = 2; if (!lead) lead = c; else c.herd = lead.id; this.announce(c); }
   }
@@ -315,7 +314,7 @@ export class Creatures {
     if (!pls.some(p => Math.hypot(p.x - AX, p.z - AZ) < 1250)) return;
     let sea = 0, wy = {}, alphaW = 0; for (const c of this.list.values()) { if (c.tamed || c.dead) continue; if (c.abyssSea) sea++; if (sx(c).wyvern) { if (c.alpha) alphaW++; if (c.nest != null) wy[c.nest] = (wy[c.nest] || 0) + 1; } }
     if (sea < 22) for (let k = 0; k < 24; k++) { const a = Math.random() * Math.PI * 2, r = (150 + Math.random() * 430) * WS, x = AX + Math.cos(a) * r, z = AZ + Math.sin(a) * r, h = W.terrainH(x, z); if (h > -9 || !this.inSpawnRange(x, z, pls)) continue;
-      const q = Math.random(), sp = q < 0.42 ? 'eel' : q < 0.78 ? 'mega' : 'mosa', S = SPECIES[sp]; if (!S || (S.deep && h > -20)) continue; const n = sp === 'eel' ? rndi(4, 8) : sp === 'mega' ? rndi(2, 4) : 1; let lead = null;
+      const q = Math.random(), sp = q < 0.42 ? 'eel' : q < 0.78 ? 'mega' : 'mosa', S = SPECIES[sp]; if (!S || (S.deep && h > -20)) continue; const n = Math.min(22-sea,roamingCount(sp)); let lead = null;
       for (let i = 0; i < n; i++) { const c = this.make(sp, x + rnd(-6, 6), z + rnd(-6, 6), { lv: 5 * rndi(20, 30), area: 's', home: { x, z }, y: h * 0.45 }); c.abyssSea = true; c.abyss = true; if (!lead) lead = c; else c.herd = lead.id; this.announce(c); } break; }
     for (const n of W.wyvNests) {
       const nd = this.nearestDist(n.x, n.z, pls); if ((wy[n.id] || 0) < 2 && nd > 60 && nd < this.spnCfg().despawn - 15) { const sp = { f: 'wyv_fire', l: 'wyv_light', p: 'wyv_poison' }[n.el]; const c = this.make(sp, n.x + rnd(-12, 12), n.z + rnd(-12, 12), { lv: 5 * rndi(20, 38), area: 's', home: { x: n.x, z: n.z }, sex: (wy[n.id] || 0) === 0 ? 'F' : undefined }); c.nest = n.id; c.abyss = true; wy[n.id] = (wy[n.id] || 0) + 1; this.announce(c); }
@@ -644,7 +643,7 @@ export class Creatures {
     c.hadTarget = false;
     if (c.state === 'return' && Math.hypot(c.x - c.home.x, c.z - c.home.z) > 6) return;
     if(browse(this,c))return;
-    if (c.herd) { const L = this.get(c.herd); if (L && !L.dead && !L.tamed && L.area === c.area) { c.home = { x: L.x, z: L.z }; if (L.fleeT > 0 && !(c.fleeT > 0)) { c.fleeT = L.fleeT; c.fleeFrom = L.fleeFrom; } if (L.sleeping && !c.sleeping && Math.random() < 0.3) { c.sleeping = true; c.sleepT = 2; return; }
+    if (c.herd) { const L = this.get(c.herd); if (L && !L.dead && !L.tamed && L.area === c.area && Math.hypot(c.x-L.x,c.z-L.z)<32) { c.home = { x: L.x, z: L.z }; if (L.fleeT > 0 && !(c.fleeT > 0)) { c.fleeT = L.fleeT; c.fleeFrom = L.fleeFrom; } if (L.sleeping && !c.sleeping && Math.random() < 0.3) { c.sleeping = true; c.sleepT = 2; return; }
         // v12.7：群れで移動：リーダーが歩き出すと、それぞれ決まった位置（後ろ・斜め後ろ）について一緒に歩く（整列・結束）
         if ((L.spdNow || 0) > 0.7 && !(c.graze > 0) && !c.eating) { const k = hid(c.id), off = ((k % 7) - 3) * 0.42, dist = 3 + sx(L).r * this.scaleOf(L) * 1.6 + (k % 3) * 1.6 + s.r * this.scaleOf(c);
           const gx = L.x - Math.sin(L.ry + off) * dist + Math.sin(L.ry) * 2, gz = L.z - Math.cos(L.ry + off) * dist + Math.cos(L.ry) * 2, dd = Math.hypot(gx - c.x, gz - c.z);
@@ -907,7 +906,7 @@ export class Creatures {
       const T = c.tamed ? 20 : 50; c.netU = G.t + T; c.netT0 = G.t; c.netMax = T; c.vx = c.vz = 0; c.bolaT = Math.max(c.bolaT, 0.3); c.atkCd = Math.max(c.atkCd, 1); c.dirty = true; if (!c.rider) c.flying = false;
       if (c.rider) G.game.sendTo(c.rider, { t: 'netMount', id: c.id, T, from: e.from }); // 乗っている人の画面で動けなく（飛んでいれば墜落）
       say(`🕸️ ${c.tamed ? (c.name || s.n) : s.n}（Lv${c.lv}）をネットで拘束した！ 約${T}秒${s.fly && !c.rider ? '・墜落させた' : ''}${c.tamed ? '' : '（麻酔矢・麻酔弾で気絶させよう）'}`); return; }
-    if (e.bola) { const s = sx(c); if ((s.r * this.scaleOf(c) < 1.9 || (s.fly && s.r < 2.5)) && !s.boss && !(c.alpha && s.r > 1.2)) { c.bolaT = s.fly ? 10 : 8; c.target = c.target || (e.from ? { k: 'p', id: e.from } : null); G.game.netFx('bola', { x: c.x, y: c.y, z: c.z }); if (e.from) G.game.sendTo(e.from, { t: 'note', m: `🪀 ${s.n} をボーラで拘束した！${s.fly ? '（墜落）' : ''}` }); } else if (e.from) G.game.sendTo(e.from, { t: 'note', m: `🪀 ${s.n} は大きすぎてボーラが効かない` }); return; }
+    if (e.bola) { const s = sx(c); if (canBind(c,this.scaleOf(c))) { c.bolaT = s.fly ? 10 : 8; c.target = c.target || (e.from ? { k: 'p', id: e.from } : null); G.game.netFx('bola', { x: c.x, y: c.y, z: c.z }); if (e.from) G.game.sendTo(e.from, { t: 'note', m: `🪀 ${s.n} をボーラで拘束した！${s.fly ? '（墜落）' : ''}` }); } else if (e.from) G.game.sendTo(e.from, { t: 'note', m: `🪀 ${s.n} は大きすぎてボーラが効かない` }); return; }
     this.damage(c, e.dmg || 0, e.tor || 0, { p: e.from, fx: e.fx, fz: e.fz });
   }
   damage(c, dmg, tor, src) {

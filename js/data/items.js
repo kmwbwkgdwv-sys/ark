@@ -83,7 +83,7 @@ tool('xbow', { n: 'クロスボウ', ic: '🏹', cat: 'ranged', ammo: ['arrow_s'
 tool('pistol', { n: '簡易ピストル', ic: '🔫', cat: 'ranged', ammo: ['bullet_s'], dmg: 1, rng: 200, cd: 0.6, dur: 200, mdl: 'pistol', mag: 6, gun: true, w: 3 });
 tool('rifle', { n: 'ロングネックライフル', ic: '🔭', cat: 'ranged', ammo: ['bullet_r', 'dart_t'], dmg: 1, rng: 300, cd: 1.6, dur: 300, mdl: 'rifle', mag: 1, gun: true, w: 5, scope: true });
 tool('ar', { n: '突撃銃', ic: '🔫', cat: 'ranged', ammo: ['bullet_a'], dmg: 1, rng: 260, cd: 0.11, dur: 600, mdl: 'ar', mag: 30, gun: true, auto: true, w: 6 });
-tool('bola', { n: 'ボーラ', ic: '🪀', cat: 'throw', st: 10, dmg: 2, rng: 30, cd: 1.2, dur: 1, mdl: 'bola', bola: true, w: 1 });
+tool('bola', { n: 'ボーラ', ic: '🪀', cat: 'throw', st: 10, dmg: 2, rng: 30, cd: 1.2, dur: 1, mdl: 'bola', bola: true, w: 1, desc: '小型・中型の野生生物を一時的に拘束。タッチ操作では、中央付近の対象に照準補助が働く。' });
 // v11：新しい道具・武器（スコープ・GPS・ショットガン・ロケットランチャー・C4・TEKライフル・クライオポッド）
 tool('climbpick', { n: 'クライミングピック', ic: '⛏️', cat: 'gadget', climb: true, dur: 9999, mdl: 'climbp', w: 2, desc: '持ち物にあると、洞窟の崖（岩棚）に向かって進みながらジャンプ長押しでよじ登れる（スタミナを使う）' }); // v12.5
 tool('spyglass', { n: '望遠鏡', ic: '🔭', cat: 'optic', zoom: 4, orng: 300, dur: 400, mdl: 'spyglass', w: 0.5, desc: '持って攻撃ボタンでのぞく（もう一度で戻る）。300m先の生き物の種類・性別・レベル・体力・気絶値がわかる' });
@@ -252,7 +252,7 @@ R('paste', 1, { chitin: 1, stone: 1 }, 'mortar', 18, 6, 1, 1);
 R('paste', 1, { keratin: 1, stone: 1 }, 'mortar', 18, 0, 1, 1);
 R('st_box_l', 1, { wood: 40, thatch: 35, fiber: 25 }, null, 18, 8, 4, 6);
 R('saddle_trike', 1, { hide: 220, fiber: 120 }, null, 18, 12, 5, 15);
-R('bola', 1, { hide: 10, fiber: 10, stone: 4 }, null, 18, 8, 2, 3);
+R('bola', 1, { hide: 10, fiber: 10, stone: 4 }, null, 8, 8, 2, 3);
 R('gunpowder', 1, { spark: 1, charcoal: 1 }, 'mortar', 20, 8, 1, 1);
 R('st_smithy', 1, { stone: 55, wood: 35, hide: 20, ingot: 5 }, null, 20, 12, 5, 12);
 R('pick_m', 1, { hide: 10, ingot: 10, wood: 10 }, 'smithy', 20, 12, 4, 10);

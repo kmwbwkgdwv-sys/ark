@@ -25,7 +25,10 @@ function run(pls){
   else assert(w.terrainH(c.x,c.z)>=.8);
   if(angry&&s.me>=25)assert(w.spawns.every(o=>o.diff>1||Math.hypot(o.x-c.x,o.z-c.z)>=260));
  }
- console.log('players',players.map(p=>p.code).join(','),'wild',cr.list.size,'predators',predators,'species',new Set([...cr.list.values()].map(c=>c.sp)).size);
+ const linked=[...cr.list.values()].filter(c=>c.herd);
+ assert.equal(new Set(linked.map(c=>c.herd)).size,linked.length);
+ for(const c of linked)assert(cr.get(c.herd)&&!cr.get(c.herd).herd);
+ console.log('solo',cr.list.size-2*linked.length,'pairs',linked.length,'players',players.map(p=>p.code).join(','),'wild',cr.list.size,'predators',predators,'species',new Set([...cr.list.values()].map(c=>c.sp)).size);
  assert(cr.list.size>5 && cr.list.size<=cr.spnCfg().world)
 }
 for(const p of all)run([p]);run(all)

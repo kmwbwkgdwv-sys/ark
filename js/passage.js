@@ -8,7 +8,16 @@ export function walkBody(player,dt){
       if(W.caveSolid(z,x,z2)||W.caveCeilAt(x,z2,z)<y+h-.02)return false;
       return player.climbing||W.groundH(x,z2)<=y+1.45;
     }
-    return z || W.terrainH(x,z2)<=y+Math.max(.018,d*1.08);
+    if(z)return true;
+    const floor=W.terrainH(x,z2);
+    if(floor>y+Math.max(.018,d*1.08))return false;
+    // Probe the leading edge of the body on steep faces. Keep downhill exits open.
+    if(d>.00001 && floor>W.terrainH(p.x,p.z)+.001){
+      const k=.39/d;
+      const front=W.terrainH(x+(x-p.x)*k,z2+(z2-p.z)*k);
+      if(front>Math.max(y,floor)+.48)return false;
+    }
+    return true;
   };
   for(let i=0;i<steps;i++){
     const x=p.x,b=p.z, dx=v.x*t,dz=v.z*t, r=.39;

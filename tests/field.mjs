@@ -92,7 +92,7 @@ assert(!choice().some(([id])=>id==='rex'));
 pack.x=0;rememberKill(cr,pack);cr.list.clear();assert(!choice().length);G.t+=101;assert(choice().length);
 cr.rankAt=()=>3;
 const n=cr.spawnPack(0,0,'forest','s',null,false,0,3,'raptor');
-assert(n>=2&&n<=3);assert.equal(cr.list.size,n);
+assert(n>=1&&n<=2);assert.equal(cr.list.size,n);
 for(const c of cr.list.values())for(const o of cr.list.values())if(c!==o)assert(Math.hypot(c.x-o.x,c.z-o.z)>=1.8);
 assert.equal(cr.spawnPack(0,0,'forest','s',null,false,0,3,'raptor'),0);
 console.log('PASS: local population, spawn spacing, pack budget, delayed repopulation');

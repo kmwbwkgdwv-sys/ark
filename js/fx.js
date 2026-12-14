@@ -1,4 +1,5 @@
 // エフェクト・投射物・サウンド
+import {canBind,unobstructed} from './capture.js';
 import { G } from './state.js';
 import { SPECIES } from './data/species.js';
 import { buildMisc } from './models.js';
@@ -102,8 +103,10 @@ export class FX {
           G.game.sendTo(q.code, { t: 'netP', T: 15, from: G.code }); this.netBurst({ x: o.x, y: o.y, z: o.z }); G.game.netFx('netpop', { x: +o.x.toFixed(1), y: +o.y.toFixed(1), z: +o.z.toFixed(1) }, null, true); G.audio && G.audio.play('nethit'); return true; } }
       for (const c of G.cr.list.values()) {
         if (c.dead || c.rider === G.code || (G.player && c.id === G.player.carriedBy)) continue; if (o.net && c.tamed && c.owner === G.code) continue; /* v12.2：自分をつかんでいる恐竜は矢・弾が通り抜ける */ const s = SPECIES[c.sp], sc = G.cr.scaleOf(c); // 自分の恐竜はネットが通り抜ける
-        const cy = c.y + s.h * sc * 0.5, rad = Math.max(s.r, s.h * 0.45) * sc + (o.hitR || 0); // ボーラ・ネットは広がるので当たりやすい
+        const assist=o.touchCatch && !c.tamed && !c.ko && canBind(c,sc);
+        const cy = c.y + s.h * sc * 0.5, rad = Math.max(s.r, s.h * 0.45) * sc + (assist ? 1.25 : (o.hitR || 0)); // ボーラ・ネットは広がるので当たりやすい
         const dx = o.x - c.x, dy = o.y - cy, dz = o.z - c.z; if (dx * dx + dy * dy + dz * dz > rad * rad) continue;
+        if (o.touchCatch && (c.amb==='bury' || c.area!==G.game.areaOf(o.x,o.z) || !unobstructed([o.x,o.y,o.z],c.x,cy,c.z,c.area))) continue;
         if (o.boom) { this.explodeAt(o, o.y); return true; }
         if (c.tamed && !c.boss && !o.net) return true;
         if (o.net) { G.cr.hit(c.id, { dmg: 0, tor: 0, from: G.code, net: true }); this.netBurst({ x: o.x, y: o.y, z: o.z }); G.game.netFx('netpop', { x: +o.x.toFixed(1), y: +o.y.toFixed(1), z: +o.z.toFixed(1) }, null, true); G.audio && G.audio.play('nethit'); return true; } // v11.9：ネット弾

@@ -10,7 +10,6 @@ import { genCaveLayout, buildCaveGeo, buildCaveGeoGen, caveFloor, caveWater, cav
 import { G } from './state.js';
 
 export const SEA = 0;
-const mixHexW = (a, b, t) => { const c = (sh) => Math.round(((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t); return (c(16) << 16) | (c(8) << 8) | c(0); };
 export const WS = 1.8, HS = 1.3;        // 島の広さの倍率・山の高さの倍率
 // v11：地形の範囲を一辺2倍に広げた（±3600m＝約7.2km四方）。本島は以前の陸地をまったく同じ形・同じ資源・同じ洞窟のまま残し、
 // そのまわりの海を新しい陸地にして島を外側へ広げた（expandMain）
@@ -143,7 +142,7 @@ export class World {
       for (const k of changed) { const i = k % W1, j = (k / W1) | 0; for (const di of [-1, 0, 1]) for (const dj of [-1, 0, 1]) dirty.add(Math.floor(Math.max(0, Math.min(N - 1, i + di)) / cs) + ',' + Math.floor(Math.max(0, Math.min(N - 1, j + dj)) / cs)); }
       for (const ch of this.chunks) { if (!ch.built || !dirty.has((ch.x0 / cs) + ',' + (ch.z0 / cs))) continue; this.freeChunk(ch); this.buildChunk(ch); }
       this.R.setHeightmap(this.h, N + 1, N + 1, -HALF, -HALF, HALF * 2);
-      if (this.cliffInst) { for (const I of this.cliffInst) try { this.R.gl.deleteVertexArray(I.vao); this.R.gl.deleteBuffer(I.ibuf); } catch { } this.buildCliffs(this.R); } }
+    }
     for (const nd of this.nodes) if (nd.cave == null) { const y = this.terrainH(nd.x, nd.z); if (Math.abs(y - nd.y) > 0.01) { nd.y = y; if (nd.inst) { this.setNodeMatrix(nd, false); nd.inst.dirty = true; } } }
     this.notes.forEach((o,i)=>{const h=this.noteOffsets[i];if(Number.isFinite(h))o.y=this.terrainH(o.x,o.z)+h});
     this.nearDirty = true; return changed.length;
@@ -755,7 +754,6 @@ export class World {
       list.forEach((n, i) => { n.inst = I; n.ii = i; this.setNodeMatrix(n, false); });
       I.dirty = true; this.ninst.push(I);
     }
-    this.buildCliffs(R);
     // 特殊メッシュ
     Geo.detail = D.lm || 1;
     this.mesh = {
@@ -793,78 +791,6 @@ export class World {
     const cnt = {}; for (const t in this.nearInst) cnt[t] = 0;
     for (const n of nw) { const vk = n.vk || n.t + '~0', I = this.nearInst[vk]; if (!I) continue; if (cnt[vk] >= I.max) this.R.instResize(I, I.max * 2); const tl = n.tilt; m4Compose(I.data.subarray(cnt[vk] * 16, cnt[vk] * 16 + 16), n.x, n.y - 0.1, n.z, tl ? tl[0] : 0, n.ry, tl ? tl[1] : 0, n.s); cnt[vk]++; }
     for (const t in this.nearInst) { const I = this.nearInst[t]; I.count = cnt[t]; I.dirty = true; }
-  }
-  // ---- 断崖：急斜面に地層の重なった角ばった岩棚・岩塊を張り付け、崖の足元にはガレ場（崩れた岩と土砂）を置く ----
-  buildCliffs(R) {
-    const rng = mulberry32(this.seed * 7 + 99), H_ = this.h, N1 = N + 1, dens = G.detail && G.detail.lm <= 1 ? 0.45 : 1; // 軽量モードは半分以下
-    const gH = (i, j) => H_[Math.max(0, Math.min(N, j)) * N1 + Math.max(0, Math.min(N, i))];
-    const stone = M(MAT.STONE, 0.55), tones = [[0x7a7266, 0x6a6359], [0x857a6a, 0x73695b], [0x6e6a64, 0x5e5a54]];
-    // 形のバリエーション（+Z＝崖の外側、Y＝上。原点より下は斜面に埋まる）
-    const mk = (fn) => { const g = new Geo(); g.mat = stone; fn(g, mulberry32(Math.floor(rng() * 1e6))); g.mat = 0; return g; };
-    const slab = (g, r, w, h, d, x, y, z, ry, rz, col) => g.box(w, h, d, col, { x, y, z, ry, rz, rx: (r() - 0.5) * 0.06 });
-    const V = [
-      mk((g, r) => { // 地層の岩棚：薄い層が少しずつ奥へ下がって積み重なる
-        const [a, b] = tones[Math.floor(r() * 3)]; let y = -2.2;
-        for (let i = 0; i < 6; i++) { const h = 0.55 + r() * 0.75, w = 5 + r() * 2.4, d = 3.2 + r() * 1.2; slab(g, r, w, h, d, (r() - 0.5) * 0.7, y + h / 2, -i * 0.32 + (r() - 0.5) * 0.25, (r() - 0.5) * 0.08, (r() - 0.5) * 0.05, i % 2 ? a : b); y += h * (0.96 + r() * 0.06);
-          if (r() < 0.5) slab(g, r, 0.6 + r() * 1.2, h * (0.6 + r() * 0.4), 0.6 + r() * 0.8, (r() - 0.5) * w * 0.8, y - h * 0.4, -i * 0.32 + d * 0.5 + 0.1, r() * 0.6, (r() - 0.5) * 0.3, mixHexW(a, 0x4a443c, 0.3)); }
-      }),
-      mk((g, r) => { // 角ばった岩塊：大きな塊が割れて重なり、上に層状のかぶり岩
-        const [a, b] = tones[Math.floor(r() * 3)];
-        for (let i = 0; i < 4; i++) { const sz = 1.6 + r() * 1.8; g.box(sz * (1 + r() * 0.6), sz * (0.8 + r() * 0.7), sz * (0.9 + r() * 0.5), i % 2 ? a : b, { x: (r() - 0.5) * 3, y: -0.6 + r() * 2, z: (r() - 0.5) * 1.6, ry: r() * 1.2, rx: (r() - 0.5) * 0.35, rz: (r() - 0.5) * 0.35 }); }
-        slab(g, r, 4.5, 0.6, 3.2, 0, 2.6, -0.4, r() * 0.3, 0.04, mixHexW(b, 0x9a9080, 0.2));
-      }),
-      mk((g, r) => { // 柱状の岩（柱状節理）：六角柱が寄り集まった崖
-        const [a, b] = tones[Math.floor(r() * 3)];
-        for (let i = 0; i < 9; i++) { const rr = 0.45 + r() * 0.35, h = 2.5 + r() * 3.2; g.cyl(rr, rr * 0.96, h, i % 2 ? a : b, { x: (i % 3 - 1) * 0.85 + (r() - 0.5) * 0.25, y: -2, z: (Math.floor(i / 3) - 1) * 0.75 - (Math.floor(i / 3)) * 0.2, rx: (r() - 0.5) * 0.08, rz: (r() - 0.5) * 0.08 }, 0, 6, 0, true); }
-      }),
-    ];
-    const topE = V.map(g => g.bounds().max[1]);
-    const scree = mk((g, r) => { // ガレ場：崩れ落ちた角ばった岩と土砂
-      const [a, b] = tones[Math.floor(r() * 3)];
-      g.mat = M(MAT.STONE, 0.75); g.ellipsoid(4.2, 0.45, 3.6, 0x6e6250, { y: -0.18 }, 0, 12, 5, 0, 0x5a5044, 0.3, 0.2); g.mat = stone; // 土砂の盛り上がり
-      for (let i = 0; i < 16; i++) { const sz = 0.18 + r() * r() * 1.1, an = r() * Math.PI * 2, d = r() * 3.6; g.box(sz * (1 + r() * 0.7), sz * (0.5 + r() * 0.5), sz * (0.8 + r() * 0.6), r() < 0.5 ? a : b, { x: Math.cos(an) * d, y: sz * 0.22 - d * 0.04, z: Math.sin(an) * d, ry: r() * 6, rx: (r() - 0.5) * 0.7, rz: (r() - 0.5) * 0.7 }); }
-    });
-    // 置き場所：地形の格子（約6m）で急斜面を探す
-    const items = [], scr = [], caveNear = (x, z) => this.caveEntrances.some(c => Math.hypot(x - c.x, z - c.z) < 14);
-    const cell = (i, j, rng) => {
-      const h = gH(i, j); if (h < 2.5) return;
-      const gx = (gH(i + 1, j) - gH(i - 1, j)) / (2 * CELL), gz = (gH(i, j + 1) - gH(i, j - 1)) / (2 * CELL), gr = Math.hypot(gx, gz);
-      const x = -HALF + (i + rng()) * CELL, z = -HALF + (j + rng()) * CELL;
-      if (gr > 0.85) {
-        if (rng() > Math.min(0.55, (gr - 0.85) * 0.9 + 0.12) * dens) return;
-        if (this.landmarks.some(l => Math.hypot(x - l.x, z - l.z) < l.r + 4) || caveNear(x, z) || this.lavaAt(x, z, 4)) return;
-        const ry = Math.atan2(-gx, -gz), sc = 0.8 + rng() * 0.9 + Math.min(0.8, (gr - 0.85) * 0.6);
-        const v = gr > 1.6 && rng() < 0.3 ? 2 : rng() < 0.62 ? 0 : 1, ux = gx / gr, uz = gz / gr; let top = h; for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) top = Math.max(top, gH(i + di, j + dj)); for (const k of [3]) top = Math.max(top, gH(Math.round(i + ux * k), Math.round(j + uz * k))); // v12.8：崖の上のふちより上へ岩が突き出さないように
-        items.push({ v, x, z, y: Math.min(this.terrainH(x, z) - 0.6 * sc, top + 0.25 - (topE[v] || 3) * sc), ry: ry + (rng() - 0.5) * 0.5, rx: (rng() - 0.5) * 0.12, rz: (rng() - 0.5) * 0.12, s: sc });
-      } else if (gr < 0.38 && rng() < 0.3 * dens) {
-        // 崖の足元：上り側 2〜3マス先が急なら、ガレ場を置く
-        const ux = -gx / (gr || 1), uz = -gz / (gr || 1); let steep = false;
-        for (const k of [2, 3]) { const ii = Math.round(i - ux * k), jj = Math.round(j - uz * k); const ax = (gH(ii + 1, jj) - gH(ii - 1, jj)) / (2 * CELL), az = (gH(ii, jj + 1) - gH(ii, jj - 1)) / (2 * CELL); if (Math.hypot(ax, az) > 0.95) steep = true; }
-        if (!steep || this.landmarks.some(l => Math.hypot(x - l.x, z - l.z) < l.r + 4) || this.noBuild(x, z)) return;
-        scr.push({ x, z, y: this.terrainH(x, z), ry: rng() * 6, s: 0.6 + rng() * 0.8 });
-      }
-    };
-    // v11：本島の格子を以前と同じ順番でたどる（同じ乱数の並び＝同じ岩の配置）→ そのあと広げた陸地を別の乱数で
-    const M0 = MOFF + 2, M1 = MOFF + MN - 2;
-    // 広げた陸地のマスは、本島の分を数える間だけ「広げる前の高さ」に戻しておく（以前の岩と同じ並びにするため）
-    this.ringSwap(true);
-    for (let j = M0; j < M1; j++) for (let i = M0; i < M1; i++) cell(i, j, rng);
-    this.ringSwap(false);
-    { const rngO = mulberry32(this.seed * 7 + 1999), W1 = N + 1; for (let j = 2; j < N - 2; j++) for (let i = 2; i < N - 2; i++) { if (!this.ringM[j * W1 + i] || rngO() < 0.35) continue; cell(i, j, rngO); } } // 広げた陸地の岩は少なめ（軽さ）
-    // 洞窟の入口のまわり：背後の崖に地層の岩棚、入口の左右にガレ場
-    for (const c of this.caveEntrances) {
-      const fx = Math.sin(c.ry), fz = Math.cos(c.ry), sx = fz, sz = -fx;
-      for (let k = 0; k < 10; k++) { const lat = (k % 5 - 2) * 6.5 + (rng() - 0.5) * 2, back = 9 + Math.floor(k / 5) * 7 + rng() * 3, x = c.x - fx * back + sx * lat, z = c.z - fz * back + sz * lat;
-        items.push({ v: rng() < 0.7 ? 0 : 1, x, z, y: this.terrainH(x, z) - 1.2, ry: c.ry + (rng() - 0.5) * 0.4, rx: 0, rz: (rng() - 0.5) * 0.1, s: 1.1 + rng() * 0.7 }); }
-      for (const sd of [-1, 1]) { const x = c.x + fx * 6 + sx * sd * 9, z = c.z + fz * 6 + sz * sd * 9; scr.push({ x, z, y: this.terrainH(x, z), ry: rng() * 6, s: 1.1 }); }
-    }
-    // 10×10 の区画ごとにインスタンス化（遠い区画は描かない）
-    const CC = 20, cs = HALF * 2 / CC; this.cliffInst = [];
-    const put = (list, geoOf) => { const byK = new Map(); for (const o of list) { const k = (geoOf === null ? o.v : 9) + '|' + Math.floor((o.x + HALF) / cs) + '|' + Math.floor((o.z + HALF) / cs); if (!byK.has(k)) byK.set(k, []); byK.get(k).push(o); }
-      for (const [k, L] of byK) { const [v, gx, gz] = k.split('|'); const I = R.inst(geoOf || V[+v], L.length); I.count = L.length; I.cx = -HALF + (+gx + 0.5) * cs; I.cz = -HALF + (+gz + 0.5) * cs; I.cy = 40; I.r = cs * 0.75 + 20;
-        L.forEach((o, n) => m4Compose(I.data.subarray(n * 16, n * 16 + 16), o.x, o.y, o.z, o.rx || 0, o.ry, o.rz || 0, o.s)); I.dirty = true; this.cliffInst.push(I); } };
-    put(items, null); put(scr, scree);
-    this.cliffCount = items.length + scr.length;
   }
   buildCaveMeshes(R) { this.caveR = R; for (const c of this.caves) { c.mesh = null; c.lights = []; } } // 中に入った時に作る（重いので）
   // 洞窟の内部（v12.5：caveGen.js で作る）：岩壁・床の段差・崖・水面・溶岩・毒ガス・祭壇・入口の光

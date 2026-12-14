@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import {G} from '../js/state.js';
+import {Game} from '../js/game.js';
+import {Player} from '../js/player.js';
+import {UI} from '../js/ui.js';
+import {Creatures} from '../js/creatures.js';
+import {FX} from '../js/fx.js';
+import {ITEMS} from '../js/data/items.js';
+import {newStack} from '../js/inventory.js';
+import {walkBody} from '../js/passage.js';
+import {roamingCount} from '../js/ecology.js';
+import {captureTarget,touchCapture,canBind} from '../js/capture.js';
+
+G.t=1;G.code='A';
+G.world={zoneAt:()=>null,groundH:()=>0,terrainH:()=>0,waterY:()=>0,raycast:()=>null,collide(){}};
+G.build={st:new Map(),raycast:()=>null,collide(){}};
+G.ui={notify(){}};
+const ray={o:[0,1.6,0],d:[0,-.055,Math.sqrt(1-.055**2)]};
+G.game={world:G.world,areaOf:()=>'s',saveSoon(){},aimRay:()=>ray,camDist:0,aimPoint:Game.prototype.aimPoint,netFx(){},sendTo(){}};
+const p=G.player=new Player();
+p.pos={x:0,y:0,z:0};p.dead=false;
+p.ep=12;p.lvl=8;
+assert(!p.learn('bola'));assert(p.learn('sling'));
+p.lvl=7;assert(!p.learn('bola'));p.lvl=8;
+assert(p.learn('bola'));assert.equal(p.ep,0);
+console.log('PASS: Lv8 and prerequisite, 8 EP');
+const cr=G.cr=new Creatures();
+G.fx=new FX();
+const c=cr.make('dodo',1,15,{id:'d'});
+cr.list.set(c.id,c);
+const target=()=>captureTarget(p,ray)?.c;
+assert.equal(target(),c);c.x=4;assert(!target());c.x=1;
+for(const opt of [{tamed:true},{ko:true},{dead:true},{area:'c0'},{amb:'bury'},{z:32}]){
+ const key=Object.keys(opt)[0],prev=c[key];Object.assign(c,opt);assert(!target());c[key]=prev;
+}
+assert(!canBind({sp:'rex'},1));assert(!canBind({sp:'rex',alpha:true},.01));
+G.world.raycast=()=>({t:3});assert(!target());G.world.raycast=()=>null;
+const el={style:{}};
+globalThis.document={querySelector:()=>el};
+const hud={modal:{classList:{contains:()=>true}}};
+G.input={touch:true,mouse:false};assert(touchCapture());
+const stack=newStack('bola',4);p.inv=[stack];p.hot[0]=stack.u;
+UI.prototype.netAimHud.call(hud,p);
+assert.match(el.textContent,/照準補助中/);
+p.scope=4;UI.prototype.netAimHud.call(hud,p);assert.equal(el.style.display,'none');p.scope=0;
+let hit;
+cr.hit=(id,h)=>{assert(h.bola);hit=id};
+function run(touch){
+ hit=null;G.input={touch,mouse:!touch};
+ p.throwItem(stack,ITEMS.bola);
+ const o=G.fx.proj.pop();assert.equal(o.touchCatch,touch);
+ for(let i=0;i<360;i++)if(G.fx.stepProj(o,1/60))break;
+ return hit;
+}
+assert.equal(run(false),null);assert.equal(run(true),'d');
+// Block the line of sight. Also reject a grazing contact on the opposite side.
+G.build.st.set('wall',{});G.build.raycast=(x,y,z,dx,dy,dz,l)=>l>0?{t:.1}:null;
+assert(!target());assert.equal(run(true),null);
+G.build.st.clear();G.build.raycast=()=>null;
+assert.equal(stack.q,1);
+const near={x:2.39,y:.45,z:15,vx:0,vy:0,vz:0,g:0,owner:G.code,hitR:.7,age:0,life:2,bola:true};
+assert(!G.fx.stepProj({...near},1/60));
+assert(G.fx.stepProj({...near,touchCatch:true},1/60));
+console.log('PASS: touch assist, HUD, occlusion, range, consumption and wider contact vs mouse');
+assert.equal(roamingCount('raptor',()=>.089),2);
+assert.equal(roamingCount('raptor',()=>.09),1);
+assert.equal(roamingCount('rex',()=>0),1);
+cr.pushOut=()=>{};
+p.groundAt=G.world.terrainH=x=>Math.max(0,(x-1)*3);
+p.vel={x:12,y:0,z:0};walkBody(p,.35);assert(p.pos.x<=1 && p.pos.x>.5);
+p.vel.x=-12;walkBody(p,.35);assert(p.pos.x<0);
+p.pos.x=0;p.vel.x=12;
+p.groundAt=G.world.terrainH=x=>.3*x;
+walkBody(p,.35);assert(p.pos.x>4);
+console.log('PASS: pair boundaries, steep face, retreat and gentle hill');

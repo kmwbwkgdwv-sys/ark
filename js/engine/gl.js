@@ -498,10 +498,27 @@ void main(){
     caustic = pow(1.0 - smoothstep(0.0, 0.16, ca), 3.0) * exp(-dep*0.11) * smoothstep(0.05, 0.9, dep);
     base *= mix(vec3(1.0), vec3(0.6,0.84,0.86), clamp(dep*0.1,0.0,0.7)); }
   if(bio > 4.5 && bio < 5.5){ float sp = step(0.985, hash12(floor(wp*14.0))); spec += sp*4.0; if(sp > 0.5) rgh = 0.05; } // 雪のきらめき
-  if(bio>0.5 && bio<5.5){
-    float ledge=smoothstep(.13,.46,slope0);
-    float layer=sin(vW.y*2.3+macro*13.+n1*2.);
-    base*=mix(vec3(1.),vec3(1.09,.99,.88)*(.92+.08*layer-.13*smoothstep(.84,.99,layer)),ledge);
+  // Cliff strata use the solid terrain triangles, with no separate floating geometry.
+  float ledge=smoothstep(.12,.43,slope0);
+  if(bio>.5 && bio<7.5 && ledge>.001){
+    float phase=vW.y*.64+macro*2.6+dot(wp,vec2(.043,-.026))+.24*n1+.045*n2;
+    float closeRock=1.-smoothstep(46.,135.,camD);
+    float joint=0.;
+    if(camD<135.){
+      vec2 seam=vec2(wp.x*.44+wp.y*.28, vW.y*.106+wp.y*.095);
+      float crack=vnoise(seam+vec2(.17*n1,.06*n2));
+      joint=(1.-smoothstep(.004,.039,abs(crack-.47)))*closeRock;
+    }
+    float edge=abs(fract(phase)-.5);
+    float groove=(1.-smoothstep(.006,.08,edge))*closeRock;
+    float ripple=sin(phase*6.28318);
+    vec3 strata=mix(vec3(.86,.88,.89),vec3(1.11,1.03,.91),.5+.5*sin(phase*1.63+n1));
+    base*=mix(vec3(1.),strata*(.98+.054*ripple-.25*groove-.19*joint+.087*(n3-.5)),ledge);
+    vec3 uphill=vec3(0.,1.,0.)-n0*n0.y;
+    n=normalize(n+ledge*closeRock*(.09*ripple+.21*groove-.14*joint)*uphill);
+    rgh=mix(rgh,.91,ledge*.47);
+  }
+  if(bio>.5 && bio<5.5){
     base=mix(base,base*vec3(.68,1.05,.46),smoothstep(4.,12.,vW.y)*(1.-ledge)*(1.-smoothstep(1.5,2.,bio)));
   }
   if(bio > 5.5 && bio < 6.5){ float cr = 1.0 - smoothstep(0.0,0.022,abs(vnoise(wp*0.19)-0.5)); cr *= smoothstep(0.55,0.75,vnoise(wp*0.035)) * smoothstep(0.25,0.05,slope0); emis = cr*0.85; base = mix(base, vec3(1.0,0.32,0.05), cr); }

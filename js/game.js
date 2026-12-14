@@ -1203,7 +1203,6 @@ export class Game {
       if (!shadow) R.draw(W.skirt, null);
       for (const I of W.ninst) { const d = Math.hypot(I.cx - sc[0], I.cz - sc[2]) - I.r; if (d > nlim) continue; if (!R.visible(I.cx, I.cy, I.cz, I.r + 40)) continue; R.drawInst(I, { wind: I.wind }); }
       for (const t in W.nearInst) { const I = W.nearInst[t]; if (I.count) R.drawInst(I, { wind: I.wind }); }
-      if (W.cliffInst) { const cl = shadow ? lim : Math.min(this.farDist, this.lite ? 480 : 900); for (const I of W.cliffInst) { const d = Math.hypot(I.cx - sc[0], I.cz - sc[2]) - I.r; if (d > cl) continue; if (!R.visible(I.cx, I.cy, I.cz, I.r + 40)) continue; R.drawInst(I, { wind: 0 }); } } // 断崖の岩棚・ガレ場
       for (const l of W.landmarks) { if (!l.mesh) continue; const d = Math.hypot(l.x - sc[0], l.z - sc[2]) - l.r * 2; if (d > llim) continue; if (!R.visible(l.x, l.y + 5, l.z, l.r * 2 + 10)) continue; if (!l.mat) { l.mat = m4(); m4Compose(l.mat, l.x, l.y, l.z, 0, l.ry, 0); } R.draw(l.mesh, l.mat); if (l.water && !shadow) R.draw(l.water, l.mat, { alpha: 0.72, emit: [0.12, 0.14, 0.16] }); }
       if (!shadow) { if (W.lavaMesh) R.draw(W.lavaMesh, null, { emit: [0.25 + Math.sin(G.t * 1.7) * 0.05, 0.06, 0] }); G.decor.render(R); this.renderSpecial(R); }
     } else if (zone.kind === 'cave') { if (!shadow) { this.world.ensureCave(zone); R.draw(zone.back, null); R.draw(zone.mesh, null); R.draw(zone.floor, null);
