@@ -1,5 +1,24 @@
 // オンライン同期：Firebase Realtime Database / ローカル（オフライン・同一端末の複数タブ）
 import { G } from './state.js';
+export const MAX_PLAYERS = 8;
+export const PARTY_FULL = `パーティーが満員です（最大${MAX_PLAYERS}人）`;
+const ISLAND_FULL = `この島のメンバーは最大${MAX_PLAYERS}人です（持ち主を含む）`;
+// Both ledgers use the backend transaction so simultaneous joins compete for one seat.
+// The persistent ledger reserves one place for the owner even when they're offline.
+export async function reserveSeat(db,path,code,name,owner=null){
+  try {
+    const result=await db.transaction(path, entries=>{
+      const m=entries||{};
+      const used=Object.keys(m).length+(owner&&!m[owner]?1:0);
+      if(!m[code] && code!==owner && used>=MAX_PLAYERS)return undefined;
+      m[code]={n:name,t:m[code]?.t??db.now()};
+      return m;
+    });
+    return result.committed ? {ok:true} : {ok:false,msg:owner?ISLAND_FULL:PARTY_FULL};
+  } catch {
+    return {ok:false,msg:'参加人数を確認できません。通信状態を確認してもう一度お試しください。'};
+  }
+}
 const FB_VER = '10.12.2';
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const genCode = (n) => { let s = ''; const a = new Uint32Array(n); crypto.getRandomValues(a); for (let i = 0; i < n; i++) s += ALPHA[a[i] % ALPHA.length]; return s; };
@@ -172,8 +191,8 @@ export class Net {
     const meta = await this.db.get('rooms/' + rc + '/meta');
     if (!meta || meta.closed) return { ok: false, msg: this.online ? 'ルームが見つかりません（コードの打ち間違いか、相手がルームを閉じた）' : 'オフラインのため、友達の島には入れません（Firebase の設定と「匿名」ログインを確認）' };
     if (meta.hb && this.now() - meta.hb > 60000) return { ok: false, msg: 'このルームのホストがいません（ホストがいるときに参加できます）' };
-    const res = await this.db.transaction('rooms/' + rc + '/mem', (m) => { m = m || {}; if (!m[code] && Object.keys(m).length >= 4) return undefined; m[code] = { n: name, t: this.now() }; return m; });
-    if (!res.committed) return { ok: false, msg: 'パーティーが満員です（最大4人）' };
+    const seat = await reserveSeat(this.db, 'rooms/' + rc + '/mem', code, name);
+    if (!seat.ok) return seat;
     this.room = rc; this.isHost = false; this.me = { code, name }; this.db.onDisconnectRemove('rooms/' + rc + '/mem/' + code); this.db.onDisconnectRemove('rooms/' + rc + '/p/' + code);
     return { ok: true, meta };
   }
@@ -198,9 +217,18 @@ export class Net {
     return r.committed;
   }
   // 再接続したら自分の参加情報を書き直す
-  watchPresence() {
+  watchPresence(onRejected) {
     if (this._pw) return; this._pw = true;
-    this.db.onConnected((on) => { this.connected = on; if (!on || !this.room || !this.me) return; const rc = this.room, c = this.me.code; this.db.update('rooms/' + rc + '/mem/' + c, { n: this.me.name, t: this.now() }); this.db.onDisconnectRemove('rooms/' + rc + '/mem/' + c); this.db.onDisconnectRemove('rooms/' + rc + '/p/' + c); });
+    this.db.onConnected(async on => {
+      this.connected = on;
+      if (!on || !this.room || !this.me) return;
+      const rc=this.room, who=this.me, path='rooms/'+rc+'/mem';
+      const seat=await reserveSeat(this.db,path,who.code,who.name);
+      if(rc!==this.room || who!==this.me || !this.connected)return;
+      if(!seat.ok){ if(onRejected)await onRejected(seat.msg); return; }
+      this.db.onDisconnectRemove(path+'/'+who.code);
+      this.db.onDisconnectRemove('rooms/'+rc+'/p/'+who.code);
+    });
   }
   subRole(path, h) { const f = h.cb ? this.db.onValue(path, h.cb) : this.db.onChild(path, h); (this.roleSubs = this.roleSubs || []).push(f); return f; }
   unsubRole() { (this.roleSubs || []).forEach(f => f()); this.roleSubs = []; }

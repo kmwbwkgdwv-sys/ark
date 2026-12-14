@@ -1,6 +1,6 @@
 // 起動：タイトル → 引き継ぎコード発行 → 同期 → 名前 → 開始
 import { G } from './state.js';
-import { Net, fmtCode, cleanCode } from './net.js';
+import { Net, fmtCode, cleanCode, MAX_PLAYERS } from './net.js';
 import { FIREBASE_CONFIG } from './config.js';
 import { Game } from './game.js';
 import { Player } from './player.js';
@@ -26,7 +26,7 @@ async function boot() {
   try { T.scene = new TitleScene($('#cv')); if (/debug/.test(location.search)) window.__T = T; T.scene.onRoar = () => T.music && T.music.roarNow(0.7); frame(); } catch (e) { console.warn('title 3D', e); $('#title').classList.add('no3d'); }
   $('#tStatus').textContent = '接続中…';
   const online = await G.net.init(FIREBASE_CONFIG);
-  $('#tStatus').innerHTML = (online ? 'オンライン（Firebaseと同期）' : `オフライン（この端末のみに保存）${G.net.lastErr ? `<br><small>${G.net.lastErr}</small>` : ''}`) + '　<span class="dim">v12.17</span>';
+  $('#tStatus').innerHTML = (online ? 'オンライン（Firebaseと同期）' : `オフライン（この端末のみに保存）${G.net.lastErr ? `<br><small>${G.net.lastErr}</small>` : ''}`) + '　<span class="dim">v12.18</span>';
   const saved = localStorage.getItem(CODE_KEY); T.code = saved;
   if (saved) { $('#btnCont').classList.remove('hidden'); $('#contCode').textContent = '引き継ぎコード ' + fmtCode(saved); preloadChar(saved); } else $('#contCode').textContent = 'はじめての人は「新規ワールド作成」から';
   $('#btnNew').onclick = () => newGame();
@@ -92,7 +92,7 @@ async function worldPanel() {
   if (G.net.online) { try { const inv = await G.net.inviteCode(code, T.name); const own = T.worlds.find(r => r.owner); if (own && inv) own.inv = inv; } catch { } }
   const box = $('#twList'); if (!box) return;
   box.innerHTML = T.worlds.map((r, i) => { const wx = WEATHER[r.w] || WEATHER.clear;
-    return `<button class="twr" data-i="${i}"><b>${esc(r.n)}</b><span class="wx">${pict(WIC[r.w] || 'w_clear')}<span>${esc(wx.n)}</span></span><span class="wm"><span class="${r.live ? 'live' : 'sleep'}">${r.live ? `オンライン ${r.live}人` : 'だれもいない（スリープ中）'}</span><span>${r.day}日目</span>${r.owner ? '<span>持ち主：あなた</span>' : '<span>メンバー</span>'}${r.inv ? `<span>サーバーコード <b style="color:#9ff8ff;letter-spacing:.1em">${r.inv}</b></span>` : ''}</span></button>`; }).join('') || '<div class="twr"><b>まだ島がありません</b></div>';
+    return `<button class="twr" data-i="${i}"><b>${esc(r.n)}</b><span class="wx">${pict(WIC[r.w] || 'w_clear')}<span>${esc(wx.n)}</span></span><span class="wm"><span class="${r.live ? 'live' : 'sleep'}">${r.live ? `オンライン ${r.live}/${MAX_PLAYERS}人` : 'だれもいない（スリープ中）'}</span><span>${r.day}日目</span>${r.owner ? '<span>持ち主：あなた</span>' : '<span>メンバー</span>'}${r.inv ? `<span>サーバーコード <b style="color:#9ff8ff;letter-spacing:.1em">${r.inv}</b></span>` : ''}</span></button>`; }).join('') || '<div class="twr"><b>まだ島がありません</b></div>';
   box.querySelectorAll('.twr[data-i]').forEach(b => { b.addEventListener('pointerenter', () => uiHover()); b.onclick = () => { uiSelect(); selectWorld(+b.dataset.i); }; });
   if (T.worlds.length) selectWorld(0);
 }
@@ -207,7 +207,7 @@ async function chooseWorld(code, list) {
   const rows = await Promise.all(list.map(async ([wid, v]) => { let live = 0, member = false; try { const rc = await G.net.db.get('worlds/' + wid + '/room'); const m = rc ? await G.net.db.get('rooms/' + rc + '/meta') : null; if (m && !m.closed && G.net.now() - (m.hb || 0) < 20000) { const mem = await G.net.db.get('rooms/' + rc + '/mem') || {}; live = Object.keys(mem).length; } const ms = await G.net.db.get('worlds/' + wid + '/members') || {}; member = !!ms[code]; } catch { } return { wid, n: v.n || '仲間', live, member }; }));
   const sp = box.querySelector('.spin'); if (sp) sp.style.display = 'none';
   const div = document.createElement('div'); div.className = 'wchoose';
-  div.innerHTML = `<button data-w="">自分の島<small>あなたが持ち主の島</small></button>` + rows.filter(r => r.member).map(r => `<button data-w="${r.wid}">${r.n.replace(/[<>&]/g, '')} の島<small>${r.live ? `仲間がプレイ中（${r.live}人）— 合流する` : 'スリープ中 — あなたが起動して遊べる'}</small></button>`).join('');
+  div.innerHTML = `<button data-w="">自分の島<small>あなたが持ち主の島</small></button>` + rows.filter(r => r.member).map(r => `<button data-w="${r.wid}">${r.n.replace(/[<>&]/g, '')} の島<small>${r.live ? `仲間がプレイ中（${r.live}/${MAX_PLAYERS}人）— 合流する` : 'スリープ中 — あなたが起動して遊べる'}</small></button>`).join('');
   box.appendChild(div);
   return await new Promise(res => div.querySelectorAll('button').forEach(b => b.onclick = () => { div.remove(); if (sp) sp.style.display = ''; res(b.dataset.w || null); }));
 }

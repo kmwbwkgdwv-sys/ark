@@ -1,3 +1,4 @@
+import {clearJaw} from './profiles.js';
 import {footChase, impact, chaseSpeed, outrun} from './pursuit.js';
 import {walkBody,canStep} from './passage.js';
 import { humanStride, animalStride } from './motion.js';
@@ -1507,6 +1508,13 @@ export class Creatures {
     if (M.head != null && !M.fish) set(M.head, -A.lookP * 0.4 - gz * 0.2 + Math.sin(T * 7) * 0.05 * (A.graze + sniff) - roar * (sky ? 0.45 : 0.05) - yawn * 0.3 + bt * 0.12 - crch * 0.22 + stmp * 0.12 - sAir * 0.3 + Math.sin(T * 12) * 0.03 * sAir + A.chg * 0.1 + kSlam * 0.15 + kHorn * 0.2, look * 0.35 + lead + A.turn * 0.12 + fr * Math.sin(T * 31) * 0.2, shake * 0.5 + roar * Math.sin(T * 17) * 0.05 + kBr * Math.sin(T * 20) * 0.04);
     if (M.jaw != null) set(M.jaw, bt * 0.6 + kBr * 0.95 + kClaw * 0.3 + (aK === 12 ? 0.25 : 0) + roar * 0.85 + yawn * 0.85 + A.graze * Math.max(0, Math.sin(T * 6)) * 0.15 + Math.max(0, breath) * 0.5 + crch * (0.26 + Math.sin(T * 33) * 0.03) + frill * 0.6 + snap * Math.abs(Math.sin(T * 6.5)) * 0.6 + A.eat * Math.max(0, Math.sin(T * 9)) * 0.35 + stmp * 0.1);
     if (M.arms) M.arms.forEach((b, i) => set(b, 0.2 + Math.sin(A.ph + i * Math.PI) * 0.2 * amp + bt * 0.6 + roar * 0.3 + frill * 0.5 + crch * 0.35 + kClaw * 0.5 + (i ? Math.max(0, kSw) : Math.max(0, -kSw)) * 1.1 * kClaw + kSl * 0.9 + kPo * 0.8, (i ? -1 : 1) * kSl * 0.9, (i ? -1 : 1) * (roar * 0.3 + frill * 0.25 + kSl * 0.4)));
+    if(p.pitch && M.head!=null){
+      // Lower the skull at rest, keeping the muzzle clear during bites and grazing.
+      const relax=clamp(1-1.37*atk-.96*roar-.86*gz-.77*crch-.45*A.chg,0,1);
+      const hang=p.pitch*relax*(1-.47*A.drive-.49*SW);
+      set(M.head,hang);
+      if(p.mass && M.neck?.length)set(M.neck[0],-.049*A.drive-.071*roar);
+    }
     if (M.wings || M.fwings) this.flightAnim(c, m, A, M, s, sc, dt, T, set, O, p, spd); // v9：飛行のアニメーション
     if (M.fish) { if (M.fins) M.fins.forEach((b, i) => set(b, 0, 0, (i ? -1 : 1) * Math.sin(T * 2 + c.x) * 0.2)); set(0, 0, Math.sin(T * 3 + c.x) * 0.05 * (0.5 + amp)); }
     if (M.marine && M.fins) M.fins.forEach((b, i) => set(b, Math.sin(T * 2.2 + (i < 2 ? 0 : 1.5)) * 0.5 * (0.4 + amp), 0, 0));
@@ -1514,6 +1522,7 @@ export class Creatures {
       if (hiss) { set(0, -0.24 * hiss); for (const [k, sd, q] of [[0, 1, 0.7], [4, -1, 0.7], [1, 1, 0.35], [5, -1, 0.35]]) set(M.legs8[0] + k, -0.2 * hiss, 0, sd * q * hiss * (1 + Math.sin(T * 9 + k) * 0.15)); set(2, 0.3 * hiss * Math.abs(Math.sin(T * 8))); } } // v12：前脚を振り上げて威嚇
     if (M.legs6) { for (let k = 0; k < 6; k++) { const ph = A.ph * 1.5 + (k % 2 ? Math.PI : 0) + (k >= 3 ? Math.PI : 0); set(M.legs6[0] + k, Math.sin(ph) * 0.3 * Math.max(amp, 0.06), Math.cos(ph) * 0.2 * amp); } set(4, -0.3 - atk * 0.6); set(5, -0.4 - atk * 0.6 + breath); set(6, -0.3 - atk * 0.5); set(2, 0, -0.3 + atk * 0.4); set(3, 0, 0.3 - atk * 0.4);
       if (hiss) { set(0, -0.18 * hiss); set(4, -0.25 * hiss); set(5, -0.2 * hiss + Math.sin(T * 10) * 0.05 * hiss); set(2, 0, -0.35 * hiss); set(3, 0, 0.35 * hiss); } }
+    if (p.species && !c.swimming && (atk>0 || gz>.01 || crch>.01 || A.eat>.01 || A.chg>.01 || A.lookP<-.15)) clearJaw(rig,m.meta,p);
     if (M.human) humanAnim(rig, A.ph, amp, atk + roar * 0.6, T, spd > 0.3, {ape:true});
   }
   // ===== v9：飛行生物（翼竜・鳥・コウモリ・ワイバーン）の羽ばたき・滑空・急降下・ホバリング・離着陸・旋回のバンク =====

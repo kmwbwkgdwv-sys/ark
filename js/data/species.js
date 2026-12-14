@@ -30,7 +30,7 @@ export const SPECIES = {
     biome: { grass: 0.5, forest: 1.5, volcano: 2, mountain: 2 }, pack: [1, 1], col: [0x9a4a2e, 0xd8b48a, 0x2e1d14], gather: { meat: 2, hide: 2 } },
   rex: { n: 'ティラノサウルス', shape: 'biped', temper: 'aggressive', diet: 'carn', sc: 1.04, r: 2.4, h: 4.61, hp: 1100, st: 420, fd: 3000, wt: 500, me: 62, spd: [3.2, 10], tor: 900,
     atk: { r: 4.8, cd: 1.3 }, tame: { u: 24, ei: 5, td: 0.003, kib: 3 }, ride: true, egg: 'l', xp: 80, drop: { meat: [20, 35], prime: [3, 8], hide: [15, 25] }, trib: ['trib_rex', 0.5],
-    biome: { forest: 0.7, volcano: 1.5, snow: 0.4, mountain: 0.6 }, pack: [1, 1], col: [0x5b5236, 0xb9a77d, 0x3a2b1e], gather: { meat: 3, hide: 3, prime: 1.5 } },
+    biome: { forest: 0.7, volcano: 1.5, snow: 0.4, mountain: 0.6 }, pack: [1, 1], col: [0x55585a, 0xac8363, 0x363434], gather: { meat: 3, hide: 3, prime: 1.5 } },
   spino: { n: 'スピノサウルス', shape: 'biped', temper: 'aggressive', diet: 'carn', sc: 1.07, r: 2.2, h: 5.69, hp: 700, st: 350, fd: 2600, wt: 350, me: 50, spd: [3.2, 11], tor: 750,
     atk: { r: 4.4, cd: 1.1 }, tame: { u: 22, ei: 4.5, td: 0.003, kib: 3 }, ride: true, egg: 'l', xp: 70, drop: { meat: [18, 30], prime: [2, 6], hide: [12, 20] }, trib: ['trib_spino', 0.5], amph: true,
     biome: { swamp: 2.5, beach: 0.4 }, pack: [1, 1], col: [0x4d6b6e, 0xc8c0a0, 0xb84a2b], gather: { meat: 2.5, hide: 2.5 } },

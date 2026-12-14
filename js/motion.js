@@ -109,7 +109,7 @@ export function animalStride(c, m, sc, dt, ground, turnStep, stomp) {
     const ph=t+offset, stride=step(ph,duty), contact=Math.floor(ph);
     if (A.st[i]!=null && A.st[i]<contact && move>.25 && !front) stomp();
     A.st[i]=contact;
-    const z = stride.z*A.length*move + o[0]*R[1] - (M.biped ? .032*h : 0);
+    const z = stride.z*A.length*move + o[0]*R[1] - (M.biped ? (.032+(p.mass||0)*(.093-.056*move))*h : 0);
     const lx=o[0]*sc, lz=(o[2]+z)*sc;
     let floor=0, angle=0;
     if (near) {

@@ -1,3 +1,4 @@
+import {reserveSeat} from './net.js';
 // ゲーム本体：ループ・カメラ・環境・ターゲット・同期・ボス・補給物資・セーブ
 import { graphics } from './graphics.js';
 import { G } from './state.js';
@@ -74,7 +75,10 @@ export class Game {
   // ---------- 起動 ----------
   async start(player) {
     G.player = player; this.refreshPlayerModel(true); G.started = true;
-    await this.enterWorld(G.code, true); G.net.watchPresence();
+    await this.enterWorld(G.code, true); G.net.watchPresence(async msg => {
+      await this.leaveParty(true);
+      G.ui.notify(msg);
+    });
     await this.rejoinOwnRoom(); this.restoreWpos(G.code);
     // 共有ワールド：メンバーがいる島は、持ち主が遊び始めた時点でルームを開いて、メンバーがいつでも合流できるようにする
     if (!G.net.room && G.net.online) { try { const ms = await G.net.db.get('worlds/' + G.code + '/members'); if (ms && Object.keys(ms).some(k => k !== G.code)) await this.createParty(); } catch { } }
@@ -141,8 +145,11 @@ export class Game {
   }
   async joinParty(rc) {
     const pre = await G.net.db.get('rooms/' + rc + '/meta').catch(() => null);
-    if (pre && pre.wid && pre.wid !== G.code) { const mres = await G.net.db.transaction('worlds/' + pre.wid + '/members', (m) => { m = m || {}; const owner = pre.wid; const n = Object.keys(m).filter(k => k !== owner).length + 1; if (!m[G.code] && n >= 4) return undefined; m[G.code] = { n: G.player.name, t: this.now() }; return m; }).catch(() => ({ committed: true }));
-      if (!mres.committed) return { ok: false, msg: 'この島のメンバーは最大4人です（持ち主を含む）' }; }
+    if (!pre) return {ok:false,msg:'ルーム情報を確認できません。コードと通信状態を確認してください。'};
+    if (pre.wid && pre.wid!==G.code && !pre.closed && (!pre.hb || this.now()-pre.hb<=60000)) {
+      const member = await reserveSeat(G.net.db, 'worlds/'+pre.wid+'/members', G.code, G.player.name, pre.wid);
+      if (!member.ok) return member;
+    }
     const res = await G.net.joinRoom(rc, G.code, G.player.name); if (!res.ok) return res;
     if (G.player.mount) G.player.dismount(true); this.saveWpos(); // v12.9：いまの島の場所を覚えてから移る
     this.roomMeta = res.meta; this.members = new Map();
@@ -162,8 +169,8 @@ export class Game {
     if (!m) return { ok: false, msg: net.online ? 'コードが見つかりません（打ち間違いか、まだ一度もサーバーを開いていない島）' : 'オフラインのため、友達の島には入れません' };
     if (m.wid === G.code) return { ok: false, msg: 'これは自分の島のコードです' };
     if (!m.closed && this.now() - (m.hb || 0) < 20000) return await this.joinParty(rc);
-    const mres = await net.db.transaction('worlds/' + m.wid + '/members', (x) => { x = x || {}; const n = Object.keys(x).filter(k => k !== m.wid).length + 1; if (!x[G.code] && n >= 4) return undefined; x[G.code] = { n: G.player.name, t: this.now() }; return x; });
-    if (!mres.committed) return { ok: false, msg: 'この島のメンバーは最大4人です（持ち主を含む）' };
+    const member = await reserveSeat(net.db, 'worlds/'+m.wid+'/members', G.code, G.player.name, m.wid);
+    if (!member.ok) return member;
     try { await net.db.set('accounts/' + G.code + '/servers/' + m.wid, { n: m.hostName || m.simName || '仲間', rc, t: this.now() }); } catch { }
     return await this.wakeShared(m.wid);
   }

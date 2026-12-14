@@ -11,7 +11,7 @@ import { xpNeed, PSTAT, MAX_LV, INV_SLOTS } from './player.js';
 import { BOSS_REQ, fmtCd, TP_SIZES } from './game.js';
 import { partOf, structName, CONTAINER, ELEC, NEEDPOW } from './building.js';
 import { BIOME_N, HALF, SEA, MAIN_HALF, WS } from './world.js';
-import { fmtCode } from './net.js';
+import { fmtCode, MAX_PLAYERS } from './net.js';
 import * as Inv from './inventory.js';
 import { pict, PICT } from './pict.js';
 import { portraitURL } from './icons.js';
@@ -860,22 +860,34 @@ export class UI {
     return h + '</div>';
   }
   rParty() {
-    const net = G.net; let h = `<div class="phead"><b>👥 パーティー（最大4人）</b><button data-a="close" class="x">✕</button></div><div class="pbody two"><div class="col">`;
+    const net = G.net; let h = `<div class="phead"><b>👥 パーティー（最大${MAX_PLAYERS}人）</b><button data-a="close" class="x">✕</button></div><div class="pbody two"><div class="col">`;
     if (!net.online) h += `<div class="sumline bad">オフラインモードです。Firebaseを設定すると別の端末と遊べます（同じブラウザの別タブ同士ならオフラインでも試せます）。</div>`;
     if (!net.room) {
       h += `<div class="ctitle">あなたの島のサーバーコード</div><div class="code big" id="invCode">${G.game.invite || '…'}${G.game.invite ? ` <button data-a="copy" data-v="${G.game.invite}" class="mini">コピー</button>` : ''}</div><div class="sumline">このコードを友達に教えると、友達はタイトルの「島で遊ぶ・仲間と合流」→「友達の島に入る」から入れます（いつも同じコード）。下のボタンでサーバーを開くと、すぐ合流できます。</div>`;
       if (G.game.invite === undefined && net.online) { G.game.invite = null; net.inviteCode(G.code, G.player.name).then(c => { G.game.invite = c; this.refreshParty(); }).catch(() => { }); }
       h += `<button data-a="createParty" class="big">🏝️ 自分の島のサーバーを開く（仲間を呼ぶ）</button><div class="ctitle">友達の島に入る（サーバーコード）</div><div class="row"><input id="roomIn" maxlength="6" placeholder="6文字のコード" autocomplete="off"><button data-a="joinParty">参加</button></div><div class="tips">・参加中は相手の島で遊びます（自分のレベル・持ち物はそのまま）<br>・恐竜や建築物は島の持ち主（ホスト）の島に保存されます<br>・ほかの人の島にはホストのルームからだけ入れます<br>・ホストの通信が切れても、残った人が自動でホストを引き継いで遊び続けられます</div>`;
       const sv = G.game.servers; if (sv === undefined) { G.game.loadServers().then(() => this.refreshParty()); }
-      else if (sv.length) { h += `<div class="ctitle">共有ワールド（メンバーの島・最大4人）</div><div class="sumline">誰もいない島はスリープ中（時間も止まっています）。メンバーなら、あなたが起動して遊べます。持ち主がいない間、その人の恐竜は出てきません（トライブ共有にした恐竜を除く）</div>`; for (const v of sv) h += `<div class="row srvrow"><span>${esc(v.n || '？')} の島 <small class="dim">${v.live ? `プレイ中 ${v.live}人` : v.member ? 'スリープ中' : ''}</small></span><button data-a="joinServer" data-v="${v.wid}" class="mini">${v.live ? '合流' : v.member ? '起動して遊ぶ' : '参加'}</button></div>`; }
+      else if (sv.length) { h += `<div class="ctitle">共有ワールド（メンバーの島・最大${MAX_PLAYERS}人）</div><div class="sumline">誰もいない島はスリープ中（時間も止まっています）。メンバーなら、あなたが起動して遊べます。持ち主がいない間、その人の恐竜は出てきません（トライブ共有にした恐竜を除く）</div>`; for (const v of sv) h += `<div class="row srvrow"><span>${esc(v.n || '？')} の島 <small class="dim">${v.live ? `プレイ中 ${v.live}/${MAX_PLAYERS}人` : v.member ? 'スリープ中' : ''}</small></span><button data-a="joinServer" data-v="${v.wid}" class="mini">${v.live ? '合流' : v.member ? '起動して遊ぶ' : '参加'}</button></div>`; }
     } else { // パーティー中：コードを大きく表示
-      h += `<div class="ctitle">サーバーコード（友達はこのコードで入れます）</div><div class="code big">${net.room} <button data-a="copy" data-v="${net.room}" class="mini">コピー</button></div><div class="sumline">${(() => { const m = G.game.roomMeta || {}; const own = G.worldId === G.code; return (own ? 'あなたの島です' : `${esc(m.hostName || '')} の島に参加中`) + '／' + (net.isHost ? 'あなたが世界を動かしています（ホスト）' : `ホスト：${esc(m.simName || m.hostName || '')}`); })()}</div><div class="ctitle">メンバー</div><div class="members">${this.memberList()}</div>${G.worldId === G.code ? `<button data-a="dissolveParty" class="danger">解散する（全員が自分の島へ戻る）</button><div class="tips">ゲームを閉じたり通信が切れたりしても、仲間は遊び続けられます（次に起動すると自動で合流）</div>` : `<button data-a="leaveParty" class="danger">退出する</button>`}`;
+      h += `<div class="ctitle">サーバーコード（友達はこのコードで入れます）</div><div class="code big">${net.room} <button data-a="copy" data-v="${net.room}" class="mini">コピー</button></div><div class="sumline">${(() => { const m = G.game.roomMeta || {}; const own = G.worldId === G.code; return (own ? 'あなたの島です' : `${esc(m.hostName || '')} の島に参加中`) + '／' + (net.isHost ? 'あなたが世界を動かしています（ホスト）' : `ホスト：${esc(m.simName || m.hostName || '')}`); })()}</div><div class="ctitle">参加中 ${this.partyCount()}/${MAX_PLAYERS}人</div><div class="members">${this.memberList()}</div>${G.worldId === G.code ? `<button data-a="dissolveParty" class="danger">解散する（全員が自分の島へ戻る）</button><div class="tips">ゲームを閉じたり通信が切れたりしても、仲間は遊び続けられます（次に起動すると自動で合流）</div>` : `<button data-a="leaveParty" class="danger">退出する</button>`}`;
     }
     const LG = G.game.logList || []; h += `<div class="ctitle">📜 部族ログ</div><div id="tribeLog">${LG.length ? LG.slice(-60).reverse().map(e => `<div class="lg ${e.k}"><span class="dim">${G.game.constructor.logTime(e)}</span> ${esc(e.m)}</div>`).join('') : '<div class="dim">まだ記録はありません</div>'}</div>`;
     h += `</div><div class="col right"><div class="ctitle">チャット <small class="dim">（画面の左下の💬・PCはEnterでも話せます）</small></div><div id="chatLog">${this.chat.map(m => m.sys ? `<div class="dim">${esc(m.m)}</div>` : `<div><b>${esc(m.n)}</b>: ${esc(m.m)}</div>`).join('')}</div><div class="row"><input id="chatIn" maxlength="80" placeholder="メッセージ" ${net.room ? '' : 'disabled'}><button data-a="sendChat" ${net.room ? '' : 'disabled'}>送信</button></div></div></div>`;
     return h;
   }
-  memberList() { let h = `<div>🟡 ${esc(G.player.name)} Lv${G.player.lvl}（あなた）</div>`; for (const r of G.remote.values()) h += `<div>🔵 ${esc(r.name || '...')} Lv${r.lvl || '?'}</div>`; return h; }
+  partyCount() {
+    const mem=G.game.members;
+    return mem ? mem.size+(mem.has(G.code)?0:1) : G.remote.size+1;
+  }
+  memberList() {
+    let h = `<div>🟡 ${esc(G.player.name)} Lv${G.player.lvl}（あなた）</div>`;
+    for(const [id,m] of G.game.members||[]){
+      if(id===G.code)continue;
+      const r=G.remote.get(id);
+      h+=`<div>🔵 ${esc(r?.name||m.n||'...')} Lv${r?.lvl||'?'}</div>`;
+    }
+    return h;
+  }
   refreshParty() { if (this.open && this.open.kind === 'party') this.render(); }
   sendChat() { const i = $('#chatIn'); if (!i || !i.value.trim()) return; this.postChat(i.value.trim().slice(0, 80)); i.value = ''; }
   chatMsg(v, sys = false) { if (!v) return; this.chat.push({ ...v, at: performance.now() }); if (this.chat.length > 60) this.chat.shift(); this.renderChatHud(); if (!sys && v.n !== (G.player && G.player.name) && !this.chatOpen) G.audio && G.audio.play('click'); if (this.open && this.open.kind === 'party') this.render(); }
@@ -895,7 +907,7 @@ export class UI {
       h += `<div class="ctitle">動作の記録（固まった時）</div><div class="sumline">${L.length ? L.map(esc).join('<br>') : 'まだ記録はありません（0.12秒以上止まった時に記録）'}<br><small class="dim">${esc(info)}</small></div>${L.length ? `<button data-a="copy" data-v="${esc([info, ...L].join(' / '))}" class="mini">記録をコピー</button>` : ''}`; } // v10.1
     h += `<div class="rb"><button data-a="help">❓ 遊び方・操作</button><button data-a="fullscreen">⛶ 全画面</button><button data-a="saveQuit" class="danger">💾 セーブしてタイトルへ</button></div></div><div class="col right">`;
     h += `<div class="ctitle">設定</div><div class="setrow">視点感度 ${opt('sens', [[0.5, '低'], [1, '中'], [1.6, '高'], [2.4, '最高']])}</div><div class="setrow">カメラ距離 ${opt('view', [[1, '近い'], [3, '普通'], [5, '遠い']])}</div><div class="setrow">視野角 ${opt('fov', [[60, '60'], [70, '70'], [85, '85']])}</div><div class="setrow">視点 ${opt('fpv', [[true, '一人称'], [false, '三人称']])}<small class="dim"> （V キー/📷でも切替）</small></div><div class="setrow">画質 ${opt('quality', [[0, '低'], [1, '標準'], [2, '高'], [3, '最高']])}</div><div class="setrow">描画解像度 ${opt('dynamic', [[true, '自動'], [false, '固定']])}</div><div class="sumline dim">現在 ${G.R.canvas.width} × ${G.R.canvas.height} px　画質変更は次回起動時に反映。固定は画質ごとの上限を維持します。</div><div class="setrow">🪶 軽量化モード ${opt('lite', [[false, 'OFF'], [true, 'ON']])}</div><div class="sumline dim">軽量化モード：解像度・描画距離を下げ、影・足元の草・鳥や蛍などの演出を省略して動きを軽くします（再読み込みで反映）</div><div class="setrow">他のアプリの音楽と同時再生 ${opt('mix', [[true, 'ON'], [false, 'OFF']])}</div><div class="sumline dim">ON：Spotifyなどを流したままゲームの音も鳴ります（iPhoneはマナーモード中はゲーム音が消えます）</div><div class="setrow">音量 ${opt('sound', [[0, 'OFF'], [0.3, '小'], [0.6, '中'], [1, '大']])}</div><div class="setrow">上下反転 ${opt('invert', [[false, 'OFF'], [true, 'ON']])}</div>`;
-    h += `<div class="sumline dim">${G.day}日目　バージョン v12.17</div></div></div>`; return h;
+    h += `<div class="sumline dim">${G.day}日目　バージョン v12.18</div></div></div>`; return h;
   }
   // ---------- HUD ----------
   buildHotbar() { const hb = $('#hotbar'); hb.innerHTML = Array.from({ length: 10 }, (_, i) => `<div class="hs" data-hot="${i}"><span class="k">${(i + 1) % 10}</span><span class="ic"></span><span class="q"></span><i class="dur"></i></div>`).join(''); }
@@ -993,7 +1005,7 @@ export class UI {
     const hrs = G.tod * 24; $('#clock').textContent = `${G.day}日目 ${String(Math.floor(hrs)).padStart(2, '0')}:${String(Math.floor(hrs % 1 * 60)).padStart(2, '0')} ${G.weather && G.weather.type !== 'clear' ? G.weather.cur && WEATHER_IC[G.weather.type] : hrs > 6 && hrs < 18 ? '☀️' : '🌙'}`;
     const zone = p.zone; $('#zone').textContent = zone ? (zone.kind === 'cave' ? zone.ent.n : SPECIES[zone.id].n + 'の間') : `${G.world.regionName(p.pos.x, p.pos.z)}　▲${Math.max(0, Math.round(G.world.terrainH(p.pos.x, p.pos.z)))}m`; // v12.8：標高
     $('#lvl').textContent = `Lv ${p.lvl}`; $('#xpb i').style.width = pct(p.xp, xpNeed(p.lvl)); $('#pts').style.display = p.pts > 0 ? '' : 'none'; $('#pts').textContent = `+${p.pts}`;
-    $('#netst').textContent = G.net.room ? `👥 ${G.net.room}（${G.remote.size + 1}人）` : G.net.online ? '🟢' : '🟠オフライン';
+    $('#netst').textContent = G.net.room ? `👥 ${G.net.room}（${this.partyCount()}/${MAX_PLAYERS}人）` : G.net.online ? '🟢' : '🟠オフライン';
     this.renderHotbar();
     // 騎乗中
     { // 状況に応じて出すボタン（弾の装填・建築の回転・口笛）。普段は5つだけ

@@ -1,3 +1,4 @@
+import {shapeFor, hindFoot, foldedArm, sail, dorsalPlates, jawSamples} from './profiles.js';
 import {plate as boss,knuckles,forelimb} from './sculpt.js';
 import {legHide,mantle,attach,restOrigins} from './dermis.js';
 import {soften} from './contours.js';
@@ -231,7 +232,7 @@ function theropod(g,p,base,belly,accent) {
     const start=g.vcount,idx=g.i.length;
     for(let i=0;i<rows.length;i++){
       const [z,width,top,lip]=rows[i];
-      const lo=lower?lip-(.302+.27*Math.max(0,1-z*1.59)+.052*Math.exp(-((z-.83)**2)*121))*Math.min(1,(1.01-z)*19):lip;
+      const lo=lower?lip-(.302+.139*(p.mass||0)+.27*Math.max(0,1-z*1.59)+.052*Math.exp(-((z-.83)**2)*121))*Math.min(1,(1.01-z)*19):lip;
       const hi=lower?lip-.075:top*(lean ? .83 : 1);
       for(let j=0;j<n;j++){
         const a=j*2*PI/n, sn=Math.sin(a), cs=Math.cos(a);
@@ -264,6 +265,12 @@ function theropod(g,p,base,belly,accent) {
     g.ellipsoid(.022*w,.054*h,.015*l,0x110c09,{x:s*1.013*w,y:eyeY*h,z:.242*l},2,10,6);
     g.ellipsoid(.011*w,.017*h,.008*l,0xffefcf,{x:s*1.033*w,y:(eyeY+.026)*h,z:.247*l},2,6,4,.25);
     g.mat=0;g.pat=1;
+    if(p.mass){
+      const k=p.mass;
+      g.tube([point(.831,.61,-.155),point(1.022,.46,-.052),point(1.095,.179,.038),point(1.136,-.162,.089),point(.963,-.482,.123)],
+        [.18,.259,.217,.142,.046].map(x=>x*w*k),shade(base,.917),null,2,10,dark);
+      for(let j=0;j<4;j++)boss(g,2,point(.71,.72-j*.106,-.098-j*.022),[s,.53,.11],w*.223,l*.114,w*.237*k,base,j);
+    }
     const arch=mixHex(base,accent,.245);
     g.tube([point(.69,.59,-.128),point(.84,.7,.01),point(.949,eyeY+.326,.138),point(.986,eyeY+.176,.226),
       point(.85,eyeY+.129,.318),point(.695,eyeY+.097,.405),point(.53,.363,.59)],
@@ -282,6 +289,7 @@ function theropod(g,p,base,belly,accent) {
     g.tube([point(.773,-.35,-.23),point(.956,-.53,-.096),point(.843,-.549,.071),point(.688,-.311,.238),point(.522,-.348,.473)],
       [.169,.166,.132,.094,.012].map(q=>w*q),mixHex(base,belly,.25),null,3,8);
     if(p.horns&&!p.browHorn)g.tube([point(.72,.778,.1),point(1.04,.96,.148),point(1.44,1.14,.077)],[w*.302,w*.186,w*.012],mixHex(arch,HORN,.46),null,2,9);
+    if(p.species==='cerato')boss(g,2,point(.014,.462,.78),[0,1,.026],w*.217,l*.136,h*.485,accent,2,.51);
     if(p.browHorn)g.tube([point(.83,.41,.26),point(.86,.64,.28),point(.85,.78,.22)],[.14*w,.091*w,.005*w],accent,null,2,8);
     g.pat=0;
     // Inset nasal cavity with a fleshy rim, plus folds radiating from the orbit.
@@ -303,7 +311,7 @@ function theropod(g,p,base,belly,accent) {
       const z=.298+.055*k;
       const i=rows.findIndex(r=>r[0]>=z),a=rows[i-1],b=rows[i],t=(z-a[0])/(b[0]-a[0]);
       const x=.859*(a[1]+t*(b[1]-a[1])), y=a[3]+t*(b[3]-a[3]);
-      const len=(.158+.128*Math.sin(k*.27)+.046*Math.sin(k*2.4)+(k===7?.041:0))*h;
+      const len=(.158+.128*Math.sin(k*.27)+.046*Math.sin(k*2.4)+(k===7?.041:0))*h*(1-.36*(p.mass||0));
       const r=w*(.051+.008*Math.sin(k*.83));
       gum.push(point(x*.95,y+.036,z));
       g.tube([point(x,y+.035,z),point(x*.988,y-.015,z),point(x*1.031,y-.47*len/h,z-.003),point(x*1.046,y-.764*len/h,z-.009),point(x*1.038,y-len/h,z-.021)],[r*.962,r,r*.675,r*.353,.0004],shade(bone,.9+.08*Math.sin(3.6*k)),null,2,9);
@@ -343,7 +351,11 @@ function buildHead(g, p, c0, c1, c2, HB, JB) {
   if (p.brow) { g.pat = 0; for (const s of [-1, 1]) g.ellipsoid(hw * 0.25, hh * 0.12, hl * 0.12, shade(c0, 0.8), { x: s * hw * 0.62, y: hh * 0.6, z: hl * 0.32 }, HB, 6, 4, 0, null, 0.2); g.pat = 1; }
   if (p.browHorn) { g.pat = 0; for (const s of [-1, 1]) g.cyl(hw * 0.14, 0.01, hh * 0.45, shade(c2, 0.9), { x: s * hw * 0.55, y: hh * 0.55, z: hl * 0.38, rx: -0.3 }, HB, 5); for (let k = 0; k < 4; k++) g.ellipsoid(hw * 0.08, hh * 0.08, hl * 0.06, shade(c0, 0.85), { y: hh * 0.45, z: hl * (0.45 + k * 0.12) }, HB, 5, 3); g.pat = 1; }
   if (p.horns) { g.pat = 0; for (const s of [-1, 1]) g.tube(arc(4, t => [s * (hw * 0.5 + t * hw * 0.5), hh * (0.55 + t * 0.35), hl * (0.25 - t * 0.05)]), arc(4, t => hw * (0.2 - t * 0.17)), HORN, null, HB, 6); g.pat = 1; }
-  if (p.crest) { g.pat = 0; g.tube(arc(5, t => [0, hh * (0.6 + t * 0.55), hl * (0.25 - t * 1.25)]), arc(5, t => hw * (0.42 - t * 0.25)), c2, null, HB, 7); g.pat = 1; }
+  if(p.crest){
+    const path=arc(12,t=>[0,hh*(.52+1.98*t-1.13*t*t),hl*(.35-1.53*t)]);
+    g.tube(path,arc(12,t=>[hw*(.491-.292*t),hh*(.436-.235*t)]),mixHex(c0,c2,.62),null,HB,10,shade(c0,.78));
+    g.tube(arc(9,t=>[0,hh*(.64+2.22*t-1.245*t*t),hl*(.35-1.53*t)]),arc(9,t=>hw*(.391-.24*t)),c2,null,HB,8);
+  }
   if (p.twin) { g.pat = 0; for (const s of [-1, 1]) g.box(0.02, hh * 0.55, hl * 0.6, c2, { x: s * hw * 0.3, y: hh * 0.75, z: hl * 0.45, rz: s * 0.15 }, HB); g.pat = 1; }
   if (p.frill && p.shape === 'biped') { g.pat = 0; for (const s of [-1, 1]) membrane(g, arc(5, (t) => [s * (hw * 0.9 + Math.sin(t * PI) * hh * 1.6), -hh * 0.6 + t * hh * 2.2, hl * 0.05 - Math.sin(t * PI) * 0.06]).concat([[s * hw * 0.8, -hh * 0.3, hl * 0.12]]), c2, HB); g.pat = 1; }
   if (p.dome) { g.ellipsoid(hw * 1.15, hh * 0.75, hl * 0.32, shade(c2, 1.05), { y: hh * 0.75, z: hl * 0.05 }, HB, 12, 8); g.pat = 0; for (let k = 0; k < 10; k++) { const a = k / 10 * PI * 2; g.cyl(hw * 0.08, 0.005, hh * 0.18, HORN, { x: Math.cos(a) * hw * 1.0, y: hh * 0.6, z: hl * 0.05 + Math.sin(a) * hl * 0.25, rz: -Math.cos(a) * 0.9 }, HB, 4); } g.pat = 1; }
@@ -359,13 +371,13 @@ function soleHeight(g, legs) {
   }
 }
 function buildBiped(g, p, c0, c1, c2, opt) {
-  const legLen = p.hip - p.bh * 0.15, tl = p.tl || 0.2, seg = tl / 4, lr = Math.max(p.bw * 0.3, 0.035);
+  const legLen = p.hip - p.bh * 0.15, tl = p.tl || 0.2, seg = tl / 4, lr = Math.max(p.bw * 0.3 * (p.foot||1), 0.035);
   const bones = [
     { p: -1, o: [0, p.hip, 0] }, { p: 0, o: [0, p.bh * 0.25, p.bl * 0.78] }, { p: 1, o: [0, Math.cos(p.na) * p.nl, Math.sin(p.na) * p.nl] }, { p: 2, o: [0, -p.hh * 0.3, p.hl * 0.12] },
     { p: 0, o: [0, p.bh * 0.1, -p.bl * 0.7] }, { p: 4, o: [0, 0, -seg] }, { p: 5, o: [0, 0, -seg] }, { p: 6, o: [0, 0, -seg] },
-    { p: 0, o: [p.bw * 0.6, -p.bh * 0.15, -p.bl * 0.05] }, { p: 8, o: [0, -legLen * 0.45, legLen * 0.08] }, { p: 9, o: [0, -legLen * 0.4, -legLen * 0.12] },
-    { p: 0, o: [-p.bw * 0.6, -p.bh * 0.15, -p.bl * 0.05] }, { p: 11, o: [0, -legLen * 0.45, legLen * 0.08] }, { p: 12, o: [0, -legLen * 0.4, -legLen * 0.12] },
-    { p: 0, o: [p.bw * .715, -p.bh * .265, p.bl * .67] }, { p: 0, o: [-p.bw * .715, -p.bh * .265, p.bl * .67] },
+    { p: 0, o: [p.bw * (p.root||.6), -p.bh * 0.15, -p.bl * (p.mass?.231:.05)] }, { p: 8, o: [0, -legLen * 0.45, legLen * (0.08+.066*(p.mass||0))] }, { p: 9, o: [0, -legLen * 0.4, -legLen * (.12+.095*(p.mass||0))] },
+    { p: 0, o: [-p.bw * (p.root||.6), -p.bh * 0.15, -p.bl * (p.mass?.231:.05)] }, { p: 11, o: [0, -legLen * 0.45, legLen * (0.08+.066*(p.mass||0))] }, { p: 12, o: [0, -legLen * 0.4, -legLen * (.12+.095*(p.mass||0))] },
+    { p: 0, o: [p.bw * (p.mass?.936:.715), -p.bh * (p.mass?.083:.265), p.bl * .67] }, { p: 0, o: [-p.bw * (p.mass?.936:.715), -p.bh * (p.mass?.083:.265), p.bl * .67] },
   ];
   g.pat = 1;
   // 胴体
@@ -376,7 +388,7 @@ function buildBiped(g, p, c0, c1, c2, opt) {
   if(!continuous)g.tube(BP, BR, c0, null, 0, 12, c1, false);
   if (p.fluffy) { g.pat = 0.5; g.ellipsoid(p.bw * 1.1, p.bh * 1.05, p.bl * 1.1, c0, { y: 0.0 }, 0, 10, 7, 0, c1, 0.12, 0.2); for (const s of [-1, 1]) g.ellipsoid(0.07, 0.13, 0.22, shade(c0, 0.7), { x: s * p.bw * 0.95, y: 0.03, z: -0.03, rz: s * 0.3 }, 14 + (s < 0 ? 1 : 0), 6, 4); g.ellipsoid(0.12, 0.14, 0.09, c1, { y: 0.12, z: -p.bl * 0.95 }, 0, 6, 4, 0, null, 0.3); g.pat = 1; }
   // 背中の装飾
-  if (p.sail) { g.pat = 0; const n = 9; for (let k = 0; k < n; k++) { const z = p.bl * (0.75 - k * 0.2), hgt = p.bh * (1.0 + Math.sin((k + 0.5) / n * PI) * 1.6); g.cyl(0.05, 0.02, hgt, shade(c2, 0.7), { y: p.bh * 0.6, z }, 0, 4); } membrane(g, [[0, p.bh * 0.7, p.bl * 0.85], ...arc(7, t => [0, p.bh * (0.7 + 1.0 + Math.sin(t * PI) * 1.55), p.bl * (0.78 - t * 1.62)]), [0, p.bh * 0.7, -p.bl * 0.9]], c2, 0); g.pat = 1; }
+  if(p.sail)sail(g,p,c0,c2);
   if (!continuous && (p.spines || p.osteo)) { g.pat = 0; for (let k = 0; k < 10; k++) { const z = p.bl * (0.85 - k * 0.19); g.cyl(p.bw * (p.spines ? 0.1 : 0.06), 0.01, p.bh * (p.spines ? 0.3 : 0.12), shade(c0, 0.75), { y: p.bh * 0.92 - Math.abs(z / p.bl) * p.bh * 0.15, z }, 0, 4); } g.pat = 1; }
   if (p.plumage) { g.pat = 0; g.ellipsoid(p.bw * 1.08, p.bh * 1.02, p.bl * 0.95, shade(c0, 1.06), { y: p.bh * 0.1, z: p.bl * 0.05 }, 0, 12, 8, 0, c1, 0.14, 0.22); g.ellipsoid(p.bw * 0.9, p.bh * 0.8, p.bl * 0.4, shade(c1, 0.95), { y: p.bh * 0.25, z: p.bl * 0.75 }, 0, 10, 6, 0, null, 0.16, 0.25); g.pat = 1; }
   if (p.feathers && p.bl > 0.3) { g.pat = 0; for (let k = 0; k < 6; k++) g.feather(p.bw * 0.6, p.bh * 0.7, c2, { y: p.bh * 0.85, z: p.bl * (0.6 - k * 0.25), rx: -1.2 }, 0, -0.1); g.pat = 1; }
@@ -392,15 +404,19 @@ function buildBiped(g, p, c0, c1, c2, opt) {
     const t=k=>(i+k)/4, radius=k=>(p.tr||.16)*(.032+.89*Math.pow(1-t(k),1.11));
     g.tube(arc(6,k=>[0,0,-seg*k]),arc(6,k=>[radius(k),radius(k)*(1.05-.08*t(k))]),c0,null,4+i,14,c1,i===3);
   }
-  if (p.feathers) { g.pat = 0; for (let k = 0; k < 5; k++) for (const s of [-1, 1]) g.feather(seg*.23,seg*(.66-k*.057),c2,{x:s*.01,z:-seg*(.12+k*.14),ry:s*(.58-k*.091),rx:-1.5},7,.04); g.pat = 1; }
+  if (p.feathers) { g.pat = 0; for (let k = 0; k < 5; k++) for (const s of [-1, 1]) g.feather(seg*.23,seg*(.66-k*.057),c2,{x:s*.01,y:continuous?-p.bh*.027:0,z:-seg*(.12+k*.14),ry:s*(.58-k*.091),rx:-1.5},7,.04); g.pat = 1; }
   // 脚
   for (const [b1, b2, b3] of [[8, 9, 10], [11, 12, 13]]) {
-    if(continuous)legHide(g,bones,b1,b2,legLen,lr,c0,false);
+    if(continuous)legHide(g,bones,b1,b2,legLen,lr,c0,false,p.mass||0);
     else {
     g.tube([[0,.15*legLen,-.055*legLen],[0,-.04*legLen,-.026*legLen],[0,-.2*legLen,.024*legLen],[0,-.37*legLen,.068*legLen],[0,-.455*legLen,.08*legLen]],[[lr*1.17,lr*1.52],[lr*1.58,lr*2.18],[lr*1.55,lr*2.02],[lr*1.19,lr*1.32],[lr*.91,lr*.89]],c0,null,b1,13,c1,true);
     g.ellipsoid(lr,lr*.91,lr,shade(c0,.96),{y:-legLen*.45,z:legLen*.08},b1,10,7);
     g.ellipsoid(lr*.61,lr*.61,lr*.65,mixHex(c0,MUD,.25),{},b3,9,6);
     g.tube([[0, 0.02, 0], [0, -legLen * 0.2, -legLen * 0.06], [0, -legLen * 0.42, -legLen * 0.12]], [lr * 0.95, lr * 0.75, lr * 0.55], c0, null, b2, 8, mixHex(c0, MUD, 0.3), false);
+    }
+    if(p.species){
+      hindFoot(g,b3,legLen,lr,c0,b1===8?1:-1,p.sickle);
+      continue;
     }
     g.tube([[0, 0.02, -0.01], [0, -legLen * 0.15, legLen * 0.05]], [lr * 0.55, lr * 0.45], mixHex(c0, MUD, 0.32), null, b3, 7, mixHex(c0, MUD, 0.5), false);
     const fy = -legLen * 0.15 + lr * 0.25, fz = legLen * 0.05;
@@ -410,6 +426,9 @@ function buildBiped(g, p, c0, c1, c2, opt) {
   // 腕
   if (p.al) for (const [b, s] of [[14, 1], [15, -1]]) {
     const al = p.al, ar = lr * (p.armBig ? 0.55 : p.bigClaws || p.hook ? 0.5 : 0.32);
+    if(p.mass && !p.river && !p.browHorn && !p.horns){
+      foldedArm(g,b,s,ar*1.267,al,c0,c1);continue;
+    }
     if(continuous)forelimb(g,b,s,ar,al,c0,c1);else g.tube([[0, 0, 0], [s * ar * 0.55, -al * 0.44, -al * 0.08], [s * ar * 0.6, -al * 0.57, al * 0.04], [s * ar * 0.4, -al * 0.8, al * 0.3]], [ar * 1.36, ar, ar*.98, ar * 0.68], c0, null, b, 7, c1);
     const nc = p.bigClaws ? 3 : p.brow || p.horns ? 2 : 3; for (let k = 0; k < nc; k++) claw(g, s * ar * 0.4 + (k - 1) * ar * 0.4, -al * 0.82, al * 0.32, p.bigClaws ? al * 0.55 : p.hook && k === 1 ? al * 0.42 : ar * 1.4, p.bigClaws ? 2.3 : 2.0, b, p.bigClaws ? 0xd8ccb0 : CLAW);
     if (p.thumb) { const pp = g.pat; g.pat = 0; g.cyl(ar * 0.45, 0.004, ar * 1.5, HORN, { x: s * ar * 0.1, y: -al * 0.72, z: al * 0.36, rx: 0.9, rz: -s * 0.4 }, b, 5); g.pat = pp; }
@@ -447,7 +466,7 @@ function buildQuad(g, p, c0, c1, c2, opt) {
   if(!continuous)g.tube(BP, BR, c0, null, 0, 14, c1, false);
   if (p.fur) { g.pat = 0.5; g.ellipsoid(p.bw * 1.05, p.bh * 0.7, p.bl * 0.95, shade(c0, 0.88), { y: -p.bh * 0.32 }, 0, 12, 7, 0, null, 0.18, 0.25); g.ellipsoid(p.bw * 0.98, p.bh * 0.95, p.bl * 0.55, shade(c0, 1.08), { y: p.bh * 0.2, z: p.bl * 0.45 }, 0, 12, 7, 0, null, 0.12, 0.2); g.pat = 1; }
   if (p.wool) { g.pat = 0.5; g.ellipsoid(p.bw * 1.25, p.bh * 1.15, p.bl * 1.12, shade(c0, 1.02), { y: p.bh * 0.08 }, 0, 14, 9, 0, shade(c0, 0.92), 0.22, 0.35); g.pat = 1; }
-  if (p.plates) { g.pat = 0; for (let k = 0; k < 9; k++) { const z = p.bl * (0.85 - k * 0.2), s = 0.45 + Math.sin((k + 0.5) / 9 * PI) * 0.6; for (const sx of [-1, 1]) membrane(g, [[sx * 0.12, p.bh * 0.85, z - 0.25 * s + sx * 0.08], [sx * 0.2, p.bh * 0.85 + 0.95 * s, z + sx * 0.08], [sx * 0.12, p.bh * 0.85, z + 0.25 * s + sx * 0.08]], k % 2 ? c2 : shade(c2, 0.82), 0); } g.pat = 1; }
+  if(p.plates)dorsalPlates(g,p,c0,c2);
   if (p.spikes) { g.pat = 0; for (let k = 0; k < 9; k++) { const z = p.bl * (0.85 - k * 0.2); if (k < 4) { const s2 = 0.28 + k * 0.05; for (const sx of [-1, 1]) membrane(g, [[sx * 0.08, p.bh * 0.85, z - 0.16 * s2 / 0.3 * 0.5 + sx * 0.05], [sx * 0.12, p.bh * 0.85 + 0.55 * s2 / 0.3 * 0.55, z + sx * 0.05], [sx * 0.08, p.bh * 0.85, z + 0.16 * s2 / 0.3 * 0.5 + sx * 0.05]], k % 2 ? c2 : shade(c2, 0.82), 0); } else for (const sx of [-1, 1]) g.cyl(0.06, 0.004, 0.42 + (k - 4) * 0.04, HORN, { x: sx * 0.1, y: p.bh * 0.9, z, rz: -sx * 0.35, rx: -0.35 }, 0, 5); }
     for (const sx of [-1, 1]) g.cyl(0.08, 0.005, 0.7, HORN, { x: sx * p.bw * 0.85, y: p.bh * 0.15, z: -p.bl * 0.35, rz: -sx * 1.25, rx: -0.5 }, 0, 5); g.pat = 1; }
   // v11.7：四足の背中の帆（ディメトロドン）
@@ -456,7 +475,7 @@ function buildQuad(g, p, c0, c1, c2, opt) {
   if (p.shell) { g.pat = 0; const sc0 = shade(c2, 1.1), sc1 = shade(c2, 0.85); g.ellipsoid(p.bw * 1.22, p.bh * 1.12, p.bl * 1.08, sc0, { y: p.bh * 0.12 }, 0, 18, 12, 0, sc1, 0.03, 0.3);
     for (let r = 0; r < 5; r++) for (let k = 0; k < 9; k++) { const a = (r - 2) * 0.42, z = p.bl * (0.82 - k * 0.205), sh = Math.sqrt(Math.max(0, 1 - (z / (p.bl * 1.08)) ** 2)); g.ellipsoid(0.11, 0.05, 0.11, (r + k) % 2 ? sc1 : shade(c2, 0.95), { x: Math.sin(a) * p.bw * 1.2 * sh, y: p.bh * 0.12 + Math.cos(a) * p.bh * 1.1 * sh, z, rz: -a }, 0, 6, 3); }
     g.ellipsoid(p.hw * 1.05, p.hh * 0.45, p.hl * 0.35, sc0, { y: p.hh * 0.55, z: p.hl * 0.15 }, 2, 8, 5); g.pat = 1; }
-  if (p.armor) { g.pat = 0; for (let r = 0; r < 4; r++) for (let k = 0; k < 7; k++) { const a = (r - 1.5) * 0.45, z = p.bl * (0.75 - k * 0.25); g.cyl(0.09, 0.01, 0.2 + (r === 0 || r === 3 ? 0.15 : 0), shade(c2, 0.9 + (k % 2) * 0.1), { x: Math.sin(a) * p.bw * 0.95, y: p.bh * (0.5 + Math.cos(a) * 0.4), z, rz: -a * 1.4 }, 0, 5); } for (const s of [-1, 1]) for (let k = 0; k < 6; k++) g.cyl(0.1, 0.01, 0.4, HORN, { x: s * p.bw * 1.0, y: -p.bh * 0.05, z: p.bl * (0.7 - k * 0.28), rz: -s * 1.4 }, 0, 5); g.pat = 1; }
+  if (p.armor&&!continuous) { g.pat = 0; for (let r = 0; r < 4; r++) for (let k = 0; k < 7; k++) { const a = (r - 1.5) * 0.45, z = p.bl * (0.75 - k * 0.25); g.cyl(0.09, 0.01, 0.2 + (r === 0 || r === 3 ? 0.15 : 0), shade(c2, 0.9 + (k % 2) * 0.1), { x: Math.sin(a) * p.bw * 0.95, y: p.bh * (0.5 + Math.cos(a) * 0.4), z, rz: -a * 1.4 }, 0, 5); } for (const s of [-1, 1]) for (let k = 0; k < 6; k++) g.cyl(0.1, 0.01, 0.4, HORN, { x: s * p.bw * 1.0, y: -p.bh * 0.05, z: p.bl * (0.7 - k * 0.28), rz: -s * 1.4 }, 0, 5); g.pat = 1; }
   if (!continuous && (p.spines || p.osteo)) { g.pat = 0; for (let k = 0; k < 10; k++) { const z = p.bl * (0.9 - k * 0.2); g.cyl(p.bw * 0.08, 0.01, p.bh * (p.spines ? 0.35 : 0.14), shade(c0, 0.75), { y: p.bh * 0.95, z }, 0, 4); } if (p.croc) for (const s of [-1, 1]) for (let k = 0; k < 8; k++) g.ellipsoid(0.08, 0.05, 0.12, shade(c0, 0.8), { x: s * p.bw * 0.45, y: p.bh * 0.9, z: p.bl * (0.8 - k * 0.22) }, 0, 5, 3); g.pat = 1; }
   // 首
   const nr0 = longNeck ? p.bw * 0.5 : Math.min(p.bh * 0.7, p.bw * 0.8), nr1 = longNeck ? p.hw * 0.95 : Math.max(p.hh * 0.8, p.hw * 0.85);
@@ -509,11 +528,25 @@ function buildQuad(g, p, c0, c1, c2, opt) {
     g.tube(arc(6,k=>[0,0,-seg*k]),arc(6,k=>[radius(k),radius(k)*(1.05-.08*t(k))]),c0,null,4+i,14,c1,i===3);
   }
   if (p.bushy) { g.pat = 0.5; g.ellipsoid(p.tr * 1.8, p.tr * 1.8, seg * 2.2, shade(c0, 1.05), { z: -seg * 0.6 }, 6, 8, 5, 0, null, 0.25, 0.2); g.pat = 1; }
-  if (p.club) { g.pat = 0; g.ellipsoid(0.38, 0.24, 0.34, c2, { z: -seg }, 7, 8, 6, 0, null, 0.15); if (p.shell) for (let k = 0; k < 8; k++) { const a = k / 8 * PI * 2; g.cyl(0.06, 0.004, 0.32, HORN, { x: Math.cos(a) * 0.3, y: Math.sin(a) * 0.2, z: -seg, rz: a - H }, 7, 4); } g.pat = 1; }
-  if (p.spikes) { g.pat = 0; for (const s of [-1, 1]) for (const [b, L] of [[5, 0.45], [6, 0.6], [7, 0.75]]) g.cyl(0.05, 0.004, L, HORN, { x: s * 0.05, z: -seg * 0.4, rz: -s * 1.1, rx: -0.5 }, b, 5); g.pat = 1; }
+  if(p.armor && p.club && !p.shell){
+    const mid=-seg, y=-p.bh*.18;
+    g.tube([[0,y*.75,0],[0,y,-seg*.51],[0,y,mid],[0,y,-seg*1.29]], [.14,.141,.235,.163],shade(c0,.8),null,7,9);
+    for(const s of [-1,1])boss(g,7,[s*.077,y,mid],[s,.19,0],.285,.42,.336,c2,4,0);
+    boss(g,7,[0,y+.06,mid],[0,1,0],.346,.405,.184,shade(c2,.87),2,0);
+  } else if (p.club) { g.pat = 0; g.ellipsoid(0.38, 0.24, 0.34, c2, { z: -seg }, 7, 8, 6, 0, null, 0.15); if (p.shell) for (let k = 0; k < 8; k++) { const a = k / 8 * PI * 2; g.cyl(0.06, 0.004, 0.32, HORN, { x: Math.cos(a) * 0.3, y: Math.sin(a) * 0.2, z: -seg, rz: a - H }, 7, 4); } g.pat = 1; }
+
   if (p.beaver) { g.pat = 0; g.ellipsoid(0.3, 0.05, seg * 1.3, 0x2e2420, { z: -seg * 0.6 }, 6, 10, 4, 0, null, 0.02, 0.4); g.pat = 1; }
   if (p.mane) { g.pat = 0; for (let k = 0; k < 7; k++) g.blade(0.06, tl * 2.6, k % 2 ? c2 : shade(c2, 0.8), { x: (k - 3) * 0.02, z: -0.02, rx: -2.55 - (k % 3) * 0.08, rz: (k - 3) * 0.06 }, 4, 0.12); g.pat = 1; }
-  if (p.plates) { g.pat = 0; for (const s of [-1, 1]) for (const k of [0, 1]) g.cyl(0.07, 0.005, 0.75, HORN, { x: s * 0.1, z: -seg * (0.3 + k * 0.45), rz: -s * 1.0, rx: -0.4 }, 7, 5); g.pat = 1; }
+  if(p.plates||p.spikes){
+    g.pat=0;
+    for(const side of [-1,1])for(const [b,t] of p.plates?[[7,.24],[7,.693]]:[[5,.52],[6,.49],[7,.466],[7,.858]]){
+      const y=-p.bh*.202*(b-4+t)/4,z=-seg*t,L=p.bh*(p.plates?.774:.902);
+      const color=mixHex(HORN,c0,.41);
+      g.tube([[0,y,z],[side*.156*L,y+.106*L,z-.082*L],[side*.542*L,y+.272*L,z-.255*L],[side*.838*L,y+.42*L,z-.516*L]],
+        [.129*L,.115*L,.066*L,.004*L],color,null,b,8,shade(color,.65));
+    }
+    g.pat=1;
+  }
   // 脚
   const ankles = {};
   const legs = [[8, 9, 1], [10, 11, -1], [12, 13, 1], [14, 15, -1]];
@@ -711,7 +744,7 @@ function anatomyBiped(g, p, c0, c1, legLen, lr, seg, BP, BR, dir, nr0, nr1) {
   // 肋骨の凹凸（羽毛の種類は羽で隠れるので省略）
   if (!g.mantle&&!furry) ribs(g, BP, BR, -p.bl * 0.12, p.bl * 0.5, 6, shade(c0, 0.97), 0, p.bw * 0.019, p.bl * 0.08);
   // 首：付け根のシワと喉のひだ、首の両脇の筋肉
-  if (!furry && p.nl > 0.3) {
+  if (!g.mantle && !furry && p.nl > 0.3) {
     const throat = [0, -dir[2], dir[1]];
     for (const t of [0.6, 0.7, 0.8, 0.9]) { const r = nr0 + (nr1 - nr0) * t; rings(g, 1, r * .89, 0, shade(c0,.87), { y: dir[1] * p.nl * t - Math.sin(t * Math.PI) * p.nl * 0.06, z: dir[2] * p.nl * t + Math.sin(t * Math.PI) * p.nl * 0.05, rx: p.na }, 1, [0, throat[1] * r * 0.065, throat[2] * r * 0.065]); }
     rings(g, 2, nr0 * 0.98, nr0 * 0.18, dk, { y: -p.bh * 0.06, z: -p.bl * 0.06, rx: p.na }, 1);
@@ -741,7 +774,7 @@ function anatomyQuad(g, p, c0, c1, legLen, lr, seg, BP, BR, longNeck, nl, dir, n
     if (nl > 0.2) {
       const throat = [0, -dir[2], dir[1]];
       if (longNeck) { for (let k = 0; k < 7; k++) { const t = 0.12 + k * 0.12, r = nr0 + (nr1 - nr0) * t * 0.5; rings(g, 1, r * 1.0, 0, dk, { y: dir[1] * nl * 0.5 * t - p.bh * 0.15 * (1 - t), z: dir[2] * nl * 0.5 * t - p.bl * 0.1 * (1 - t), rx: p.na }, 1, [0, throat[1] * r * 0.15, throat[2] * r * 0.15]); } }
-      else rings(g, 3, nr0 * 0.95, nr0 * 0.16, dk, { y: dir[1] * nl * 0.25 - p.bh * 0.15, z: dir[2] * nl * 0.25 - p.bl * 0.09, rx: p.na }, 1);
+      else if(!g.mantle)rings(g, 3, nr0 * 0.95, nr0 * 0.16, dk, { y: dir[1] * nl * 0.25 - p.bh * 0.15, z: dir[2] * nl * 0.25 - p.bl * 0.09, rx: p.na }, 1);
     }
   }
   g.pat = pp;
@@ -792,7 +825,7 @@ function applyCoat(g, sp, p, c2) {
 }
 
 export function buildCreature(sp, cols, opt = {}) {
-  const p = MP[sp]; const [c0, c1, c2] = cols; const g = new Geo(); let r;
+  const p = shapeFor(sp,MP[sp]); const [c0, c1, c2] = cols; const g = new Geo(); let r;
   if (p.shape === 'biped') r = buildBiped(g, p, c0, c1, c2, opt);
   else if (p.shape === 'quad' || p.shape === 'mammal' || p.shape === 'dragon') r = buildQuad(g, p, c0, c1, c2, opt);
   else if (p.shape === 'flyer') r = buildFlyer(g, p, c0, c1, c2, opt);
@@ -815,6 +848,7 @@ export function buildCreature(sp, cols, opt = {}) {
       }
     }
   }
+  if(p.species)r.meta.jawSamples=jawSamples(g);
   return { geo: g, bones: r.bones, meta: r.meta, shape: p.shape, p };
 }
 
