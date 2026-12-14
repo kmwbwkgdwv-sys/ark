@@ -952,3 +952,42 @@ body.touchdev #dragBar .dbs{width:34px;height:36px;font-size:17px}body.touchdev 
 @media (max-width:740px){#hud #menuBtns{display:grid;grid-template-columns:repeat(5,1fr);gap:2px}}
 @media (max-width:570px){#hud #menuBtns button[data-text]{width:30px;height:34px}#title.dawn:not(.tpOpen) .tbg{background-position:60% center}}
 @media(prefers-reduced-motion:reduce){#tpTunnel.on::before,#tpTunnel.on .tunS,#tpTunnel.on .tunR{animation:none}#tpFlash{display:none}}
+
+/* v12.20   Field glass */
+#hud #menuBtns button[data-ui=scope]{border-color:#77cdbb;color:#b1fff1}
+#hud #menuBtns button[data-ui=scope][aria-pressed=true]{background:#155948;border-color:#ffe4a2}
+body.scoped #hud #menuBtns{z-index:7}
+body.scoped #menuBtns button:not([data-ui=scope]){visibility:hidden}
+body.scoped :is(#hotbar,#cross,#prompt,#target,#labels,#mountbar){visibility:hidden}
+#scopeO .scross{opacity:.6}
+#scopeO .scross:after{content:"";position:absolute;left:50%;top:50%;width:9px;height:9px;transform:translate(-50%,-50%);border:1px solid #fff5c9;border-radius:50%;box-shadow:0 0 0 1.5px #142624b0}
+#scopeInfo{top:auto;bottom:max(8px,env(safe-area-inset-bottom));box-sizing:border-box;width:min(342px,85vw);padding:10px 15px;border:1px solid #85ddc699;background:#061a1fed;box-shadow:0 3px 16px #00151866;text-align:center;line-height:1.25}
+#scopeInfo .sn{font-size:15px;display:flex;align-items:center;justify-content:center;gap:10px;white-space:nowrap}
+#scopeInfo .sn strong,.scopeMeta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#scopeInfo .sn b,.scopeHint{color:#ffe09c;font-weight:700}
+#scopeInfo .sn b{font-size:18px}
+#scopeInfo .scopeMeta,#scopeInfo small{font-size:12px;color:#b3d9d6;margin:3px 0 5px}
+@media(max-height:500px){
+ #scopeInfo{width:min(326px,57vw);padding:5px 9px}
+ #scopeInfo .sn{font-size:13px;gap:7px}#scopeInfo .sn b{font-size:16px}
+ #scopeInfo .scopeMeta{font-size:11px;margin:0}
+ #scopeInfo .sb{font-size:10px;line-height:1.1}
+}
+@media(max-height:330px){#scopeInfo .sb{display:none}}
+@media(max-width:1820px){#hud #menuBtns{display:grid;grid-template-columns:repeat(6,1fr);gap:2px}}
+body.scoped #hud #menuBtns{pointer-events:none}
+body.scoped #hud #menuBtns [data-ui=scope]{pointer-events:auto}
+@media(max-width:1050px){
+ #hud #menuBtns{grid-template-columns:repeat(5,1fr)}
+ body:not(.touchdev) #hud #menuBtns{grid-template-columns:repeat(6,1fr)}
+ body.touchdev #topC{width:min(25vw,calc(100vw - 576px - env(safe-area-inset-right)*2))}
+}
+@media(max-width:1320px){body:not(.touchdev) #topC{width:min(34vw,calc(100vw - 946px))}}
+@media(max-width:1100px){body:not(.touchdev) #topC{top:112px;width:28vw}}
+@media(max-width:735px){
+ body.touchdev #topC{left:calc(50% - 66px);width:18vw}
+}
+@media(max-width:580px){
+ body.touchdev #topC{left:50%;top:98px;width:34vw}
+ #hud #menuBtns button[data-ui=scope]::after{font-size:9px}
+}

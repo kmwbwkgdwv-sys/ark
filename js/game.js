@@ -751,7 +751,7 @@ export class Game {
   update(dt) {
     const inp = G.input.poll(); const p = G.player;
     G.ui.handleKeys(inp.ui);
-    if (inp.ui.cam) { this.fp = !this.fp; G.settings.fpv = this.fp; try { localStorage.setItem('primal_settings', JSON.stringify(G.settings)); } catch { } G.ui.notify(this.fp ? '👁️ 一人称視点' : '🎥 三人称視点'); }
+    if (inp.ui.cam && !p.scope) { this.fp = !this.fp; G.settings.fpv = this.fp; try { localStorage.setItem('primal_settings', JSON.stringify(G.settings)); } catch { } G.ui.notify(this.fp ? '👁️ 一人称視点' : '🎥 三人称視点'); }
     if (inp.ui.drop) { const h = p.held(); if (h) p.drop(h.u, item(h.id).st > 1 ? 1 : null); }
     // 時間
     if (G.isHost) { G.tod += dt / G.DAY_LEN; if (G.tod >= 1) { G.tod -= 1; G.day++; } } else G.tod = (G.tod + dt / G.DAY_LEN) % 1;
@@ -798,6 +798,7 @@ export class Game {
     // 応答のない他プレイヤー（通信が切れた人）を片付ける
     this.ghostT = (this.ghostT || 0) - dt; if (this.ghostT <= 0) { this.ghostT = 2; const now = performance.now(); for (const [k, r] of G.remote) if (r.t && now - r.t > 15000) { G.remote.delete(k); if (this.members) this.members.delete(k); for (const c of G.cr.list.values()) if (c.rider === k) { c.rider = null; c.remoteRide = false; } } }
     this.reviveTick(dt, p); this.remoteCmdTick(dt); this.netCutTick(dt, p);
+    if (p.dead||p.downed||p.ko||this.warp) p.closeScope();
     if (p.scope && !p.mount && !this.fpSave) { this.fpSave = { fp: this.fp }; this.fp = true; } else if ((!p.scope || p.mount) && this.fpSave) { this.fp = this.fpSave.fp; this.fpSave = null; } // v11：のぞいている間は一人称
     // ターゲット
     this.target = p.dead || p.ko || p.mount || p.downed || this.revTgt ? null : this.pickTarget(this.aimRay(), 3.2, false);
@@ -984,7 +985,7 @@ export class Game {
     const yaw = I.camYaw, pitch = I.camPitch; const fx = Math.sin(yaw) * Math.cos(pitch), fy = Math.sin(pitch), fz = Math.cos(yaw) * Math.cos(pitch);
     let ex, ey, ez;
     const zone = p.zone;
-    if (this.fp && !p.mount) { ex = tx + fx * 0.25; ey = ty + 0.1; ez = tz + fz * 0.25; this.camDist = 0; }
+    if (p.scope || (this.fp && !p.mount)) { ex = tx + fx * 0.25; ey = ty + 0.1; ez = tz + fz * 0.25; this.camDist = 0; }
     else {
       const rx = -Math.cos(yaw) * 0.55, rz = Math.sin(yaw) * 0.55; tx += rx; tz += rz;
       let d = dist; for (let s = 0.4; s <= dist; s += 0.3) { const x = tx - fx * s, y = ty - fy * s, z = tz - fz * s; const g = this.world.groundH(x, z) + 0.25; if (y < g || (zone && zone.kind === 'cave' && (y > this.world.caveCeilAt(x, z, zone) - 0.9 || this.world.caveSolid(zone, x + 1.5, z) || this.world.caveSolid(zone, x - 1.5, z) || this.world.caveSolid(zone, x, z + 1.5) || this.world.caveSolid(zone, x, z - 1.5)))) { d = s - 0.3; break; } } // 洞窟：ゴツゴツした壁と低い天井の中にカメラが入らないように
@@ -994,7 +995,7 @@ export class Game {
     if (this.shake > 0.005) { const k = this.shake * 0.35; ex += Math.sin(G.t * 53) * k; ey += Math.sin(G.t * 61 + 1) * k; ez += Math.cos(G.t * 47) * k; }
     this.cam = [ex, ey, ez]; this.camF = [fx, fy, fz];
     G.audio && G.audio.listen && G.audio.listen(this.cam, this.camF);
-    const fov = (G.settings.fov + (p.sprint ? 6 : 0)) * Math.PI / 180 / (p.scope && !p.mount ? p.scope : 1); G.lookMul = p.scope && !p.mount ? 1 / Math.sqrt(p.scope * 2) : 1;
+    const fov = (G.settings.fov + (p.sprint ? 6 : 0)) * Math.PI / 180 / (p.scope || 1); G.lookMul = p.scope ? 1 / Math.sqrt(p.scope * 2) : 1;
     // v7.1：手前の描画範囲（near）を三人称では少し奥に。奥行きの精度が上がり、遠くの面が重なってチラつく（二重に見える）のを減らす
     // v10.1：カメラの手前の面（ニア面）を、何もぶつかっていない三人称ではもっと奥に置く＝奥行きの精度が上がり、遠くの面が重なってちらつく（二重に見える）のを減らす
     this.R.setCamera(ex, ey, ez, ex + fx, ey + fy, ez + fz, fov, (this.fp && !p.mount ? 0.15 : this.camHit || zone ? 0.22 : 0.4) * (this.R.depthLow ? 1.8 : 1), zone && zone.kind === 'cave' ? 200 : 2600);
@@ -1168,7 +1169,7 @@ export class Game {
   // ---------- 描画 ----------
   preparePeople() {
     const p = G.player, cam = this.cam, vd = this.viewDist; const out = this.people = [];
-    if (!p.dead && !(this.fp && !p.mount)) {
+    if (!p.dead && !p.scope && !(this.fp && !p.mount)) {
       const it = p.heldItem(); const A = this.pRig; A.reset(); const moving = p.moving; p.walkPh = p.walkPh || 0;
       const atk = p.atkT > 0 ? Math.sin((1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.5)) * Math.PI) : 0;
       const melee = !p.mount && (!it || !['ranged', 'throw', 'food', 'water'].includes(it.cat)), swing = melee && p.atkT > 0 ? 1 - p.atkT / Math.max(0.3, (it && it.spd) || 0.55) : null;

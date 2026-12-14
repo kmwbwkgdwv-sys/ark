@@ -1,3 +1,4 @@
+import {observe} from './observation.js';
 import {PURSUIT,BASE_SPRINT} from './pursuit.js';
 // UI：HUD・インベントリ・クラフト・エングラム・テイム・恐竜メニュー・地図・パーティー・設定
 import { G } from './state.js';
@@ -45,7 +46,7 @@ export class UI {
   constructor() {
     setTimeout(() => { // メニューとタッチボタンも絵文字をやめてピクトグラムに
       const set = (sel, k) => { const el = document.querySelector(sel); if (!el) return; const badge = el.querySelector('span'); el.innerHTML = pict(k); if (badge) el.append(badge); };
-      set('[data-btn="whistle"]', 'whistle'); set('[data-ui="inv"]', 'inv'); set('[data-ui="skills"]', 'm_sk'); set('[data-ui="map"]', 'm_map'); set('[data-ui="journal"]', 'm_note'); set('[data-ui="party"]', 'm_party'); set('[data-ui="menu"]', 'm_menu'); set('[data-ui="cam"]', 'b_cam');
+      set('[data-btn="whistle"]', 'whistle'); set('[data-ui="inv"]', 'inv'); set('[data-ui="skills"]', 'm_sk'); set('[data-ui="map"]', 'm_map'); set('[data-ui="scope"]','m_scope'); set('[data-ui="journal"]', 'm_note'); set('[data-ui="party"]', 'm_party'); set('[data-ui="menu"]', 'm_menu'); set('[data-ui="cam"]', 'b_cam');
       set('[data-btn="attack"]', 'b_atk'); set('[data-btn="use"]', 'stay'); set('[data-btn="jump"]', 'b_jump'); set('[data-btn="sprint"]', 'b_sprint'); set('[data-btn="crouch"]', 'b_crouch'); set('[data-btn="reload"]', 'b_reload'); set('[data-btn="rotate"]', 'b_rotate'); set('[data-btn="cam"]', 'b_cam'); set('[data-btn="grab"]', 'b_grab');
     }, 0);
     G.ui = this; G.drag = new DragInv(); this.open = null; // v12.2：長押しスライドでアイテム移動
@@ -107,14 +108,26 @@ export class UI {
   // v9：急降下の速度線（騎乗中の本人の画面だけ）
   // v11：望遠鏡・双眼鏡でのぞいている時：丸い視界と、ねらった生き物の情報（種類・性別・レベル・体力・気絶値）
   scopeHud(p) {
-    const o = $('#scopeO'); if (!o) return; const on = !!p.scope && !p.mount; o.classList.toggle('on', on); document.body.classList.toggle('scoped', on); if (!on) return;
-    const it = p.heldItem(), rng = (it && it.orng) || 300, ray = G.game.aimRay(); let best = null, bt = 1e9;
-    for (const c of G.cr.list.values()) { if (c.dead || c.rider === G.code) continue; const s = SPECIES[c.sp], sc = G.cr.scaleOf(c), cy = c.y + s.h * sc * 0.5, r = Math.max(s.r, s.h * 0.45) * sc * 1.15;
-      const ox = c.x - ray.o[0], oy = cy - ray.o[1], oz = c.z - ray.o[2], t = ox * ray.d[0] + oy * ray.d[1] + oz * ray.d[2]; if (t < 0 || t > rng + G.game.camDist) continue; const px = ox - ray.d[0] * t, py = oy - ray.d[1] * t, pz = oz - ray.d[2] * t; if (px * px + py * py + pz * pz > r * r) continue; if (t < bt) { bt = t; best = c; } }
-    const el = $('#scopeInfo'); if (!best) { el.innerHTML = `<span class="dim">${it ? esc(it.n) : ''}　×${p.scope}　（${rng}mまで）</span>`; return; }
-    const c = best, s = SPECIES[c.sp], st = calcStats(c), hp = G.isHost ? c.hp / st.hp : (c.hpPct ?? 1), tor = G.isHost ? c.tor / st.tor : (c.torPct ?? 0), d = Math.round(bt - G.game.camDist);
+    const o=$('#scopeO'),btn=$('[data-ui="scope"]'),on=!!p.scope;
+    o.classList.toggle('on',on);
+    document.body.classList.toggle('scoped',on);
+    if(btn && btn.getAttribute('aria-pressed')!==String(on)){
+      btn.setAttribute('aria-pressed',String(on));btn.dataset.text=on?'戻る':'望遠鏡';
+    }
+    if(!on){this.scopeAt=0;return}
+    if(this.scopeAt>G.t && this.scopeAt-G.t<.12)return;
+    this.scopeAt=G.t+.075;
+    const it=p.quickScope?null:p.heldItem(),rng=it?.orng||300;
+    const hit=observe(G.game.aimRay(),rng,G.game.areaOf(p.pos.x,p.pos.z),p);
+    const el=$('#scopeInfo');
+    if(!hit){
+      el.innerHTML=`<div class="scopeHint">${esc(it?.n||'望遠鏡')}　×${p.scope}　${rng} m</div><small>中央の印を生き物に合わせる</small>`;
+      return;
+    }
+    const {c,dist}=hit,s=SPECIES[c.sp],st=calcStats(c),hp=G.isHost?c.hp/(c.hpMax||st.hp):(c.hpPct??1),tor=G.isHost?c.tor/st.tor:(c.torPct??0),d=Math.round(dist);
     const tag = c.tamed ? `<b class="tm">${esc(G.game.nameOf(c.owner))}の${esc(c.name || s.n)}</b>` : c.alpha ? '<b class="al">アルファ</b>' : c.elite ? '<b class="el">✨エリート</b>' : '野生';
-    el.innerHTML = `<div class="sn">${esc(s.n)} ${c.sex === 'M' ? '<span class="m">♂</span>' : '<span class="f">♀</span>'} <b>Lv${c.lv}</b> <small>${tag}・${d}m</small></div><div class="sb"><label>体力</label><i><u style="width:${Math.round(clamp(hp, 0, 1) * 100)}%"></u></i><span>${Math.round(hp * st.hp)} / ${Math.round(st.hp)}</span></div><div class="sb tor"><label>気絶値</label><i><u style="width:${Math.round(clamp(tor, 0, 1) * 100)}%"></u></i><span>${Math.round(tor * st.tor)} / ${Math.round(st.tor)}</span></div>`;
+    const sex=c.sex==='M'?'<span class="m">♂ オス</span>':c.sex==='F'?'<span class="f">♀ メス</span>':'性別不明';
+    el.innerHTML = `<div class="sn"><strong>${esc(s.n)}</strong> ${sex} <b>Lv ${c.lv}</b></div><div class="scopeMeta">${tag} · ${d} m　×${p.scope}</div><div class="sb"><label>体力</label><i><u style="width:${Math.round(clamp(hp, 0, 1) * 100)}%"></u></i><span>${Math.round(hp * (c.hpMax||st.hp))} / ${Math.round(c.hpMax||st.hp)}</span></div><div class="sb tor"><label>気絶値</label><i><u style="width:${Math.round(clamp(tor, 0, 1) * 100)}%"></u></i><span>${Math.round(tor * st.tor)} / ${Math.round(st.tor)}</span></div>`;
   }
   // v11：ダウン中の画面（残り秒数・蘇生の進み・あきらめるボタン）と、仲間を蘇生する時の表示
   downHud(p) {
@@ -166,6 +179,14 @@ export class UI {
   // ---------- キー ----------
   handleKeys(k) {
     if (!k) return; const p = G.player; if (!G.started) return;
+    if (k.scope) {
+      if(p && !this.open && !this.chatOpen && this.modal.classList.contains('hidden')) p.toggleScope();
+      return;
+    }
+    if(p?.scope && (k.menu||k.inv||k.map||k.journal||k.party||k.skills||k.tp||k.chat)){
+      p.closeScope();
+      if(k.menu)return;
+    }
     if (k.menu) { if (this.open) this.close(); else this.openPanel('menu'); return; }
     if (p && p.dead) return;
     if (k.inv) { if (this.open && this.open.kind === 'inv') this.close(); else this.openPanel('inv'); }
@@ -696,7 +717,7 @@ export class UI {
   showKeys() {
     const K = [
       ['移動・視点', [['W A S D', '移動'], ['マウス', '視点を回す（動かすだけで回る）。クリックでマウスを固定、Escで解除'], ['Space', 'ジャンプ／泳いでいる時は上へ／空を飛ぶ恐竜は飛び立つ・上昇'], ['Shift', 'ダッシュ'], ['C・左Ctrl', 'しゃがむ（切り替え）。空を飛ぶ恐竜に乗っている時は左Ctrlで下降'], ['V', '視点の切り替え（1人称・3人称）']]],
-      ['行動', [['左クリック', '攻撃・道具を使う・建物を置く'], ['右クリック（押している間）', 'ねらう（望遠鏡・双眼鏡・スコープはズーム）'], ['E', '調べる・拾う・開ける・恐竜に乗る／降りる・水を飲む'], ['E（長押し）', '倒れた仲間を起こす'], ['1〜0・ホイール', 'ホットバーの切り替え'], ['R', 'リロード（建物を持っている時は回転）'], ['Q', '建物を回転'], ['G', '持っている物を落とす'], ['F', '恐竜に乗っている時：生き物をつかむ／はなす'], ['X', '乗っていない時：口笛ホイール'], ['N', '暗視ゴーグルのオン・オフ']]],
+      ['行動', [['Z', '望遠鏡をのぞく・戻る（装備不要）'], ['左クリック', '攻撃・道具を使う・建物を置く'], ['右クリック（押している間）', 'ねらう（望遠鏡・双眼鏡・スコープはズーム）'], ['E', '調べる・拾う・開ける・恐竜に乗る／降りる・水を飲む'], ['E（長押し）', '倒れた仲間を起こす'], ['1〜0・ホイール', 'ホットバーの切り替え'], ['R', 'リロード（建物を持っている時は回転）'], ['Q', '建物を回転'], ['G', '持っている物を落とす'], ['F', '恐竜に乗っている時：生き物をつかむ／はなす'], ['X', '乗っていない時：口笛ホイール'], ['N', '暗視ゴーグルのオン・オフ']]],
       ['恐竜に乗って戦う', [['左クリック（長押しで連続）', 'メイン攻撃（噛みつき・ひっかき・角突きなど）'], ['右クリック', 'サブ攻撃・特殊攻撃（尻尾なぎ払い・踏みつけ・突進・飛びかかり・つかむ。ワイバーンは長押しでブレス）'], ['C（X）', '第3アクション（威嚇咆哮・転がるなど）'], ['カメラの向き', '向けた方へ首と体を回して攻撃する（斜め前・横の相手にも当たる）']]],
       ['恐竜への命令', [['T（短く押す）', 'ねらった自分の恐竜に「こっちに来い」／野生をねらうと仲間がその相手を攻撃'], ['T（長押し）', '命令ホイール（ねらった1体、または口笛で全員）'], ['H', '待機（ここで待て）'], ['U', '攻撃しろ（ねらった相手）'], ['遠くの自分の恐竜をねらって E', '呼んで、そばに来たら自動で乗る']]],
       ['画面', [['I・Tab', 'インベントリ'], ['K', '能力・スキルボード'], ['M', '地図'], ['O', '🌀 テレポート'], ['J', 'ノート'], ['P', 'パーティー'], ['B・中クリック', 'ピンを置く'], ['Enter', 'チャット'], ['Esc', 'メニュー（マウスの固定も解除）']]],
@@ -907,7 +928,7 @@ export class UI {
       h += `<div class="ctitle">動作の記録（固まった時）</div><div class="sumline">${L.length ? L.map(esc).join('<br>') : 'まだ記録はありません（0.12秒以上止まった時に記録）'}<br><small class="dim">${esc(info)}</small></div>${L.length ? `<button data-a="copy" data-v="${esc([info, ...L].join(' / '))}" class="mini">記録をコピー</button>` : ''}`; } // v10.1
     h += `<div class="rb"><button data-a="help">❓ 遊び方・操作</button><button data-a="fullscreen">⛶ 全画面</button><button data-a="saveQuit" class="danger">💾 セーブしてタイトルへ</button></div></div><div class="col right">`;
     h += `<div class="ctitle">設定</div><div class="setrow">視点感度 ${opt('sens', [[0.5, '低'], [1, '中'], [1.6, '高'], [2.4, '最高']])}</div><div class="setrow">カメラ距離 ${opt('view', [[1, '近い'], [3, '普通'], [5, '遠い']])}</div><div class="setrow">視野角 ${opt('fov', [[60, '60'], [70, '70'], [85, '85']])}</div><div class="setrow">視点 ${opt('fpv', [[true, '一人称'], [false, '三人称']])}<small class="dim"> （V キー/📷でも切替）</small></div><div class="setrow">画質 ${opt('quality', [[0, '低'], [1, '標準'], [2, '高'], [3, '最高']])}</div><div class="setrow">描画解像度 ${opt('dynamic', [[true, '自動'], [false, '固定']])}</div><div class="sumline dim">現在 ${G.R.canvas.width} × ${G.R.canvas.height} px　画質変更は次回起動時に反映。固定は画質ごとの上限を維持します。</div><div class="setrow">🪶 軽量化モード ${opt('lite', [[false, 'OFF'], [true, 'ON']])}</div><div class="sumline dim">軽量化モード：解像度・描画距離を下げ、影・足元の草・鳥や蛍などの演出を省略して動きを軽くします（再読み込みで反映）</div><div class="setrow">他のアプリの音楽と同時再生 ${opt('mix', [[true, 'ON'], [false, 'OFF']])}</div><div class="sumline dim">ON：Spotifyなどを流したままゲームの音も鳴ります（iPhoneはマナーモード中はゲーム音が消えます）</div><div class="setrow">音量 ${opt('sound', [[0, 'OFF'], [0.3, '小'], [0.6, '中'], [1, '大']])}</div><div class="setrow">上下反転 ${opt('invert', [[false, 'OFF'], [true, 'ON']])}</div>`;
-    h += `<div class="sumline dim">${G.day}日目　バージョン v12.18</div></div></div>`; return h;
+    h += `<div class="sumline dim">${G.day}日目　バージョン v12.20</div></div></div>`; return h;
   }
   // ---------- HUD ----------
   buildHotbar() { const hb = $('#hotbar'); hb.innerHTML = Array.from({ length: 10 }, (_, i) => `<div class="hs" data-hot="${i}"><span class="k">${(i + 1) % 10}</span><span class="ic"></span><span class="q"></span><i class="dur"></i></div>`).join(''); }
@@ -1104,6 +1125,8 @@ const HELP = `<div class="help"><h2>❓ 遊び方</h2>
 <p><b>序盤</b>：素手で木を叩く→わら・木材、茂みでE→ベリー・繊維、小石でE→石。エングラム（Iキー→エングラム）で石のピッケル・斧・焚き火・槍・寝袋・わらの建築物を習得。</p>
 <p><b>アイテムの移動</b>：持ち物・ホットバー・収納箱のマスを長押し（PCは押したまま少し動かす）でつかみ、スライドして離すと移動・入れ替え・まとめる。上に出るホットバーの枠で登録、「🗑 捨てる」に落とすと捨てる（何もない所で離すと元に戻る）。</p>
 <p><b>クラフトの場所</b>：手持ちで作れるのはサバイバルの基本（石の道具・たいまつ・槍・弓と矢・わら/木の建築・ベッド・寝袋・布/革の防具・すり鉢・焚き火・小型収納箱・精錬炉・鍛冶台など）だけ。サドル・金属の道具・銃・弾薬などは鍛冶台やファブリケーターで。</p>
+<p><b>望遠鏡（Z）</b>　右上の望遠鏡で4倍に拡大します。生き物の胴や頭に中央の印を合わせると、性別・レベル・距離が分かります。装備は不要です。「戻る」で通常の視点に戻ります。</p>
+<p><b>野生の群れ</b>　仲間を攻撃されると周囲の個体が加勢します。身を隠したら、最後に見られた場所から離れてください。大型の肉食に近づく前に、防具と逃げ道を確認しましょう。</p>
 <p><b>拠点の安全</b>：仲間が誰も45m以内にいない「待機」中の恐竜は、野生に狙われにくい（先に手を出した時は別）。ベッド・寝袋・収納箱は恐竜に壊されず、建物から30m以内には肉食恐竜が湧かない。収納箱が壊れた・解体した時は中身がまわりに散らばる（30分残る）。</p>
 <p><b>味方を運ぶ</b>：アルゲンタヴィス・プテラノドン・タペヤラ・グリフィン・スノーアウル・ワイバーンなどに乗って、仲間の真上で「つかむ」（F／🦅）。つかまれた仲間はぶら下がったまま武器を切り替え・リロード・ねらって撃てる（つかんでいる恐竜には当たらない）。ジャンプで自分から降りられ、高い所ではパラシュートでゆっくり降りる。</p>
 <p><b>恐竜に乗って戦う</b>：左クリック（攻撃ボタン）＝メイン攻撃、右クリック（重撃ボタン）＝サブ・特殊攻撃、C（特技ボタン）＝咆哮などの第3アクション。技は恐竜ごとに違い、右下（スマホは下）に表示される。カメラを向けた方へ攻撃する。</p>

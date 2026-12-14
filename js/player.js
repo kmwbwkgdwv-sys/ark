@@ -382,7 +382,23 @@ export class Player {
   }
 
   // ---------- 行動 ----------
+  closeScope() { this.scope=0; this.quickScope=false; }
+  toggleScope(){
+    if(this.scope){this.closeScope();return}
+    if(this.dead||this.ko||this.downed||G.game.warp)return;
+    this.quickScope=true;
+    this.scope=4;
+    G.audio?.play('equip');
+  }
   updateActions(dt, I) {
+    if(this.quickScope && this.scope){
+      if(I.hotPressed!=null || I.interactPressed)this.closeScope();
+      else {
+        G.build.hideGhost();
+        if(I.attackPressed){this.closeScope();this.cd=Math.max(.28,this.cd||0)}
+        return;
+      }
+    }
     if (I.hotPressed != null && I.hotPressed !== this.sel) { this.sel = I.hotPressed; this.reloadT = 0; }
     if (this.scope) { const hi = this.heldItem(); if (!hi || hi.cat !== 'optic' || this.mount) this.scope = 0; }
     if (I.interactPressed) this.interact();
@@ -405,7 +421,7 @@ export class Player {
     if (it.cat === 'water') { this.cd = 0.6; if (held.d > 0.05) { held.d = Math.max(0, held.d - 0.25); this.wa = Math.min(this.maxWa, this.wa + 25); G.audio && G.audio.play('drink'); } else G.ui.notify('水袋が空です。水辺でEで補給'); return; }
     if (it.cat === 'struct') { this.cd = 0.35; G.build.placeGhost(this, held, it); return; }
     // v11：望遠鏡・双眼鏡（のぞく／戻る）、GPS、C4と起爆装置、クライオポッド
-    if (it.cat === 'optic') { this.cd = 0.25; this.scope = this.scope ? 0 : it.zoom; G.audio && G.audio.play('equip'); return; }
+    if (it.cat === 'optic') { this.cd = 0.25; this.quickScope=false; this.scope = this.scope ? 0 : it.zoom; G.audio && G.audio.play('equip'); return; }
     if (it.cat === 'gadget') { this.cd = 0.5; if (it.det) G.game.detonate(); else if (it.gps) G.ui.notify(G.ui.gpsText()); return; }
     if (it.cat === 'c4') { this.cd = 0.8; G.game.placeC4(held); return; }
     if (it.cat === 'cryo') { this.cd = 1; G.game.useCryo(held); return; }

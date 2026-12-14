@@ -154,14 +154,22 @@ export function attach(g,bones){
 
 // Continuous thigh and shin. Transfer the lower rings to the shin around the knee,
 // leaving the toe and ankle rig free for ground contact.
-export function legHide(g,bones,upper,lower,len,r,col,quad,mass=0){
+export function legHide(g,bones,upper,lower,len,r,col,quad,mass=0,anatomy=null){
   const n=Geo.detail<.85?14:Geo.detail>=1.35?28:20, nodules=[];
   const a=g.vcount,i0=g.i.length, color=hexToRgb(col);
   const [dx,dy,dz]=bones[lower].o, outside=Math.sign(bones[upper].o[0]);
-  const u=quad ? .5:.45, end=quad ? .975:.86;
+  const u=anatomy?.52:quad ? .5:.45, end=anatomy?1:quad ? .975:.86;
   const rows=quad?[[0,.83,.98],[.13,1.41,1.54],[.32,1.288,1.42],[.44,.98,1.07],[.5,1,.99],[.57,.88,.87],[.7,.93,.99],[.85,.78,.8],[.94,.84,.85],[end,.77,.81]]:
     [[0,1.22,1.63],[.09,1.818,2.48],[.22,1.688,2.154],[.31,1.51,1.812],[.39,1.17,1.25],[.45,.99,1.02],[.51,.91,.96],[.59,.83,1.04],[.68,.72,.85],[.78,.564,.612],[end,.566,.579]];
-  const start=quad?-.18:-.155-.294*mass;
+  if(anatomy){
+    const column=anatomy.column,front=upper<12;
+    const widths=column?[1.04,1.21,1.08,.976,.93,.872,.851,.79,.806,.81]:[1.02,1.35,1.14,.88,.84,.78,.719,.553,.597,.648];
+    rows.forEach((a,i)=>{
+      a[1]=widths[i]*(front&&i<3?.94:1);
+      a[2]=a[1]*(column?1.055:i<4?1.31:i<7?1.176:1.09);
+    });
+  }
+  const start=anatomy?-.39:quad?-.18:-.155-.294*mass;
   if(mass){
     const widths=[1.622,1.742,1.694,1.625,1.424,1.286,1.145,1.033,.827,.639,.612];
     const depths=[2.196,2.243,2.139,1.872,1.558,1.303,1.233,1.196,.997,.675,.672];
@@ -174,7 +182,7 @@ export function legHide(g,bones,upper,lower,len,r,col,quad,mass=0){
   }
   for(let j=0;j<rows.length;j++){
     const [t,wr,dr]=rows[j],joint=t>=u-.07?lower:upper;
-    const z=quad ? .05*r*Math.sin(t*6.28):t<=u?dz*(t/u):dz+bones[lower+1].o[2]*(t-u)/.4;
+    const z=anatomy?dz*(t<u?t/u:(1-t)/(1-u)):quad ? .05*r*Math.sin(t*6.28):t<=u?dz*(t/u):dz+bones[lower+1].o[2]*(t-u)/.4;
     const blend=joint===upper ? .76*(1-smooth(start,.215,t)):1-smooth(u-.07,u+.11,t);
     const v=g.vcount;
     g.mantle.weights.push([v,joint,blend,n]);

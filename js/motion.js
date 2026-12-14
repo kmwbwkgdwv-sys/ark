@@ -110,7 +110,7 @@ export function animalStride(c, m, sc, dt, ground, turnStep, stomp) {
     if (A.st[i]!=null && A.st[i]<contact && move>.25 && !front) stomp();
     A.st[i]=contact;
     const z = stride.z*A.length*move + o[0]*R[1] - (M.biped ? (.032+(p.mass||0)*(.093-.056*move))*h : 0);
-    const lx=o[0]*sc, lz=(o[2]+z)*sc;
+    const lx=(o[0]+(p.sprawl?m.bones[L.l].o[0]+m.bones[L.f].o[0]:0))*sc, lz=(o[2]+z)*sc;
     let floor=0, angle=0;
     if (near) {
       const x=c.x+lx*cy+lz*sy, w=c.z-lx*sy+lz*cy, y=ground.groundH(x,w);
@@ -122,6 +122,6 @@ export function animalStride(c, m, sc, dt, ground, turnStep, stomp) {
     f.floor+=(floor-f.floor)*k; f.angle+=(angle-f.angle)*k;
     const lift=h*stride.up*move*((M.biped ? .155 : .125)+.12*run);
     const drop=h-L.sole+O[1]+o[0]*(R[2]+(A.roll||0))-o[2]*R[0]-lift-f.floor;
-    solve(rig,L.u,L.l,L.f,drop,z,f.angle*(1-stride.up)+stride.toe*move,front);
+    solve(rig,L.u,L.l,L.f,drop,z,f.angle*(1-stride.up)+stride.toe*move*(p.id&&p.sprawl?.42:p.id&&p.bird?.57:1),front);
   }
 }

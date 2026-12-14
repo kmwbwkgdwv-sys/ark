@@ -1,18 +1,24 @@
+import {clearView} from './observation.js';
 import {SPECIES as S} from './data/species.js';
 import {G} from './state.js';
 export const land=c=>!c.tamed&&!c.boss&&c.area==='s'&&!S[c.sp].fly&&!S[c.sp].swim;
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 export function visible(c,p){
-  if(!land(c)||!p)return true;
-  const n=Math.min(26,Math.ceil(distance(c,p)/2.8)), y=c.y+S[c.sp].h*c.sc*.78, ty=p.y+Math.min(2,p.r||1);
-  for(let i=1;i<n;i++){
-    const t=i/n;
-    if(G.world.terrainH(c.x+(p.x-c.x)*t,c.z+(p.z-c.z)*t)>y+(ty-y)*t+.25)return false;
-  }
+  if(!p)return false;
+  if(c.boss||c.tamed)return true;
+  if(p.area && c.area!==p.area)return false;
+  const a=S[c.sp],b=p.c||p;
+  const y=c.y+(a.swim?0:a.h*c.sc*.69);
+  const ty=p.y+(b.sp?(S[b.sp].swim?0:S[b.sp].h*b.sc*.52):p.t?0.3:1.02);
+  const ray=[p.x-c.x,ty-y,p.z-c.z],len=Math.hypot(...ray);
+  if(len<.2)return true;
+  if(G.world.raycast)return clearView([c.x,y,c.z],ray.map(q=>q/len),len-.1,c.area);
+  // Small terrain-only simulation worlds.
+  for(let i=1;i<len;i+=1.5)if(G.world.terrainH(c.x+ray[0]*i/len,c.z+ray[2]*i/len)>y+ray[1]*i/len+.25)return false;
   return true;
 }
 export function sense(cr,c){
-  if(!land(c))return false;
+  if(c.boss||c.tamed||c.rage>0)return false;
   const s=S[c.sp];
   if(c.target){
     c.browse=null;
@@ -24,11 +30,11 @@ export function sense(cr,c){
   }
   if(c.search){
     const q=c.search,p=cr.targetPos(q.ref);
-    if(p&&visible(c,p)){c.target=q.ref;c.search=null;return false}
+    if(p&&p.area===c.area&&distance(c,p)<90&&visible(c,p)){c.target=q.ref;c.search=null;return false}
     if(G.t<q.until&&p){c.goal=q;c.state=distance(c,q)>2?'run':'idle';return true}
-    c.search=null;c.lastSight=null;c.state='return';c.goal={...c.home};return true;
+    c.search=null;c.lastSight=null;c.threat=null;c.state='return';c.goal={...c.home};return true;
   }
-  if(s.diet!=='herb'||c.fleeT>0||G.t<(c.scanAt||0))return false;
+  if(!land(c)||s.diet!=='herb'||c.fleeT>0||G.t<(c.scanAt||0))return false;
   c.scanAt=G.t+.6+Math.random()*.4;
   for(const o of cr.list.values()){
     if(o.dead||o.ko||o.sleeping||!land(o)||S[o.sp].diet!=='carn'||S[o.sp].temper!=='aggressive')continue;
@@ -68,9 +74,9 @@ export function browse(cr,c){
   return true;
 }
 export function recruit(cr,c){
-  if(!land(c)||c.sp!=='raptor'||c.hadTarget)return;
+  if(!land(c)||!['raptor','direwolf','allo','deinon','troodon','compy','hyaeno'].includes(c.sp)||c.hadTarget)return;
   const p=cr.targetPos(c.target);
-  for(const b of cr.list.values())if(b!==c&&b.sp===c.sp&&land(b)&&!b.dead&&!b.ko&&!b.target&&!b.sleeping&&!(b.fedT>0)&&distance(b,c)<19&&p&&visible(b,p)){
+  for(const b of cr.list.values())if(b!==c&&b.sp===c.sp&&land(b)&&!b.dead&&!b.ko&&!b.target&&!b.sleeping&&!(b.fedT>0)&&distance(b,c)<22&&p&&!(b.restUntil>G.t&&b.restFrom===c.target.id)&&visible(b,p)){
     b.target={...c.target};b.state='chase';b.hadTarget=true;cr.startWarn(b);
   }
 }
