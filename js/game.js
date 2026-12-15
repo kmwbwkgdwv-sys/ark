@@ -907,11 +907,11 @@ export class Game {
     const day = clamp(sy * 3 + 0.35, 0, 1), dusk = clamp(1 - Math.abs(sy) * 4, 0, 1) * (sy > -0.25 ? 1 : 0); this.night = 1 - day;
     const W = G.weather, wc = W.cur, cloud = wc.cloud, overcast = clamp((cloud - 0.35) / 0.65, 0, 1), flash = W.flash;
     const mix3 = (a1, b1, t) => [lerp(a1[0], b1[0], t), lerp(a1[1], b1[1], t), lerp(a1[2], b1[2], t)];
-    let skyTop = mix3([0.015, 0.025, 0.07], [0.085, 0.32, 0.59], day), skyHor = mix3([0.04, 0.06, 0.12], [0.75, 0.855, 0.91], day);
+    let skyTop = mix3([.022,.038,.107], [.065,.329,.649], day), skyHor = mix3([.068,.122,.198], [.79,.89,.952], day);
     skyHor = mix3(skyHor, [1.0, 0.56, 0.3], dusk * 0.7 * (1 - overcast * 0.7)); skyTop = mix3(skyTop, [0.32, 0.3, 0.5], dusk * 0.35);
     const grey = (c, k) => { const m = (c[0] + c[1] + c[2]) / 3; return mix3(c, [m, m, m * 1.04], k); };
     skyTop = grey(skyTop, overcast * 0.85).map(v => v * (1 - overcast * 0.35)); skyHor = grey(skyHor, overcast * 0.8).map(v => v * (1 - overcast * 0.25));
-    const moon = [-sun[0], -sun[1], 0.35];
+    const moon = [-sun[0], -sun[1], sun[2]];
     const sunUp = clamp(sy * 4, 0, 1);
     let sunCol = sy > 0 ? mix3([1.5, 0.75, 0.38], [1.78, 1.58, 1.31], clamp(sy * 2.5, 0, 1)).map(v => v * sunUp) : [0.25, 0.34, 0.52].map(v => v * clamp(-sy * 3, 0, 1));
     sunCol = sunCol.map(v => v * wc.sun);
@@ -967,7 +967,7 @@ export class Game {
     // 低くたまる霧：夜明け前後・雨・湿地で濃くなる
     const dawn = Math.max(0, 1 - Math.abs(G.tod - 0.255) / 0.07), wt = G.weather.type, inSwamp = this.world.biomeAt(G.player.pos.x, G.player.pos.z) === B.SWAMP;
     const mist = G.player.zone ? 0 : Math.min(1.4, dawn * 1.0 + (wt === 'rain' || wt === 'storm' ? 0.45 : wt === 'fog' ? 1.0 : wt === 'cloudy' ? 0.12 : 0) + (inSwamp ? 0.4 : 0) + 0.06);
-    return { mist: G.settings.lite ? mist * 0.5 : mist, mat: G.settings.lite ? 0 : 1, sunDir: lightDir, sunVis: sun, sunCol, sunDiscCol: sy > -0.05 ? [1, 0.85, 0.6].map(v => v * (1 - overcast * 0.9)) : [0, 0, 0], sky: skyA, gnd, fogCol, fogNear, fogFar, skyTop, skyHor, night: this.night, moonDir: moon, time: G.t, lights, indoor, cloud: zone ? 0 : cloud, cloudCol, expo, wet, wind, grassR: this.grassR, wave, sunUp: sy > 0 ? sunUp : clamp(-sy * 3, 0, 1) * 0.5, rain: this.rainK || 0 };
+    return { openSky: zone || camY < SEA - .2 ? 0 : clamp((wc.fog - .13) / .58, 0, 1), skyLite: G.settings.lite || G.settings.quality <= 1, mist: G.settings.lite ? mist * 0.5 : mist, mat: G.settings.lite ? 0 : 1, sunDir: lightDir, sunVis: sun, sunCol, sunDiscCol: sy > -0.05 ? [1, 0.85, 0.6].map(v => v * (1 - overcast * 0.9)) : [0, 0, 0], sky: skyA, gnd, fogCol, fogNear, fogFar, skyTop, skyHor, night: this.night, moonDir: moon, time: G.t, lights, indoor, cloud: zone ? 0 : cloud, cloudCol, expo, wet, wind, grassR: this.grassR, wave, sunUp: sy > 0 ? sunUp : clamp(-sy * 3, 0, 1) * 0.5, rain: this.rainK || 0 };
   }
   updateEffects(dt) {
     const p = G.player; G.build.fxTick(dt);

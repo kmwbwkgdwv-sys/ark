@@ -1,0 +1,37 @@
+import {viewportBox} from '../js/viewport.js';
+import {Game} from '../js/game.js';
+import {G} from '../js/state.js';
+import {WEATHER} from '../js/weather.js';
+import assert from 'node:assert/strict';
+let typing=false;
+const doc={documentElement:{clientHeight:334,clientWidth:852},activeElement:{matches:()=>typing}};
+const vv={height:334,width:852,scale:1,pageTop:0};
+const w={innerHeight:334,innerWidth:852,navigator:{standalone:true},screen:{height:852,width:393},visualViewport:vv,matchMedia:()=>({matches:false})};
+const box=()=>viewportBox(w,doc);
+assert.equal(box().height,393);
+typing=true;vv.height=161;vv.pageTop=38;
+assert.equal(box().height,161);assert.equal(box().top,38);
+typing=false;assert.equal(box().height,393);assert.equal(box().top,0);
+w.navigator.standalone=false;w.innerHeight=393;vv.height=334;
+assert.equal(box().height,334);assert.equal(viewportBox(w,doc,393).height,393);
+assert.equal(viewportBox(w,doc,334).height,334);vv.height=393;assert.equal(box().height,393);
+w.innerWidth=393;w.innerHeight=852;assert.equal(box().height,852);
+w.innerWidth=852;w.innerHeight=340;vv.height=340;assert.equal(box().height,340);
+w.visualViewport=null;assert.equal(box().height,340);
+G.build={lights(){}};
+G.cr={list:new Map()};
+G.player={pos:{x:0,y:13,z:0},heldItem:()=>null};
+const game={world:{zoneAt:()=>null,biomeAt:()=>1,obelisks:[],springs:[]},cam:[0,15,0],viewDist:300,farDist:500};
+function scene(h,type='clear',q=3,t=57){
+ G.weather={type,cur:WEATHER[type],flash:0,localPrecip:()=>({kind:'',i:0})};
+ G.settings.quality=q;G.t=t;G.tod=h/24;
+ return Game.prototype.env.call(game);
+}
+const env={night:scene(20.4),mobile:scene(20.4,'clear',1),noon:scene(9),sunset:scene(17.85),storm:scene(20.4,'storm'),later:scene(20.4,'clear',3,76),midnight:scene(0)};
+assert.equal(env.night.night,1);assert.equal(env.mobile.skyLite,true);assert.equal(env.night.openSky,1);
+assert.equal(env.noon.night,0);assert(env.storm.openSky<1);assert(env.sunset.night>0);
+game.cam[1]=-12;assert.equal(scene(21).openSky,0);
+game.cam[1]=20;game.world.zoneAt=()=>({kind:'arena',sky:[.5,.5,.5]});assert.equal(scene(21).openSky,0);
+for(let h=0;h<24;h+=.1)assert(Math.abs(Math.hypot(...scene(h).moonDir)-1)<1e-6);
+if(process.argv.includes('--dump'))console.log(JSON.stringify(env));
+else console.log('PASS: standalone, browser, keyboard, rotation, moon, weather, day/night, arena and underwater');

@@ -1,3 +1,4 @@
+import {installViewport} from './viewport.js';
 // 起動：タイトル → 引き継ぎコード発行 → 同期 → 名前 → 開始
 import { G } from './state.js';
 import { Net, fmtCode, cleanCode, MAX_PLAYERS } from './net.js';
@@ -26,7 +27,7 @@ async function boot() {
   try { T.scene = new TitleScene($('#cv')); if (/debug/.test(location.search)) window.__T = T; T.scene.onRoar = () => T.music && T.music.roarNow(0.7); frame(); } catch (e) { console.warn('title 3D', e); $('#title').classList.add('no3d'); }
   $('#tStatus').textContent = '接続中…';
   const online = await G.net.init(FIREBASE_CONFIG);
-  $('#tStatus').innerHTML = (online ? 'オンライン（Firebaseと同期）' : `オフライン（この端末のみに保存）${G.net.lastErr ? `<br><small>${G.net.lastErr}</small>` : ''}`) + '　<span class="dim">v12.21</span>';
+  $('#tStatus').innerHTML = (online ? 'オンライン（Firebaseと同期）' : `オフライン（この端末のみに保存）${G.net.lastErr ? `<br><small>${G.net.lastErr}</small>` : ''}`) + '　<span class="dim">v12.22</span>';
   const saved = localStorage.getItem(CODE_KEY); T.code = saved;
   if (saved) { $('#btnCont').classList.remove('hidden'); $('#contCode').textContent = '引き継ぎコード ' + fmtCode(saved); preloadChar(saved); } else $('#contCode').textContent = 'はじめての人は「新規ワールド作成」から';
   $('#btnNew').onclick = () => newGame();
@@ -237,13 +238,8 @@ function start(code, name, ch, look, wid = null) {
 
 window.addEventListener('error', (e) => { const el = document.getElementById('loadMsg'); if (el && !G.started) el.textContent = 'エラー：' + e.message; });
 if (location.search.includes('debug')) window.__G = G;
+installViewport(() => {
+  frame();
+  G.game?.R?.resize();
+});
 boot();
-
-// スマホのブラウザは 100vh が「見えている高さ」より大きいので、実際の高さを CSS 変数にする（画面が切れて戻れない問題の対策）
-// v12.8：画面の高さ。キーボードを閉じた後・回転の後・アプリに戻った時に小さいまま残ると、画面の下が黒く切れていた。
-// 高さは「画面の要素の高さ・ウィンドウの高さ」の大きい方を使い、回転・復帰のあとは何回か測り直す（さらに1.5秒ごとに確認）
-{ let last = ''; const setH = () => { const de = document.documentElement, g = document.getElementById('game'); const h = Math.max(innerHeight || 0, de.clientHeight || 0, g ? g.clientHeight : 0, (window.visualViewport && visualViewport.height) || 0);
-    const v = h + 'px'; if (v === last) return; last = v; de.style.setProperty('--ah', v); de.style.setProperty('--vh', (h / 100) + 'px'); try { G.game && G.game.R && G.game.R.resize(); } catch { } dispatchEvent(new Event('resize')); };
-  const later = () => { for (const t of [60, 250, 600, 1200]) setTimeout(setH, t); };
-  setH(); addEventListener('resize', () => setTimeout(setH, 0)); addEventListener('orientationchange', later); addEventListener('pageshow', later); addEventListener('focusout', later);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) later(); }); if (window.visualViewport) visualViewport.addEventListener('resize', () => setTimeout(setH, 0)); setInterval(setH, 1500); }

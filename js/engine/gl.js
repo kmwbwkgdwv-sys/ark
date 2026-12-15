@@ -767,30 +767,128 @@ const SKY_FS = `#version 300 es
 precision highp float; in vec2 vP; uniform mat4 uInvVP; uniform vec3 uTop; uniform vec3 uHor; uniform vec3 uSunDir; uniform vec3 uSunCol; uniform float uNight; uniform vec3 uMoonDir; uniform float uIndoor; uniform float uTime; uniform float uCloud; uniform vec3 uCloudCol;
 out vec4 o;
 ${NOISE}
-float h3(vec3 p){ p=fract(p*0.3183099+0.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
-void main(){
-  vec4 a = uInvVP*vec4(vP,1.0,1.0); vec4 b = uInvVP*vec4(vP,-1.0,1.0);
-  vec3 d = normalize(a.xyz/a.w - b.xyz/b.w);
-  float t = clamp(d.y,0.0,1.0);
-  vec3 c = mix(uHor,uTop,pow(t,0.55));
-  if(d.y<0.0) c = mix(uHor,uHor*0.7,clamp(-d.y*3.0,0.0,1.0));
-  float s = max(dot(d,uSunDir),0.0);
-  c += uSunCol*(smoothstep(.99983,.99994,s)*2.5 + pow(s,580.0)*.65 + pow(s,64.)*.24 + pow(s,8.0)*0.14 + pow(s,2.5)*0.07*(1.0-t));
-  c = mix(c, uHor*1.06+vec3(0.03), smoothstep(0.25,0.0,abs(d.y))*0.35*(1.0-uNight));
-  float m = max(dot(d,uMoonDir),0.0); c += vec3(0.85,0.88,1.0)*(smoothstep(0.9990,0.9994,m))*uNight + vec3(0.3,0.35,0.5)*pow(m,60.0)*0.3*uNight;
-  if(uNight>0.01 && d.y>0.0){ vec3 q = floor(d*240.0); float st = step(0.9962,h3(q)); float tw = 0.6+0.4*sin(uTime*3.0+h3(q+1.0)*40.0); c += vec3(st*tw)*uNight*t*0.95; c += vec3(0.25,0.22,0.35)*uNight*smoothstep(0.55,0.0,abs(dot(d,normalize(vec3(0.6,0.3,-0.75)))))*0.12*fbm(d.xz*8.0); }
-  if(d.y > -0.02 && uCloud > 0.01){
-    vec2 cp = d.xz/(d.y+0.12)*1.3 + vec2(uTime*0.006, uTime*0.0025);
-    float cn = fbm(cp*1.4) + fbm(cp*4.3)*0.25 + .11*(fbm(cp*12.+uTime*.002)-.5);
-    float cov = smoothstep(.924-uCloud*.68, 1.106-uCloud*.68, cn);
-    float lightSide=fbm(cp*1.4+uSunDir.xz*.19);
-    float lit=.97+.46*(cn-lightSide-.13)-.16*cov+.09*smoothstep(.1,.65,d.y);
-    vec3 cc = uCloudCol*lit + uSunCol*pow(s,4.0)*(.19+.48*(1.-cov));
-    c = mix(c, cc, cov*smoothstep(-0.02,0.18,d.y)*0.92);
+uniform float uOpenSky;
+uniform float uLite;
+
+// Stereographic sky coordinates have no seam overhead. Keep point cores visible
+// when the dynamic resolution scaler switches to a smaller framebuffer.
+vec3 starlight(vec2 uv,float density,float pixel,float seed){
+  vec2 tile=uv*density+seed;
+  vec2 cell=floor(tile);
+  float id=hash12(cell);
+  if(id<.81)return vec3(0.);
+  vec2 offset=vec2(hash12(cell+1.71),hash12(cell+59.7));
+  vec2 delta=fract(tile)-.22-.56*offset;
+  float hot=pow(max(0.,(id-.81)/.19),6.);
+  float r=min(.168,max(.036,pixel*density)*(.51+.39*hot));
+  float rr=dot(delta,delta)/(r*r);
+  float core=exp2(-rr*1.45);
+  float glow=exp2(-rr*.155)*.105*hot;
+  float pulse=.89+.11*sin(uTime*(1.1+offset.x*1.93)+id*420.);
+  vec3 tint=mix(vec3(.57,.79,1.),vec3(1.,.84,.67),smoothstep(.3,.93,offset.y));
+  return tint*pulse*(core+glow)*(.29+hot*1.03);
+}
+
+// Sample each hanging curtain along a circle rather than on the screen.
+// Slow broad folds carry much finer, independently drifting rays.
+vec3 veil(vec2 h,float alt,float shift,float base,float size){
+  float time=uTime*.052+shift;
+  vec2 flow=h*3.2+vec2(.38*sin(time),time*.24);
+  float fold=vnoise(flow)-.5;
+  float pleat=vnoise(flow*3.1+fold*1.7+time*.24)-.5;
+  float foot=base+size*(.36*fold+.11*pleat+.026*sin(pleat*11.+fold*13.+time)+.085*h.y);
+  float y=(alt-foot)/size;
+  float opacity=smoothstep(-.052,.021,y)*exp2(-max(y,0.)*7.8);
+  float haze=exp2(-abs(y)*9.)*.15;
+  vec2 uv=flow*7.3+pleat*2.5+time*.78;
+  float shafts=vnoise(uv)*.58+vnoise(uv*4.82+time)*.42;
+  float light=.21+.79*smoothstep(.15,.87,vnoise(flow*.6+shift+1.9));
+  float ray=.33+shafts*shafts*1.76;
+  float curl=smoothstep(.07,.33,y+.06*pleat);
+  vec3 low=mix(vec3(.12,.95,.56),vec3(.0,.84,.91),smoothstep(-.37,.55,fold+.45*h.x));
+  vec3 color=mix(low,vec3(.58,.29,1.08),curl);
+  return color*light*(opacity*ray+haze);
+}
+
+vec3 polarSky(vec3 d,float pixel){
+  vec2 plane=d.xz/(1.+d.y);
+  float scale=pixel/(1.+d.y);
+  vec3 stars=starlight(plane,91.,scale,14.74);
+  if(uLite<.5)stars+=starlight(plane,172.,scale,1.24)*.61;
+  vec3 axis=normalize(vec3(.58,-.74,.34));
+  float lat=dot(axis,d);
+  vec2 lane=vec2(dot(d,vec3(.51,0.,-.86)),lat);
+  float dust=fbm(lane*vec2(6.,11.)+3.6);
+  float band=exp2(-37.*lat*lat);
+  vec3 galaxy=mix(vec3(.12,.24,.48),vec3(.56,.37,.51),dust)*band*
+    (.037+smoothstep(.18,.79,dust)*.4);
+  galaxy*=1.-.78*exp2(-1750.*pow(abs(lat-.13*(dust-.47)),2.));
+  vec3 lights=vec3(0.);
+  if(d.y<.97){
+    vec2 h=normalize(d.xz);
+    lights=veil(h,d.y,1.4,.32,.8);
+    if(uLite<.5)lights+=veil(h,d.y,22.8,.53,1.02)*.62;
+    lights*=1.-smoothstep(.80,.97,d.y);
   }
-  c = mix(c, vec3(0.02,0.02,0.025), uIndoor);
-  o = vec4(c,1.0);
-}`;
+  return stars*(.83+.46*band)+galaxy+lights*(.83+.13*sin(uTime*.097));
+}
+
+void main(){
+  vec4 a=uInvVP*vec4(vP,1.,1.), b=uInvVP*vec4(vP,-1.,1.);
+  vec3 d=normalize(a.xyz/a.w-b.xyz/b.w);
+  float pixel=length(dFdy(d));
+  if(uIndoor>.99){o=vec4(.02,.02,.025,1.);return;}
+  float t=clamp(d.y,0.,1.);
+  vec3 c=mix(uHor,uTop,pow(t,.58));
+  if(d.y<0.)c=mix(uHor,uHor*.7,clamp(-d.y*3.,0.,1.));
+  float s=clamp(dot(d,uSunDir),0.,1.);
+  float day=1.-uNight;
+  float clearSky=1.-smoothstep(.39,.98,uCloud);
+  float warm=(1.-smoothstep(.01,.48,abs(uSunDir.y)))*clearSky;
+  vec3 sunTint=uSunCol*mix(vec3(1.,1.07,1.24),vec3(1.16,.74,.51),warm);
+  c=mix(c,uHor*1.04+vec3(.02),(1.-smoothstep(0.,.24,abs(d.y)))*.26*day);
+  c+=sunTint*(smoothstep(.99978,.99991,s)*2.25+pow(s,517.)*.53+pow(s,59.)*.24+pow(s,6.)*.134);
+  c+=vec3(.34,.096,.036)*pow(s,3.2)*warm*(1.-smoothstep(.04,.57,t))*day*uOpenSky;
+  float dark=smoothstep(.65,1.,uNight)*uOpenSky;
+  if(dark>.001 && d.y>.005){
+    vec3 moon=normalize(uMoonDir);
+    float m=clamp(dot(d,moon),0.,1.);
+    float edge=length(d-moon)/.031;
+    float disc=1.-smoothstep(.945,1.02,edge);
+    float view=dark*smoothstep(.005,.17,d.y);
+    if(clearSky>.005)c+=polarSky(d,pixel)*view*clearSky*(1.-disc);
+    c+=vec3(.33,.52,.92)*view*(pow(m,38.)*.16+pow(m,540.)*.25);
+    if(disc>0.){
+      vec2 uv=(d-moon).xy+vec2(.51,-.77)*(d.z-moon.z);
+      float sea=fbm(uv*78.+9.5);
+      float shade=1.08-.21*smoothstep(.33,.71,sea)-.085*edge*edge;
+      c=mix(c,vec3(.85,.931,1.)*shade,disc*view);
+    }
+  }
+  if(d.y>-.02 && uCloud>.01){
+    vec2 cp=d.xz/(d.y+.12)*1.3+vec2(uTime*.006,uTime*.0025);
+    float shape=fbm(cp*1.4);
+    float detail=fbm(cp*4.3+uTime*.001);
+    float n=shape+.26*detail;
+    if(uLite<.5)n+=.115*(fbm(cp*12.+uTime*.002)-.47);
+    float thick=n+.674*uCloud;
+    float cover=smoothstep(.903,1.098,thick);
+    float facing=shape-vnoise(cp*1.4+uSunDir.xz*.21)*.53-.217;
+    float silver=4.*cover*(1.-cover);
+    float deep=smoothstep(.942,1.29,thick);
+    float lit=.948+.57*facing-.39*deep+.035*t;
+    vec3 cc=uCloudCol*lit*mix(vec3(.80,.889,1.03),vec3(1.),1.-deep*day);
+    cc+=sunTint*(.085*pow(s,4.)+silver*(.06+.265*pow(s,8.)));
+    if(day>.01 && uLite<.5){
+      vec2 high=mat2(1.1,-.37,.37,1.1)*cp;
+      float cirrus=smoothstep(.51,.78,fbm(high*vec2(.66,4.2)+vec2(2.,uTime*.003)));
+      c=mix(c,uCloudCol,day*.19*cirrus*smoothstep(.08,.56,t));
+    }
+    c=mix(c,cc,cover*smoothstep(-.02,.15,d.y)*mix(.96,.83,uNight));
+  }
+  o=vec4(mix(c,vec3(.02,.02,.025),uIndoor),1.);
+}
+`;
 
 const WATER_VS = `#version 300 es
 precision highp float; layout(location=0) in vec3 aPos; uniform mat4 uVP; uniform vec3 uOff; uniform float uTime; uniform float uWave; uniform vec3 uCam; out vec3 vW;
@@ -1181,6 +1279,7 @@ export class Renderer {
     const S = this.progSky; gl.useProgram(S.p); gl.depthMask(false);
     gl.uniformMatrix4fv(S.u.uInvVP, false, this.invVP); gl.uniform3fv(S.u.uTop, env.skyTop); gl.uniform3fv(S.u.uHor, env.skyHor);
     gl.uniform3fv(S.u.uSunDir, env.sunVis || env.sunDir); gl.uniform3fv(S.u.uSunCol, env.sunDiscCol || env.sunCol); gl.uniform1f(S.u.uNight, env.night || 0);
+    gl.uniform1f(S.u.uOpenSky, env.openSky ?? 0); gl.uniform1f(S.u.uLite, env.skyLite ? 1 : 0);
     gl.uniform3fv(S.u.uMoonDir, env.moonDir || [0, 1, 0]); gl.uniform1f(S.u.uIndoor, env.indoor || 0); gl.uniform1f(S.u.uTime, env.time); gl.uniform1f(S.u.uCloud, env.cloud ?? 0.4); gl.uniform3fv(S.u.uCloudCol, env.cloudCol || [0.9, 0.92, 0.95]);
     gl.bindVertexArray(this.skyVao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthMask(true);
     for (const P of [this.progBase, this.progInst, this.progSkin, this.progTerr, this.progGrass, this.progGLB]) if (P) this._setCommon(P);
